@@ -20,6 +20,8 @@ public final class Source {
     public String password = "";
     public String format = "ts";   // Xtream: ts or m3u8
     public String userAgent = "";
+    /** Auto-refresh: -1 off, 0 every time the app opens, otherwise every N hours. */
+    public int refreshHours = 6;
 
     JSONObject toJson() throws JSONException {
         JSONObject o = new JSONObject();
@@ -32,6 +34,7 @@ public final class Source {
         o.put("password", password);
         o.put("format", format);
         o.put("userAgent", userAgent);
+        o.put("refreshHours", refreshHours);
         return o;
     }
 
@@ -46,6 +49,7 @@ public final class Source {
         s.password = o.optString("password");
         s.format = o.optString("format", "ts");
         s.userAgent = o.optString("userAgent");
+        s.refreshHours = o.optInt("refreshHours", 6);
         return s;
     }
 }

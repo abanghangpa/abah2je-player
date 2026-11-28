@@ -8,14 +8,18 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Stores a parsed channel list on disk so the app opens instantly next time. */
 public final class ChannelCache {
 
-    private static final String HEADER = "#TONTON-CACHE-1";
+    private static final String HEADER = "#TONTON-CACHE-2";
 
     private ChannelCache() {}
 
@@ -31,8 +35,7 @@ public final class ChannelCache {
                 w.write(clean(c.group)); w.write('\t');
                 w.write(clean(c.logo)); w.write('\t');
                 w.write(clean(c.tvgId)); w.write('\t');
-                w.write(clean(c.userAgent)); w.write('\t');
-                w.write(clean(c.referrer));
+                w.write(encodeHeaders(c.headers));
                 w.write('\n');
             }
         }
@@ -42,7 +45,7 @@ public final class ChannelCache {
         }
     }
 
-    /** Returns null when there is no usable cache. */
+    /** Returns null when there is no usable cache (missing, old format or unreadable). */
     public static List<Channel> read(File file) {
         if (!file.exists()) return null;
         try (BufferedReader r = new BufferedReader(new InputStreamReader(
@@ -52,13 +55,39 @@ public final class ChannelCache {
             String line;
             while ((line = r.readLine()) != null) {
                 String[] f = line.split("\t", -1);
-                if (f.length < 7) continue;
-                out.add(new Channel(f[0], f[1], f[2], nul(f[3]), nul(f[4]), nul(f[5]), nul(f[6])));
+                if (f.length < 6) continue;
+                out.add(new Channel(f[0], f[1], f[2], nul(f[3]), nul(f[4]), decodeHeaders(f[5])));
             }
             return out;
         } catch (IOException e) {
             return null;
         }
+    }
+
+    private static String encodeHeaders(Map<String, String> h) throws IOException {
+        if (h.isEmpty()) return "";
+        StringBuilder b = new StringBuilder();
+        for (Map.Entry<String, String> e : h.entrySet()) {
+            if (b.length() > 0) b.append('&');
+            b.append(URLEncoder.encode(e.getKey(), "UTF-8")).append('=')
+                    .append(URLEncoder.encode(e.getValue(), "UTF-8"));
+        }
+        return b.toString();
+    }
+
+    private static Map<String, String> decodeHeaders(String s) {
+        Map<String, String> h = new LinkedHashMap<>();
+        if (s.isEmpty()) return h;
+        for (String kv : s.split("&")) {
+            int eq = kv.indexOf('=');
+            if (eq <= 0) continue;
+            try {
+                h.put(URLDecoder.decode(kv.substring(0, eq), "UTF-8"),
+                        URLDecoder.decode(kv.substring(eq + 1), "UTF-8"));
+            } catch (Exception ignored) {
+            }
+        }
+        return h;
     }
 
     private static String clean(String s) {

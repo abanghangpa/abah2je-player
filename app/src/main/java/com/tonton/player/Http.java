@@ -13,7 +13,7 @@ import java.nio.charset.StandardCharsets;
 /** Small HTTP helper: follows redirects (incl. http<->https) and supports content:// files. */
 public final class Http {
 
-    public static final String DEFAULT_UA = "VLC/3.0.20 LibVLC/3.0.20";
+    public static final String DEFAULT_UA = StreamHeaders.PLAYER_UA;
 
     private Http() {}
 

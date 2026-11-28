@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.KeyEvent;
@@ -19,7 +21,9 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -43,6 +47,19 @@ public class MainActivity extends Activity {
     private Source source;
     private String loadedSourceId;
     private int loadToken;
+    private boolean loading;
+
+    /** Playlists already refreshed since the app was started ("every time the app opens"). */
+    private static final Set<String> REFRESHED_THIS_LAUNCH = new HashSet<>();
+    private static final long CHECK_EVERY_MS = 10 * 60 * 1000L;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable periodicCheck = new Runnable() {
+        @Override
+        public void run() {
+            maybeAutoRefresh();
+            handler.postDelayed(this, CHECK_EVERY_MS);
+        }
+    };
 
     private List<Channel> all = new ArrayList<>();
     private final Map<String, List<Channel>> byGroup = new LinkedHashMap<>();
@@ -97,7 +114,7 @@ public class MainActivity extends Activity {
         });
 
         findViewById(R.id.refresh).setOnClickListener(v -> {
-            if (source != null) load(true);
+            if (source != null) load(true, false);
         });
         findViewById(R.id.sources).setOnClickListener(v -> showPlaylists());
         sourceTitle.setOnClickListener(v -> showPlaylists());
@@ -107,7 +124,7 @@ public class MainActivity extends Activity {
             showEmpty();
             if (savedInstanceState == null) openSourceEditor(null);
         } else {
-            load(false);
+            load(false, false);
         }
     }
 
@@ -123,6 +140,14 @@ public class MainActivity extends Activity {
             channelList.setSelection(PlaybackQueue.index);
             channelList.requestFocus();
         }
+        handler.removeCallbacks(periodicCheck);
+        handler.postDelayed(periodicCheck, 1500);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        handler.removeCallbacks(periodicCheck);
     }
 
     @Override
@@ -140,27 +165,47 @@ public class MainActivity extends Activity {
         status.setText("No playlist yet. Tap Playlists to add your M3U link or Xtream login.");
     }
 
-    private void load(final boolean refresh) {
+    /**
+     * @param refresh    download a fresh copy instead of using the saved one
+     * @param background keep showing the current list while updating (auto-refresh)
+     */
+    private void load(final boolean refresh, final boolean background) {
         final Source s = source;
         final int token = ++loadToken;
+        final boolean hadCache = Store.cacheFile(this, s.id).exists();
+        loading = true;
         sourceTitle.setText(s.name.isEmpty() ? getString(R.string.app_name) : s.name);
         progress.setVisibility(View.VISIBLE);
-        status.setText(refresh ? "Downloading playlist…" : "Loading…");
+        if (background) status.setText("Updating channel list…");
+        else status.setText(refresh || !hadCache ? "Downloading playlist…" : "Loading…");
         exec.execute(() -> {
             try {
                 final List<Channel> list = ChannelLoader.load(getApplicationContext(), s, refresh);
                 runOnUiThread(() -> {
                     if (isFinishing() || token != loadToken) return;
+                    loading = false;
                     progress.setVisibility(View.GONE);
+                    if (refresh || !hadCache) REFRESHED_THIS_LAUNCH.add(s.id);
                     boolean newSource = !s.id.equals(loadedSourceId);
                     loadedSourceId = s.id;
                     setChannels(list, newSource);
+                    if (background) {
+                        status.setText(String.format(Locale.US, "Channel list updated · %,d channels", list.size()));
+                    } else {
+                        maybeAutoRefresh();
+                    }
                 });
             } catch (final Throwable e) {
                 runOnUiThread(() -> {
                     if (isFinishing() || token != loadToken) return;
+                    loading = false;
                     progress.setVisibility(View.GONE);
                     String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                    if (background) {
+                        // keep the saved list; try again at the next check
+                        status.setText("Couldn't update (" + msg + ") · showing saved list");
+                        return;
+                    }
                     status.setText("Couldn't load playlist: " + msg);
                     if (!s.id.equals(loadedSourceId)) {
                         loadedSourceId = s.id;
@@ -172,7 +217,24 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** Downloads a fresh channel list in the background when the playlist's auto-refresh is due. */
+    private void maybeAutoRefresh() {
+        Source s = source;
+        if (s == null || loading || !s.id.equals(loadedSourceId) || all.isEmpty()) return;
+        if (isRefreshDue(s)) load(true, true);
+    }
+
+    private boolean isRefreshDue(Source s) {
+        if (s.refreshHours < 0) return false;
+        File cache = Store.cacheFile(this, s.id);
+        if (!cache.exists()) return false;
+        if (s.refreshHours == 0) return !REFRESHED_THIS_LAUNCH.contains(s.id);
+        long age = System.currentTimeMillis() - cache.lastModified();
+        return age >= s.refreshHours * 3600_000L;
+    }
+
     private void setChannels(List<Channel> list, boolean newSource) {
+        int keepPos = newSource ? 0 : channelList.getFirstVisiblePosition();
         all = list;
         if (newSource) {
             groupPos = hasFavourites() ? POS_FAV : POS_ALL;
@@ -182,6 +244,7 @@ public class MainActivity extends Activity {
         status.setText(String.format(Locale.US, "%,d channels · %d groups · long-press a channel to favourite",
                 all.size(), byGroup.size()));
         if (newSource) channelList.requestFocus();
+        else if (keepPos > 0 && keepPos < shown.size()) channelList.setSelection(keepPos);
     }
 
     private void rebuildGroups() {
@@ -304,7 +367,7 @@ public class MainActivity extends Activity {
                     } else {
                         source = list.get(which);
                         Store.setCurrent(this, source.id);
-                        load(false);
+                        load(false, false);
                     }
                 });
         if (source != null) {
@@ -326,7 +389,7 @@ public class MainActivity extends Activity {
         source = Store.current(this);
         loadedSourceId = null;
         if (source == null) showEmpty();
-        else load(true);
+        else load(true, false);
     }
 
     // ---------- adapters ----------

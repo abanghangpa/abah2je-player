@@ -157,17 +157,16 @@ public class PlayerActivity extends Activity {
         Channel c = list.get(index);
         usingHls = asHls;
 
-        String ua = c.userAgent != null ? c.userAgent : PlaybackQueue.sourceUserAgent;
+        // Every request (playlist, segments, keys) carries the stream's headers, like a browser would
+        Map<String, String> headers = new HashMap<>(
+                StreamHeaders.forChannel(c, PlaybackQueue.sourceUserAgent));
+        String ua = headers.remove(Channel.UA);
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
-                .setUserAgent(Http.ua(ua))
+                .setUserAgent(ua)
                 .setAllowCrossProtocolRedirects(true)
                 .setConnectTimeoutMs(15000)
                 .setReadTimeoutMs(20000);
-        if (c.referrer != null && !c.referrer.isEmpty()) {
-            Map<String, String> headers = new HashMap<>();
-            headers.put("Referer", c.referrer);
-            http.setDefaultRequestProperties(headers);
-        }
+        if (!headers.isEmpty()) http.setDefaultRequestProperties(headers);
         DataSource.Factory dataSource = new DefaultDataSource.Factory(this, http);
 
         MediaItem.Builder item = new MediaItem.Builder().setUri(c.url);

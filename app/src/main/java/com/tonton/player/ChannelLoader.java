@@ -87,7 +87,7 @@ public final class ChannelLoader {
             String epg = o.optString("epg_channel_id");
             out.add(new Channel(name, Xtream.liveUrl(base, s.username, s.password, id, ext), group,
                     logo.isEmpty() ? null : logo, epg.isEmpty() || "null".equals(epg) ? null : epg,
-                    null, null));
+                    null));
         }
         return out;
     }

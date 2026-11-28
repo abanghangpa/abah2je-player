@@ -5,17 +5,31 @@ import java.io.IOException;
 import java.io.Reader;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Parses M3U / M3U8 (extended) IPTV playlists. */
+/**
+ * Parses M3U / M3U8 (extended) IPTV playlists, including the ways playlists attach
+ * HTTP headers to a stream:
+ * <ul>
+ *   <li>EXTINF attributes: user-agent, http-user-agent, http-referrer, http-origin</li>
+ *   <li>#EXTVLCOPT:http-user-agent= / http-referrer= / http-origin= / http-cookie=</li>
+ *   <li>#EXTHTTP:{"User-Agent":"...","Referer":"...","Cookie":"..."}</li>
+ *   <li>#KODIPROP:inputstream.adaptive.stream_headers=User-Agent=..&amp;Referer=..</li>
+ *   <li>Kodi style URL suffix: http://host/stream.m3u8|User-Agent=..&amp;Referer=..</li>
+ * </ul>
+ */
 public final class M3uParser {
 
     public static final String NO_GROUP = "Uncategorised";
 
     private static final Pattern ATTR = Pattern.compile("([A-Za-z0-9_-]+)=\"([^\"]*)\"");
+    private static final Pattern JSON_PAIR =
+            Pattern.compile("\"([^\"]+)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
 
     private M3uParser() {}
 
@@ -24,7 +38,8 @@ public final class M3uParser {
                 ? (BufferedReader) reader : new BufferedReader(reader, 64 * 1024);
         List<Channel> out = new ArrayList<>();
 
-        String name = null, group = null, logo = null, tvgId = null, ua = null, ref = null, extGrp = null;
+        String name = null, group = null, logo = null, tvgId = null, extGrp = null;
+        Map<String, String> headers = new LinkedHashMap<>();
         boolean first = true;
         String line;
         while ((line = br.readLine()) != null) {
@@ -38,8 +53,7 @@ public final class M3uParser {
             if (line.startsWith("#")) {
                 String upper = line.toUpperCase(Locale.ROOT);
                 if (upper.startsWith("#EXTINF")) {
-                    // new entry: forget anything left from a broken previous entry
-                    name = group = logo = tvgId = ua = ref = extGrp = null;
+                    name = group = logo = tvgId = extGrp = null;
                     int colon = line.indexOf(':');
                     String body = colon >= 0 ? line.substring(colon + 1) : "";
                     int comma = findTitleComma(body);
@@ -56,9 +70,13 @@ public final class M3uParser {
                             case "tvg-id": tvgId = val; break;
                             case "tvg-name": tvgName = val; break;
                             case "user-agent":
-                            case "http-user-agent": ua = val; break;
+                            case "http-user-agent":
                             case "http-referrer":
-                            case "http-referer": ref = val; break;
+                            case "http-referer":
+                            case "http-origin":
+                            case "http-cookie":
+                                putHeader(headers, key, val);
+                                break;
                             default: break;
                         }
                     }
@@ -67,39 +85,86 @@ public final class M3uParser {
                     extGrp = line.substring(8).trim();
                 } else if (upper.startsWith("#EXTVLCOPT:")) {
                     String opt = line.substring(11).trim();
-                    String lower = opt.toLowerCase(Locale.ROOT);
-                    if (lower.startsWith("http-user-agent=")) ua = opt.substring(16).trim();
-                    else if (lower.startsWith("http-referrer=")) ref = opt.substring(14).trim();
-                    else if (lower.startsWith("http-referer=")) ref = opt.substring(13).trim();
+                    int eq = opt.indexOf('=');
+                    if (eq > 0) {
+                        String key = opt.substring(0, eq).trim().toLowerCase(Locale.ROOT);
+                        if (key.startsWith("http-") && !key.equals("http-reconnect")) {
+                            putHeader(headers, key, opt.substring(eq + 1).trim());
+                        }
+                    }
+                } else if (upper.startsWith("#EXTHTTP:")) {
+                    Matcher m = JSON_PAIR.matcher(line.substring(9));
+                    while (m.find()) putHeader(headers, m.group(1), unescapeJson(m.group(2)));
+                } else if (upper.startsWith("#KODIPROP:")) {
+                    String prop = line.substring(10).trim();
+                    int eq = prop.indexOf('=');
+                    if (eq > 0) {
+                        String key = prop.substring(0, eq).trim().toLowerCase(Locale.ROOT);
+                        if (key.endsWith(".stream_headers") || key.endsWith(".manifest_headers")
+                                || key.endsWith(".common_headers")) {
+                            parseQueryHeaders(prop.substring(eq + 1), headers);
+                        }
+                    }
                 }
                 continue;
             }
 
             // A stream URL line
             String url = line;
-            String lineUa = null, lineRef = null;
             int pipe = url.indexOf('|');
             if (pipe > 0) {
-                String headers = url.substring(pipe + 1);
+                String suffix = url.substring(pipe + 1);
                 url = url.substring(0, pipe).trim();
-                for (String kv : headers.split("&")) {
-                    int eq = kv.indexOf('=');
-                    if (eq <= 0) continue;
-                    String k = kv.substring(0, eq).trim().toLowerCase(Locale.ROOT);
-                    String v = decode(kv.substring(eq + 1).trim());
-                    if (k.equals("user-agent")) lineUa = v;
-                    else if (k.equals("referer") || k.equals("referrer")) lineRef = v;
-                }
+                parseQueryHeaders(suffix, headers);
             }
 
             String g = notEmpty(group) ? group : (notEmpty(extGrp) ? extGrp : NO_GROUP);
             String n = notEmpty(name) ? name : url;
-            out.add(new Channel(n, url, g, emptyToNull(logo), emptyToNull(tvgId),
-                    lineUa != null ? lineUa : ua, lineRef != null ? lineRef : ref));
+            out.add(new Channel(n, url, g, emptyToNull(logo), emptyToNull(tvgId), headers));
 
-            name = group = logo = tvgId = ua = ref = extGrp = null;
+            name = group = logo = tvgId = extGrp = null;
+            headers = new LinkedHashMap<>();
         }
         return out;
+    }
+
+    private static void putHeader(Map<String, String> headers, String rawKey, String value) {
+        if (value == null || value.isEmpty()) return;
+        String key = Channel.canonicalHeader(rawKey);
+        if (key.isEmpty()) return;
+        headers.put(key, value);
+    }
+
+    /** Parses "User-Agent=abc&amp;Referer=https%3A%2F%2Fx" style header lists. */
+    static void parseQueryHeaders(String s, Map<String, String> headers) {
+        for (String kv : s.split("&")) {
+            int eq = kv.indexOf('=');
+            if (eq <= 0) continue;
+            putHeader(headers, kv.substring(0, eq), decode(kv.substring(eq + 1).trim()));
+        }
+    }
+
+    private static String unescapeJson(String s) {
+        if (s.indexOf('\\') < 0) return s;
+        StringBuilder b = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '\\' && i + 1 < s.length()) {
+                char n = s.charAt(++i);
+                if (n == 'u' && i + 4 < s.length()) {
+                    try {
+                        b.append((char) Integer.parseInt(s.substring(i + 1, i + 5), 16));
+                        i += 4;
+                        continue;
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+                b.append(n == 'n' ? '\n' : n == 't' ? '\t' : n);
+            } else {
+                b.append(c);
+            }
+        }
+        return b.toString();
     }
 
     /** Index of the comma separating attributes from the title, ignoring commas inside quotes. */
@@ -114,6 +179,7 @@ public final class M3uParser {
     }
 
     private static String decode(String s) {
+        if (s.indexOf('%') < 0) return s;
         try {
             return URLDecoder.decode(s.replace("+", "%2B"), "UTF-8");
         } catch (Exception e) {

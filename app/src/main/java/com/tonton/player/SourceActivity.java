@@ -7,9 +7,11 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.RadioGroup;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -18,6 +20,10 @@ public class SourceActivity extends Activity {
 
     public static final String EXTRA_ID = "id";
     private static final int REQ_FILE = 7;
+    private static final int[] REFRESH_VALUES = {-1, 0, 3, 6, 12, 24};
+    private static final String[] REFRESH_LABELS = {
+            "Off (only when I tap Refresh)", "Every time the app opens",
+            "Every 3 hours", "Every 6 hours", "Every 12 hours", "Every 24 hours"};
 
     private Source source;
     private boolean editing;
@@ -27,6 +33,7 @@ public class SourceActivity extends Activity {
     private RadioGroup type, format;
     private View fileGroup, xtreamGroup;
     private TextView fileLabel;
+    private Spinner refresh;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -45,6 +52,11 @@ public class SourceActivity extends Activity {
         xtreamGroup = findViewById(R.id.xtreamGroup);
         fileLabel = findViewById(R.id.fileLabel);
         Button delete = findViewById(R.id.delete);
+        refresh = findViewById(R.id.refresh);
+        ArrayAdapter<String> refreshAdapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item, REFRESH_LABELS);
+        refreshAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        refresh.setAdapter(refreshAdapter);
 
         String id = getIntent().getStringExtra(EXTRA_ID);
         source = id != null ? Store.source(this, id) : null;
@@ -74,6 +86,9 @@ public class SourceActivity extends Activity {
                     url.setText(source.url);
             }
         }
+        int sel = 3;
+        for (int i = 0; i < REFRESH_VALUES.length; i++) if (REFRESH_VALUES[i] == source.refreshHours) sel = i;
+        refresh.setSelection(sel);
         updateVisibility();
         type.setOnCheckedChangeListener((g, checked) -> updateVisibility());
 
@@ -131,6 +146,7 @@ public class SourceActivity extends Activity {
         int t = type.getCheckedRadioButtonId();
         source.name = text(name);
         source.userAgent = text(userAgent);
+        source.refreshHours = REFRESH_VALUES[Math.max(0, refresh.getSelectedItemPosition())];
 
         if (t == R.id.typeXtream) {
             if (text(server).isEmpty() || text(username).isEmpty() || text(password).isEmpty()) {
