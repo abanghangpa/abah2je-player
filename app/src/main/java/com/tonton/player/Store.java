@@ -1,0 +1,119 @@
+package com.tonton.player;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/** Saved playlists, the current playlist and favourites. */
+public final class Store {
+
+    private static final String PREFS = "tonton";
+    private static final String KEY_SOURCES = "sources";
+    private static final String KEY_CURRENT = "current";
+    private static final String KEY_FAVS = "favourites";
+
+    private Store() {}
+
+    private static SharedPreferences prefs(Context c) {
+        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    // ---------- playlists ----------
+
+    public static List<Source> sources(Context c) {
+        List<Source> out = new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(prefs(c).getString(KEY_SOURCES, "[]"));
+            for (int i = 0; i < arr.length(); i++) out.add(Source.fromJson(arr.getJSONObject(i)));
+        } catch (JSONException ignored) {
+        }
+        return out;
+    }
+
+    public static Source source(Context c, String id) {
+        if (id == null) return null;
+        for (Source s : sources(c)) if (s.id.equals(id)) return s;
+        return null;
+    }
+
+    public static void saveSource(Context c, Source src) {
+        List<Source> list = sources(c);
+        boolean replaced = false;
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i).id.equals(src.id)) {
+                list.set(i, src);
+                replaced = true;
+            }
+        }
+        if (!replaced) list.add(src);
+        writeSources(c, list);
+    }
+
+    public static void deleteSource(Context c, String id) {
+        List<Source> list = sources(c);
+        List<Source> keep = new ArrayList<>();
+        for (Source s : list) if (!s.id.equals(id)) keep.add(s);
+        writeSources(c, keep);
+        cacheFile(c, id).delete();
+        if (id.equals(prefs(c).getString(KEY_CURRENT, null))) {
+            setCurrent(c, keep.isEmpty() ? null : keep.get(0).id);
+        }
+    }
+
+    private static void writeSources(Context c, List<Source> list) {
+        JSONArray arr = new JSONArray();
+        try {
+            for (Source s : list) arr.put(s.toJson());
+        } catch (JSONException ignored) {
+        }
+        prefs(c).edit().putString(KEY_SOURCES, arr.toString()).apply();
+    }
+
+    public static Source current(Context c) {
+        Source s = source(c, prefs(c).getString(KEY_CURRENT, null));
+        if (s != null) return s;
+        List<Source> all = sources(c);
+        return all.isEmpty() ? null : all.get(0);
+    }
+
+    public static void setCurrent(Context c, String id) {
+        prefs(c).edit().putString(KEY_CURRENT, id).apply();
+    }
+
+    public static File cacheFile(Context c, String sourceId) {
+        return new File(c.getFilesDir(), "channels_" + sourceId + ".tsv");
+    }
+
+    // ---------- favourites ----------
+
+    public static String favKey(Source s, Channel ch) {
+        return s.id + "|" + ch.name;
+    }
+
+    public static Set<String> favourites(Context c) {
+        return new HashSet<>(prefs(c).getStringSet(KEY_FAVS, new HashSet<>()));
+    }
+
+    /** Returns true if the channel is now a favourite. */
+    public static boolean toggleFavourite(Context c, String key) {
+        Set<String> favs = favourites(c);
+        boolean nowFav;
+        if (favs.contains(key)) {
+            favs.remove(key);
+            nowFav = false;
+        } else {
+            favs.add(key);
+            nowFav = true;
+        }
+        prefs(c).edit().putStringSet(KEY_FAVS, favs).apply();
+        return nowFav;
+    }
+}

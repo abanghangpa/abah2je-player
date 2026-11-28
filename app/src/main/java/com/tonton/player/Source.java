@@ -1,0 +1,55 @@
+package com.tonton.player;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.UUID;
+
+/** A playlist the user added: an M3U link, a local M3U file, or an Xtream login. */
+public final class Source {
+    public static final String TYPE_URL = "url";
+    public static final String TYPE_FILE = "file";
+    public static final String TYPE_XTREAM = "xtream";
+
+    public String id = UUID.randomUUID().toString();
+    public String name = "";
+    public String type = TYPE_URL;
+    public String url = "";        // M3U link or content:// file
+    public String server = "";     // Xtream
+    public String username = "";
+    public String password = "";
+    public String format = "ts";   // Xtream: ts or m3u8
+    public String userAgent = "";
+    /** Auto-refresh: -1 off, 0 every time the app opens, otherwise every N hours. */
+    public int refreshHours = 6;
+
+    JSONObject toJson() throws JSONException {
+        JSONObject o = new JSONObject();
+        o.put("id", id);
+        o.put("name", name);
+        o.put("type", type);
+        o.put("url", url);
+        o.put("server", server);
+        o.put("username", username);
+        o.put("password", password);
+        o.put("format", format);
+        o.put("userAgent", userAgent);
+        o.put("refreshHours", refreshHours);
+        return o;
+    }
+
+    static Source fromJson(JSONObject o) {
+        Source s = new Source();
+        s.id = o.optString("id", s.id);
+        s.name = o.optString("name");
+        s.type = o.optString("type", TYPE_URL);
+        s.url = o.optString("url");
+        s.server = o.optString("server");
+        s.username = o.optString("username");
+        s.password = o.optString("password");
+        s.format = o.optString("format", "ts");
+        s.userAgent = o.optString("userAgent");
+        s.refreshHours = o.optInt("refreshHours", 6);
+        return s;
+    }
+}

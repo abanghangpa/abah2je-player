@@ -1,0 +1,197 @@
+package com.tonton.player;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.Reader;
+import java.net.URLDecoder;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Parses M3U / M3U8 (extended) IPTV playlists, including the ways playlists attach
+ * HTTP headers to a stream:
+ * <ul>
+ *   <li>EXTINF attributes: user-agent, http-user-agent, http-referrer, http-origin</li>
+ *   <li>#EXTVLCOPT:http-user-agent= / http-referrer= / http-origin= / http-cookie=</li>
+ *   <li>#EXTHTTP:{"User-Agent":"...","Referer":"...","Cookie":"..."}</li>
+ *   <li>#KODIPROP:inputstream.adaptive.stream_headers=User-Agent=..&amp;Referer=..</li>
+ *   <li>Kodi style URL suffix: http://host/stream.m3u8|User-Agent=..&amp;Referer=..</li>
+ * </ul>
+ */
+public final class M3uParser {
+
+    public static final String NO_GROUP = "Uncategorised";
+
+    private static final Pattern ATTR = Pattern.compile("([A-Za-z0-9_-]+)=\"([^\"]*)\"");
+    private static final Pattern JSON_PAIR =
+            Pattern.compile("\"([^\"]+)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+
+    private M3uParser() {}
+
+    public static List<Channel> parse(Reader reader) throws IOException {
+        BufferedReader br = reader instanceof BufferedReader
+                ? (BufferedReader) reader : new BufferedReader(reader, 64 * 1024);
+        List<Channel> out = new ArrayList<>();
+
+        String name = null, group = null, logo = null, tvgId = null, extGrp = null;
+        Map<String, String> headers = new LinkedHashMap<>();
+        boolean first = true;
+        String line;
+        while ((line = br.readLine()) != null) {
+            if (first) {
+                if (line.startsWith("﻿")) line = line.substring(1);
+                first = false;
+            }
+            line = line.trim();
+            if (line.isEmpty()) continue;
+
+            if (line.startsWith("#")) {
+                String upper = line.toUpperCase(Locale.ROOT);
+                if (upper.startsWith("#EXTINF")) {
+                    name = group = logo = tvgId = extGrp = null;
+                    int colon = line.indexOf(':');
+                    String body = colon >= 0 ? line.substring(colon + 1) : "";
+                    int comma = findTitleComma(body);
+                    String attrs = comma >= 0 ? body.substring(0, comma) : body;
+                    String title = comma >= 0 ? body.substring(comma + 1).trim() : "";
+                    String tvgName = null;
+                    Matcher m = ATTR.matcher(attrs);
+                    while (m.find()) {
+                        String key = m.group(1).toLowerCase(Locale.ROOT);
+                        String val = m.group(2).trim();
+                        switch (key) {
+                            case "group-title": group = val; break;
+                            case "tvg-logo": logo = val; break;
+                            case "tvg-id": tvgId = val; break;
+                            case "tvg-name": tvgName = val; break;
+                            case "user-agent":
+                            case "http-user-agent":
+                            case "http-referrer":
+                            case "http-referer":
+                            case "http-origin":
+                            case "http-cookie":
+                                putHeader(headers, key, val);
+                                break;
+                            default: break;
+                        }
+                    }
+                    name = !title.isEmpty() ? title : tvgName;
+                } else if (upper.startsWith("#EXTGRP:")) {
+                    extGrp = line.substring(8).trim();
+                } else if (upper.startsWith("#EXTVLCOPT:")) {
+                    String opt = line.substring(11).trim();
+                    int eq = opt.indexOf('=');
+                    if (eq > 0) {
+                        String key = opt.substring(0, eq).trim().toLowerCase(Locale.ROOT);
+                        if (key.startsWith("http-") && !key.equals("http-reconnect")) {
+                            putHeader(headers, key, opt.substring(eq + 1).trim());
+                        }
+                    }
+                } else if (upper.startsWith("#EXTHTTP:")) {
+                    Matcher m = JSON_PAIR.matcher(line.substring(9));
+                    while (m.find()) putHeader(headers, m.group(1), unescapeJson(m.group(2)));
+                } else if (upper.startsWith("#KODIPROP:")) {
+                    String prop = line.substring(10).trim();
+                    int eq = prop.indexOf('=');
+                    if (eq > 0) {
+                        String key = prop.substring(0, eq).trim().toLowerCase(Locale.ROOT);
+                        if (key.endsWith(".stream_headers") || key.endsWith(".manifest_headers")
+                                || key.endsWith(".common_headers")) {
+                            parseQueryHeaders(prop.substring(eq + 1), headers);
+                        }
+                    }
+                }
+                continue;
+            }
+
+            // A stream URL line
+            String url = line;
+            int pipe = url.indexOf('|');
+            if (pipe > 0) {
+                String suffix = url.substring(pipe + 1);
+                url = url.substring(0, pipe).trim();
+                parseQueryHeaders(suffix, headers);
+            }
+
+            String g = notEmpty(group) ? group : (notEmpty(extGrp) ? extGrp : NO_GROUP);
+            String n = notEmpty(name) ? name : url;
+            out.add(new Channel(n, url, g, emptyToNull(logo), emptyToNull(tvgId), headers));
+
+            name = group = logo = tvgId = extGrp = null;
+            headers = new LinkedHashMap<>();
+        }
+        return out;
+    }
+
+    private static void putHeader(Map<String, String> headers, String rawKey, String value) {
+        if (value == null || value.isEmpty()) return;
+        String key = Channel.canonicalHeader(rawKey);
+        if (key.isEmpty()) return;
+        headers.put(key, value);
+    }
+
+    /** Parses "User-Agent=abc&amp;Referer=https%3A%2F%2Fx" style header lists. */
+    static void parseQueryHeaders(String s, Map<String, String> headers) {
+        for (String kv : s.split("&")) {
+            int eq = kv.indexOf('=');
+            if (eq <= 0) continue;
+            putHeader(headers, kv.substring(0, eq), decode(kv.substring(eq + 1).trim()));
+        }
+    }
+
+    private static String unescapeJson(String s) {
+        if (s.indexOf('\\') < 0) return s;
+        StringBuilder b = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '\\' && i + 1 < s.length()) {
+                char n = s.charAt(++i);
+                if (n == 'u' && i + 4 < s.length()) {
+                    try {
+                        b.append((char) Integer.parseInt(s.substring(i + 1, i + 5), 16));
+                        i += 4;
+                        continue;
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+                b.append(n == 'n' ? '\n' : n == 't' ? '\t' : n);
+            } else {
+                b.append(c);
+            }
+        }
+        return b.toString();
+    }
+
+    /** Index of the comma separating attributes from the title, ignoring commas inside quotes. */
+    static int findTitleComma(String s) {
+        boolean inQuotes = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '"') inQuotes = !inQuotes;
+            else if (c == ',' && !inQuotes) return i;
+        }
+        return -1;
+    }
+
+    private static String decode(String s) {
+        if (s.indexOf('%') < 0) return s;
+        try {
+            return URLDecoder.decode(s.replace("+", "%2B"), "UTF-8");
+        } catch (Exception e) {
+            return s;
+        }
+    }
+
+    private static boolean notEmpty(String s) {
+        return s != null && !s.isEmpty();
+    }
+
+    private static String emptyToNull(String s) {
+        return notEmpty(s) ? s : null;
+    }
+}
