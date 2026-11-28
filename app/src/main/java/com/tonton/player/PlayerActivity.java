@@ -41,12 +41,12 @@ public class PlayerActivity extends Activity {
     private static final String[] RESIZE_NAMES = {"Fit", "Stretch", "Zoom"};
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private PlayerView playerView;
+    private TextView info, error;
+
     private final Runnable hideInfo = () -> {
         if (info != null) info.setVisibility(View.GONE);
     };
-
-    private PlayerView playerView;
-    private TextView info, error;
     private ExoPlayer player;
     private List<Channel> list;
     private int index;
