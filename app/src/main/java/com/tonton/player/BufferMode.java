@@ -25,6 +25,17 @@ public final class BufferMode {
     /** Quiet retries per video piece before an error is shown. */
     private static final int[] SEGMENT_RETRIES = {3, 6, 10};
 
+    /** Share of measured bandwidth the player may use (lower = drops quality earlier). */
+    private static final float[] BANDWIDTH_FRACTION = {0.75f, 0.7f, 0.5f};
+    /** Wait this long on good bandwidth before stepping quality up. */
+    private static final int[] MIN_BEFORE_UPGRADE_MS = {8_000, 10_000, 20_000};
+    /** Bitrate the player assumes before it has measured anything (start low in Stable). */
+    private static final long[] INITIAL_BITRATE = {4_000_000L, 2_000_000L, 800_000L};
+
+    public static float bandwidthFraction(int m) { return BANDWIDTH_FRACTION[clamp(m)]; }
+    public static int minBeforeUpgradeMs(int m) { return MIN_BEFORE_UPGRADE_MS[clamp(m)]; }
+    public static long initialBitrate(int m) { return INITIAL_BITRATE[clamp(m)]; }
+
     private BufferMode() {}
 
     public static int clamp(int mode) {

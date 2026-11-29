@@ -539,7 +539,7 @@ public class MainActivity extends Activity {
 
     private void showPlaylists() {
         final List<Source> list = Store.sources(this);
-        String[] items = new String[list.size() + 2];
+        String[] items = new String[list.size() + 3];
         for (int i = 0; i < list.size(); i++) {
             Source s = list.get(i);
             String mark = source != null && s.id.equals(source.id) ? "● " : "   ";
@@ -547,6 +547,7 @@ public class MainActivity extends Activity {
         }
         items[list.size()] = "+ Add playlist";
         items[list.size() + 1] = "⚙ Buffer: " + BufferMode.NAMES[Store.bufferMode(this)];
+        items[list.size() + 2] = "⚙ Quality: " + QualityCap.NAMES[Store.qualityCap(this)];
         AlertDialog.Builder b = new AlertDialog.Builder(this)
                 .setTitle("Playlists")
                 .setItems(items, (d, which) -> {
@@ -554,6 +555,8 @@ public class MainActivity extends Activity {
                         openSourceEditor(null);
                     } else if (which == list.size() + 1) {
                         showBufferModes();
+                    } else if (which == list.size() + 2) {
+                        showQualityCaps();
                     } else {
                         source = list.get(which);
                         Store.setCurrent(this, source.id);
@@ -574,6 +577,20 @@ public class MainActivity extends Activity {
                 .setSingleChoiceItems(labels, Store.bufferMode(this), (d, which) -> {
                     Store.setBufferMode(this, which);
                     Toast.makeText(this, "Buffer: " + BufferMode.NAMES[which], Toast.LENGTH_SHORT).show();
+                    d.dismiss();
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void showQualityCaps() {
+        String[] labels = new String[QualityCap.NAMES.length];
+        for (int i = 0; i < labels.length; i++) labels[i] = QualityCap.NAMES[i] + "\n" + QualityCap.DESCRIPTIONS[i];
+        new AlertDialog.Builder(this)
+                .setTitle("Video quality")
+                .setSingleChoiceItems(labels, Store.qualityCap(this), (d, which) -> {
+                    Store.setQualityCap(this, which);
+                    Toast.makeText(this, "Quality: " + QualityCap.NAMES[which], Toast.LENGTH_SHORT).show();
                     d.dismiss();
                 })
                 .setNegativeButton("Close", null)

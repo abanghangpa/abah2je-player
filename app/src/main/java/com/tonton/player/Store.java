@@ -87,6 +87,14 @@ public final class Store {
         prefs(c).edit().putInt("bufferMode", BufferMode.clamp(mode)).apply();
     }
 
+    public static int qualityCap(Context c) {
+        return QualityCap.clamp(prefs(c).getInt("qualityCap", QualityCap.DEFAULT));
+    }
+
+    public static void setQualityCap(Context c, int cap) {
+        prefs(c).edit().putInt("qualityCap", QualityCap.clamp(cap)).apply();
+    }
+
     public static boolean sortAz(Context c) {
         return prefs(c).getBoolean("sortAz", false);
     }

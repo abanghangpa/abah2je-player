@@ -18,16 +18,21 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.media3.common.Format;
+import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection;
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
@@ -66,6 +71,7 @@ public class PlayerActivity extends Activity {
     private boolean usingHls;
     private int resizeIdx;
     private int bufferMode;
+    private int qualityCap;
 
     // ----- device connection handling -----
     private final ExecutorService netExec = Executors.newSingleThreadExecutor();
@@ -145,7 +151,27 @@ public class PlayerActivity extends Activity {
                         BufferMode.playbackMs(bufferMode), BufferMode.rebufferMs(bufferMode))
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
-        player = new ExoPlayer.Builder(this).setLoadControl(loadControl).build();
+        // Quality switching: how cautiously to step up/down with the connection
+        qualityCap = Store.qualityCap(this);
+        AdaptiveTrackSelection.Factory adaptive = new AdaptiveTrackSelection.Factory(
+                BufferMode.minBeforeUpgradeMs(bufferMode),
+                AdaptiveTrackSelection.DEFAULT_MAX_DURATION_FOR_QUALITY_DECREASE_MS,
+                AdaptiveTrackSelection.DEFAULT_MIN_DURATION_TO_RETAIN_AFTER_DISCARD_MS,
+                BufferMode.bandwidthFraction(bufferMode));
+        DefaultTrackSelector selector = new DefaultTrackSelector(this, adaptive);
+        DefaultBandwidthMeter meter = new DefaultBandwidthMeter.Builder(this)
+                .setInitialBitrateEstimate(BufferMode.initialBitrate(bufferMode))
+                .build();
+        player = new ExoPlayer.Builder(this)
+                .setLoadControl(loadControl)
+                .setTrackSelector(selector)
+                .setBandwidthMeter(meter)
+                .build();
+        // Quality cap; if a stream only has higher qualities it still plays (lowest available)
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                .setMaxVideoSize(Integer.MAX_VALUE, QualityCap.maxHeight(qualityCap))
+                .setExceedVideoConstraintsIfNecessary(true)
+                .build());
         registerNetworkCallback();
         playerView.setPlayer(player);
         player.addListener(new Player.Listener() {
@@ -162,6 +188,11 @@ public class PlayerActivity extends Activity {
             @Override
             public void onPlayerError(PlaybackException e) {
                 handleError(e);
+            }
+
+            @Override
+            public void onTracksChanged(Tracks tracks) {
+                if (info.getVisibility() == View.VISIBLE) updateInfoText();
             }
 
             @Override
@@ -399,10 +430,27 @@ public class PlayerActivity extends Activity {
             if (!q.isEmpty()) text += "\n" + q;
         }
         if (player != null) {
+            text += "\n" + qualityLine(f);
             text += "\nBuffer " + Math.round(player.getTotalBufferedDuration() / 1000f) + "s · "
                     + BufferMode.NAMES[bufferMode];
         }
         info.setText(text);
+    }
+
+    /** "Data saver (480p) · playing 480p (up to 1080p available)". */
+    private String qualityLine(Format playing) {
+        int maxAvailable = 0, variants = 0;
+        for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
+            if (g.getType() != C.TRACK_TYPE_VIDEO) continue;
+            for (int i = 0; i < g.length; i++) {
+                if (!g.isTrackSupported(i)) continue;
+                variants++;
+                int h = g.getTrackFormat(i).height;
+                if (h > maxAvailable) maxAvailable = h;
+            }
+        }
+        int playingHeight = playing != null ? playing.height : 0;
+        return QualityCap.describe(qualityCap, playingHeight, maxAvailable, variants);
     }
 
     private void showInfo() {
