@@ -342,10 +342,8 @@ public class PlayerActivity extends Activity {
         @Override
         public void onVideoSizeChanged(VideoSize size) {
             if (size.height <= 0) return;
-            if (PlaybackQueue.sourceId != null) {
-                Store.saveMeasuredHeight(PlayerActivity.this,
-                        Store.channelKey(PlaybackQueue.sourceId, list.get(index)), size.height);
-            }
+            String key = keyOf(list.get(index));
+            if (key != null) Store.saveMeasuredHeight(PlayerActivity.this, key, size.height);
             if (info.getVisibility() == View.VISIBLE) updateInfoText();
         }
     };
@@ -378,7 +376,7 @@ public class PlayerActivity extends Activity {
 
         // Every request (playlist, segments, keys) carries the stream's headers, like a browser would
         Map<String, String> headers = new HashMap<>(
-                StreamHeaders.forChannel(c, PlaybackQueue.sourceUserAgent));
+                StreamHeaders.forChannel(c, sourceUa(c)));
         String ua = headers.remove(Channel.UA);
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
                 .setUserAgent(ua)
@@ -487,8 +485,17 @@ public class PlayerActivity extends Activity {
     }
 
     private String currentKey() {
-        return PlaybackQueue.sourceId == null ? null
-                : Store.channelKey(PlaybackQueue.sourceId, list.get(index));
+        return keyOf(list.get(index));
+    }
+
+    private static String keyOf(Channel c) {
+        Source s = PlaybackQueue.sourceFor(c);
+        return s == null ? null : Store.channelKey(s.id, c);
+    }
+
+    private static String sourceUa(Channel c) {
+        Source s = PlaybackQueue.sourceFor(c);
+        return s != null ? s.userAgent : null;
     }
 
     private void showError(String msg) {

@@ -25,6 +25,7 @@ import android.widget.Toast;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -35,19 +36,26 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+/**
+ * Main screen. Every saved playlist is loaded together:
+ * "All channels" shows everything; each playlist is a folder in the left column holding its own
+ * groups (and, for GitHub repo playlists, one sub-folder per list).
+ */
 public class MainActivity extends Activity {
 
     private static final int REQ_SOURCE = 1;
     private static final String KEY_FAV = "fav";
     private static final String KEY_ALL = "all";
     private static final String KEY_OFF = "off";
-    private static final long OFFLINE_RECHECK_MS = 60 * 60 * 1000L; // every hour
-    private static final String Q_PREFIX = "q:";
-    private static final String G_PREFIX = "g:";
-    private static final String F_PREFIX = "f:";      // folder, e.g. one list of a repo playlist
     private static final String KEY_QF = "qf";        // the Quality folder
+    private static final String Q_PREFIX = "q:";      // q:<tier>
+    private static final String P_PREFIX = "p:";      // p:<sourceId>            a playlist
+    private static final String F_PREFIX = "f:";      // f:<sourceId>|<folder>   a list inside a repo playlist
+    private static final String G_PREFIX = "g:";      // g:<sourceId>|<group>    a group
     private static final String SEP = " · ";          // "Malaysia · News" = folder Malaysia, group News
     private static final String INDENT = "      ";
+    private static final long OFFLINE_RECHECK_MS = 60 * 60 * 1000L;
+    private static final long CHECK_EVERY_MS = 10 * 60 * 1000L;
 
     private ListView groupList, channelList;
     private EditText search;
@@ -55,15 +63,14 @@ public class MainActivity extends Activity {
     private ProgressBar progress;
 
     private final ExecutorService exec = Executors.newSingleThreadExecutor();
-    private Source source;
-    private String loadedSourceId;
+    private final ExecutorService probeExec = Executors.newFixedThreadPool(4);
+    private final Handler handler = new Handler(Looper.getMainLooper());
     private int loadToken;
-    private boolean loading;
+    private int loadingCount;
 
     /** Playlists already refreshed since the app was started ("every time the app opens"). */
     private static final Set<String> REFRESHED_THIS_LAUNCH = new HashSet<>();
-    private static final long CHECK_EVERY_MS = 10 * 60 * 1000L;
-    private final Handler handler = new Handler(Looper.getMainLooper());
+    private static boolean offlineCheckedThisLaunch;
     private final Runnable periodicCheck = new Runnable() {
         @Override
         public void run() {
@@ -73,34 +80,42 @@ public class MainActivity extends Activity {
         }
     };
 
+    // ----- data from every playlist -----
+    private List<Source> sources = new ArrayList<>();
+    private final Map<String, List<Channel>> channelsBySource = new LinkedHashMap<>();
+    private final Map<String, String> loadErrors = new HashMap<>();
+    private final IdentityHashMap<Channel, Source> srcOf = new IdentityHashMap<>();
     private List<Channel> all = new ArrayList<>();
-    private final Map<String, List<Channel>> byGroup = new LinkedHashMap<>();
-    private final Map<String, List<Channel>> byQuality = new LinkedHashMap<>();
-    /** Sidebar entries: KEY_FAV, KEY_ALL, "q:&lt;tier&gt;", "g:&lt;group name&gt;". */
+
+    // ----- sidebar -----
     private final List<String> groupKeys = new ArrayList<>();
+    private final Map<String, List<Channel>> listForKey = new HashMap<>();
+    private final Map<String, String> parentOf = new HashMap<>();
+    private final Map<String, List<String>> childrenOf = new LinkedHashMap<>();
+    private final Map<String, String> labelOf = new HashMap<>();
     private String selectedKey = KEY_ALL;
-    private String expandedFolder = "";               // only one folder open at a time
+    private String expandedSource = "";               // p: key of the open playlist
+    private String expandedFolder = "";               // f: key of the open list
     private boolean qualityExpanded;
-    private final Map<String, List<Channel>> byFolder = new LinkedHashMap<>();
-    private final Map<String, List<String>> folderSubs = new LinkedHashMap<>();
-    private final List<String> topGroups = new ArrayList<>(); // ordered top-level entries
+    private boolean firstLoadDone;
+
+    // ----- per-channel info -----
     private Set<String> favs;
-    private Map<String, Integer> measured = new java.util.HashMap<>();
+    private Map<String, Integer> measured = new HashMap<>();
+    private Map<String, Long> offline = new HashMap<>();
+    private final Map<String, List<Channel>> byQuality = new LinkedHashMap<>();
     private final IdentityHashMap<Channel, String> nameTier = new IdentityHashMap<>();
     private final IdentityHashMap<Channel, String> tierOf = new IdentityHashMap<>();
-    private Map<String, Long> offline = new java.util.HashMap<>();
+    private final Set<Channel> measuredSet = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
     private final List<Channel> offlineList = new ArrayList<>();
     private final Set<Channel> offlineSet = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
-    private final ExecutorService probeExec = Executors.newFixedThreadPool(4);
     private boolean checkingOffline;
-    /** Playlists whose offline channels were already checked since the app started. */
-    private static final Set<String> OFFLINE_CHECKED_THIS_LAUNCH = new HashSet<>();
+
     private boolean sortAz;
     private Button sortButton;
     private final Map<Channel, String> sortKeys = ChannelSort.newKeyCache();
     private final List<String> sectionLetters = new ArrayList<>();
     private final List<Integer> sectionStarts = new ArrayList<>();
-    private final Set<Channel> measuredSet = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
 
     private final GroupAdapter groupAdapter = new GroupAdapter();
     private final ChannelAdapter channelAdapter = new ChannelAdapter();
@@ -128,7 +143,7 @@ public class MainActivity extends Activity {
         groupList.setOnItemClickListener((p, v, pos, id) -> {
             if (pos < 0 || pos >= groupKeys.size()) return;
             String key = groupKeys.get(pos);
-            if (key.startsWith(F_PREFIX) || KEY_QF.equals(key)) {
+            if (isFolder(key)) {
                 toggleFolder(key); // OK / tap on a folder opens or closes it
             } else {
                 selectGroup(pos);
@@ -157,10 +172,9 @@ public class MainActivity extends Activity {
             @Override public void afterTextChanged(Editable s) { applyFilter(); }
         });
 
-        findViewById(R.id.refresh).setOnClickListener(v -> {
-            if (source != null) load(true, false);
-        });
+        findViewById(R.id.refresh).setOnClickListener(v -> refreshSelected());
         findViewById(R.id.sources).setOnClickListener(v -> showPlaylists());
+        sourceTitle.setOnClickListener(v -> showPlaylists());
         sortAz = Store.sortAz(this);
         sortButton = findViewById(R.id.sort);
         updateSortButton();
@@ -172,14 +186,13 @@ public class MainActivity extends Activity {
             channelList.setSelection(0);
             Toast.makeText(this, sortAz ? "Sorted A–Z" : "Playlist order", Toast.LENGTH_SHORT).show();
         });
-        sourceTitle.setOnClickListener(v -> showPlaylists());
 
-        source = Store.current(this);
-        if (source == null) {
+        sources = Store.sources(this);
+        if (sources.isEmpty()) {
             showEmpty();
             if (savedInstanceState == null) openSourceEditor(null);
         } else {
-            load(false, false);
+            loadSources(sources, false, false);
         }
     }
 
@@ -192,7 +205,6 @@ public class MainActivity extends Activity {
         Map<String, Integer> m = Store.measuredHeights(this);
         Map<String, Long> off = Store.offline(this);
         if (!m.equals(measured) || !off.keySet().equals(offline.keySet())) {
-            // new resolutions measured / channels failed or recovered while watching: regroup
             measured = m;
             offline = off;
             if (!all.isEmpty()) rebuildGroups();
@@ -200,7 +212,6 @@ public class MainActivity extends Activity {
             channelAdapter.notifyDataSetChanged();
             groupAdapter.notifyDataSetChanged();
         }
-        // Return to the channel last watched in the player
         if (returning && !shown.isEmpty()) {
             channelList.setSelection(Math.min(lastIndex, shown.size() - 1));
             channelList.requestFocus();
@@ -222,75 +233,99 @@ public class MainActivity extends Activity {
         probeExec.shutdownNow();
     }
 
-    // ---------- loading ----------
+    // =====================================================================================
+    // Loading every playlist
+    // =====================================================================================
 
     private void showEmpty() {
-        sourceTitle.setText(R.string.app_name);
-        all = new ArrayList<>();
+        channelsBySource.clear();
+        mergeAll();
         rebuildGroups();
-        status.setText("No playlist yet. Tap Playlists to add your M3U link or Xtream login.");
+        status.setText("No playlist yet. Tap Playlists to add your M3U link, Xtream login or GitHub repo.");
     }
 
     /**
-     * @param refresh    download a fresh copy instead of using the saved one
-     * @param background keep showing the current list while updating (auto-refresh)
+     * Loads the given playlists one after another (saved copy unless refresh), showing each as
+     * soon as it's ready.
+     *
+     * @param background keep showing everything while updating (auto-refresh)
      */
-    private void load(final boolean refresh, final boolean background) {
-        final Source s = source;
-        final int token = ++loadToken;
-        final boolean hadCache = Store.cacheFile(this, s.id).exists();
-        loading = true;
-        sourceTitle.setText(s.name.isEmpty() ? getString(R.string.app_name) : s.name);
-        progress.setVisibility(View.VISIBLE);
-        if (background) status.setText("Updating channel list…");
-        else status.setText(refresh || !hadCache ? "Downloading playlist…" : "Loading…");
-        exec.execute(() -> {
-            try {
-                final List<Channel> list = ChannelLoader.load(getApplicationContext(), s, refresh);
+    private void loadSources(final List<Source> which, final boolean refresh, final boolean background) {
+        final int token = loadToken;
+        for (final Source s : which) {
+            final boolean hadCache = Store.cacheFile(this, s.id).exists();
+            loadingCount++;
+            progress.setVisibility(View.VISIBLE);
+            if (background) status.setText("Updating " + nameOf(s) + "…");
+            else if (refresh || !hadCache) status.setText("Downloading " + nameOf(s) + "…");
+            exec.execute(() -> {
+                List<Channel> list = null;
+                Throwable err = null;
+                try {
+                    list = ChannelLoader.load(getApplicationContext(), s, refresh);
+                } catch (Throwable e) {
+                    err = e;
+                }
+                final List<Channel> result = list;
+                final Throwable error = err;
+                final String notice = ChannelLoader.takeNotice();
                 runOnUiThread(() -> {
                     if (isFinishing() || token != loadToken) return;
-                    loading = false;
-                    progress.setVisibility(View.GONE);
-                    if (refresh || !hadCache) REFRESHED_THIS_LAUNCH.add(s.id);
-                    boolean newSource = !s.id.equals(loadedSourceId);
-                    loadedSourceId = s.id;
-                    setChannels(list, newSource);
-                    String notice = ChannelLoader.takeNotice();
-                    if (notice != null) Toast.makeText(MainActivity.this, notice, Toast.LENGTH_LONG).show();
-                    if (background) {
-                        status.setText(String.format(Locale.US, "Channel list updated · %,d channels", list.size()));
+                    loadingCount = Math.max(0, loadingCount - 1);
+                    if (loadingCount == 0) progress.setVisibility(View.GONE);
+                    if (result != null) {
+                        if (refresh || !hadCache) REFRESHED_THIS_LAUNCH.add(s.id);
+                        loadErrors.remove(s.id);
+                        channelsBySource.put(s.id, result);
                     } else {
-                        maybeAutoRefresh();
+                        String msg = error.getMessage() != null ? error.getMessage() : error.getClass().getSimpleName();
+                        loadErrors.put(s.id, msg);
+                        // background update failed: keep showing the saved list
+                        if (!background && !channelsBySource.containsKey(s.id)) {
+                            channelsBySource.put(s.id, new ArrayList<>());
+                        }
                     }
-                    checkOffline(refresh);
-                });
-            } catch (final Throwable e) {
-                runOnUiThread(() -> {
-                    if (isFinishing() || token != loadToken) return;
-                    loading = false;
-                    progress.setVisibility(View.GONE);
-                    String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-                    if (background) {
-                        // keep the saved list; try again at the next check
-                        status.setText("Couldn't update (" + msg + ") · showing saved list");
-                        return;
-                    }
-                    status.setText("Couldn't load playlist: " + msg);
-                    if (!s.id.equals(loadedSourceId)) {
-                        loadedSourceId = s.id;
-                        all = new ArrayList<>();
-                        rebuildGroups();
+                    if (notice != null) Toast.makeText(MainActivity.this, nameOf(s) + ": " + notice,
+                            Toast.LENGTH_LONG).show();
+                    onDataChanged();
+                    if (loadingCount == 0) {
+                        if (!background) maybeAutoRefresh();
+                        checkOffline(refresh);
                     }
                 });
-            }
-        });
+            });
+        }
     }
 
-    /** Downloads a fresh channel list in the background when the playlist's auto-refresh is due. */
+    private void reloadEverything() {
+        loadToken++;
+        loadingCount = 0;
+        sources = Store.sources(this);
+        channelsBySource.clear();
+        loadErrors.clear();
+        if (sources.isEmpty()) {
+            showEmpty();
+            return;
+        }
+        loadSources(sources, false, false); // edited playlists have no saved copy, so they download
+    }
+
+    /** Refresh button: the playlist you're looking at, or everything from "All channels". */
+    private void refreshSelected() {
+        if (sources.isEmpty()) return;
+        String sid = sourceIdOfKey(selectedKey);
+        List<Source> which = new ArrayList<>();
+        for (Source s : sources) if (sid == null || s.id.equals(sid)) which.add(s);
+        loadSources(which, true, false);
+    }
+
     private void maybeAutoRefresh() {
-        Source s = source;
-        if (s == null || loading || !s.id.equals(loadedSourceId) || all.isEmpty()) return;
-        if (isRefreshDue(s)) load(true, true);
+        if (loadingCount > 0) return;
+        List<Source> due = new ArrayList<>();
+        for (Source s : sources) {
+            if (channelsBySource.containsKey(s.id) && isRefreshDue(s)) due.add(s);
+        }
+        if (!due.isEmpty()) loadSources(due, true, true);
     }
 
     private boolean isRefreshDue(Source s) {
@@ -302,49 +337,83 @@ public class MainActivity extends Activity {
         return age >= s.refreshHours * 3600_000L;
     }
 
-    private void setChannels(List<Channel> list, boolean newSource) {
-        int keepPos = newSource ? 0 : channelList.getFirstVisiblePosition();
-        all = list;
+    private static String nameOf(Source s) {
+        return s.name == null || s.name.isEmpty() ? "playlist" : s.name;
+    }
+
+    private void mergeAll() {
+        all = new ArrayList<>();
+        srcOf.clear();
         sortKeys.clear();
         nameTier.clear();
-        for (Channel c : all) {
-            String t = Quality.fromName(c.name);
-            if (t != null) nameTier.put(c, t);
+        for (Source s : sources) {
+            List<Channel> l = channelsBySource.get(s.id);
+            if (l == null) continue;
+            for (Channel c : l) {
+                all.add(c);
+                srcOf.put(c, s);
+                String t = Quality.fromName(c.name);
+                if (t != null) nameTier.put(c, t);
+            }
         }
-        if (newSource) {
+    }
+
+    private void onDataChanged() {
+        int keepPos = channelList.getFirstVisiblePosition();
+        mergeAll();
+        if (!firstLoadDone && !all.isEmpty()) {
+            firstLoadDone = true;
             selectedKey = hasFavourites() ? KEY_FAV : KEY_ALL;
-            expandedFolder = "";
-            qualityExpanded = false;
-            search.setText("");
         }
         rebuildGroups();
-        status.setText(String.format(Locale.US, "%,d channels · %d groups · long-press a channel to favourite",
-                all.size(), byGroup.size()));
-        if (newSource) channelList.requestFocus();
-        else if (keepPos > 0 && keepPos < shown.size()) channelList.setSelection(keepPos);
+        updateStatus();
+        if (keepPos > 0 && keepPos < shown.size()) channelList.setSelection(keepPos);
+    }
+
+    private void updateStatus() {
+        if (loadingCount > 0) return;
+        StringBuilder b = new StringBuilder();
+        int n = sources.size();
+        b.append(n).append(n == 1 ? " playlist · " : " playlists · ")
+                .append(String.format(Locale.US, "%,d channels", all.size()));
+        if (!loadErrors.isEmpty()) {
+            List<String> bad = new ArrayList<>();
+            for (Source s : sources) if (loadErrors.containsKey(s.id)) bad.add(nameOf(s));
+            b.append(" · couldn't load ").append(android.text.TextUtils.join(", ", bad));
+            if (bad.size() == 1) b.append(" (").append(loadErrors.values().iterator().next()).append(')');
+        } else {
+            b.append(" · long-press a channel to favourite");
+        }
+        status.setText(b.toString());
+    }
+
+    // =====================================================================================
+    // Sidebar: playlists → lists → groups
+    // =====================================================================================
+
+    private String key(Channel c) {
+        Source s = srcOf.get(c);
+        return Store.channelKey(s != null ? s.id : "", c);
     }
 
     private void rebuildGroups() {
-        byGroup.clear();
+        listForKey.clear();
+        parentOf.clear();
+        childrenOf.clear();
+        labelOf.clear();
         byQuality.clear();
         tierOf.clear();
         measuredSet.clear();
         offlineList.clear();
         offlineSet.clear();
+
         for (Channel c : all) {
-            if (source != null && offline.containsKey(Store.channelKey(source.id, c))) {
+            String k = key(c);
+            if (offline.containsKey(k)) {
                 offlineList.add(c);
                 offlineSet.add(c);
             }
-            List<Channel> g = byGroup.get(c.group);
-            if (g == null) {
-                g = new ArrayList<>();
-                byGroup.put(c.group, g);
-            }
-            g.add(c);
-
-            // A resolution measured while watching beats a guess from the name
-            Integer h = source != null ? measured.get(Store.channelKey(source.id, c)) : null;
+            Integer h = measured.get(k);
             String tier = h != null ? Quality.fromHeight(h) : nameTier.get(c);
             if (h != null) measuredSet.add(c);
             if (tier != null) {
@@ -357,48 +426,76 @@ public class MainActivity extends Activity {
                 q.add(c);
             }
         }
-        // Folders: groups named "Folder · Group" (each list of a repo playlist) fold together
-        byFolder.clear();
-        folderSubs.clear();
-        topGroups.clear();
-        List<String> groupNamesOrdered = new ArrayList<>(byGroup.keySet());
-        if (sortAz) {
-            java.util.Collections.sort(groupNamesOrdered,
-                    (x, y) -> ChannelSort.sortKey(x).compareTo(ChannelSort.sortKey(y)));
-        }
-        java.util.Set<String> folderNames = new java.util.HashSet<>();
-        for (String g : groupNamesOrdered) {
-            int i = g.indexOf(SEP);
-            if (i > 0) folderNames.add(g.substring(0, i));
-        }
-        for (String g : groupNamesOrdered) {
-            String folder = folderOf(g, folderNames);
-            if (folder == null) {
-                topGroups.add(G_PREFIX + g);
-                continue;
+
+        // Build each playlist's tree: playlist -> (lists ->) groups
+        for (Source s : sources) {
+            List<Channel> chans = channelsBySource.get(s.id);
+            if (chans == null) chans = new ArrayList<>();
+            String pKey = P_PREFIX + s.id;
+            listForKey.put(pKey, chans);
+            labelOf.put(pKey, nameOf(s));
+            List<String> top = new ArrayList<>();
+            childrenOf.put(pKey, top);
+
+            Map<String, List<Channel>> byGroup = new LinkedHashMap<>();
+            for (Channel c : chans) {
+                List<Channel> g = byGroup.get(c.group);
+                if (g == null) {
+                    g = new ArrayList<>();
+                    byGroup.put(c.group, g);
+                }
+                g.add(c);
             }
-            if (!folderSubs.containsKey(folder)) {
-                folderSubs.put(folder, new ArrayList<>());
-                byFolder.put(folder, new ArrayList<>());
-                topGroups.add(F_PREFIX + folder);
+            List<String> names = new ArrayList<>(byGroup.keySet());
+            if (sortAz) {
+                java.util.Collections.sort(names, (x, y) -> ChannelSort.sortKey(x).compareTo(ChannelSort.sortKey(y)));
             }
-            folderSubs.get(folder).add(g);
-        }
-        for (Channel c : all) {
-            String folder = folderOf(c.group, folderNames);
-            if (folder != null) byFolder.get(folder).add(c);
+            Set<String> folderNames = new HashSet<>();
+            for (String g : names) {
+                int i = g.indexOf(SEP);
+                if (i > 0) folderNames.add(g.substring(0, i));
+            }
+            for (String g : names) {
+                String gKey = G_PREFIX + s.id + "|" + g;
+                listForKey.put(gKey, byGroup.get(g));
+                String folder = folderOf(g, folderNames);
+                if (folder == null) {
+                    top.add(gKey);
+                    parentOf.put(gKey, pKey);
+                    labelOf.put(gKey, g);
+                    continue;
+                }
+                String fKey = F_PREFIX + s.id + "|" + folder;
+                if (!childrenOf.containsKey(fKey)) {
+                    childrenOf.put(fKey, new ArrayList<>());
+                    listForKey.put(fKey, new ArrayList<>());
+                    labelOf.put(fKey, folder);
+                    parentOf.put(fKey, pKey);
+                    top.add(fKey);
+                }
+                childrenOf.get(fKey).add(gKey);
+                listForKey.get(fKey).addAll(byGroup.get(g));
+                parentOf.put(gKey, fKey);
+                int i = g.indexOf(SEP);
+                labelOf.put(gKey, i > 0 ? g.substring(i + SEP.length()) : "Other");
+            }
         }
         buildGroupKeys();
         applyFilter();
     }
 
-    private static String folderOf(String group, java.util.Set<String> folderNames) {
+    private static String folderOf(String group, Set<String> folderNames) {
         int i = group.indexOf(SEP);
         if (i > 0) return group.substring(0, i);
         return folderNames.contains(group) ? group : null; // a list with no groups of its own
     }
 
-    /** Builds the visible sidebar rows from the data, honouring which folder is open. */
+    /** With a single playlist there's no playlist row: its groups sit at the top level. */
+    private boolean showPlaylistRows() {
+        return sources.size() > 1;
+    }
+
+    /** Builds the visible rows from the data, honouring which folders are open. */
     private void buildGroupKeys() {
         groupKeys.clear();
         groupKeys.add(KEY_FAV);
@@ -410,39 +507,61 @@ public class MainActivity extends Activity {
                 for (String t : Quality.ORDER) if (byQuality.containsKey(t)) groupKeys.add(Q_PREFIX + t);
             }
         }
-        for (String top : topGroups) {
-            groupKeys.add(top);
-            if (top.startsWith(F_PREFIX) && top.substring(F_PREFIX.length()).equals(expandedFolder)) {
-                List<String> subs = folderSubs.get(expandedFolder);
-                // a folder with a single group needs no sub-rows
-                if (subs != null && subs.size() > 1) for (String g : subs) groupKeys.add(G_PREFIX + g);
+        for (Source s : sources) {
+            String pKey = P_PREFIX + s.id;
+            boolean rows = showPlaylistRows();
+            if (rows) groupKeys.add(pKey);
+            if (rows && !pKey.equals(expandedSource)) continue;
+            List<String> top = childrenOf.get(pKey);
+            if (top == null) continue;
+            for (String k : top) {
+                groupKeys.add(k);
+                if (k.startsWith(F_PREFIX) && k.equals(expandedFolder)) {
+                    List<String> subs = childrenOf.get(k);
+                    // a list with a single group needs no sub-rows
+                    if (subs != null && subs.size() > 1) groupKeys.addAll(subs);
+                }
             }
         }
-        if (!groupKeys.contains(selectedKey)) {
-            String parent = parentFolderKey(selectedKey);
-            selectedKey = parent != null && groupKeys.contains(parent) ? parent : KEY_ALL;
-        }
+        // the selected row got hidden (its folder closed): select the nearest visible parent
+        String k = selectedKey;
+        while (k != null && !groupKeys.contains(k)) k = parentKey(k);
+        selectedKey = k != null ? k : KEY_ALL;
         groupAdapter.notifyDataSetChanged();
         groupList.setItemChecked(groupKeys.indexOf(selectedKey), true);
     }
 
-    /** "g:Malaysia · News" -> "f:Malaysia"; "q:HD" -> "qf"; otherwise null. */
-    private String parentFolderKey(String key) {
+    private String parentKey(String key) {
         if (key.startsWith(Q_PREFIX)) return KEY_QF;
-        if (!key.startsWith(G_PREFIX)) return null;
-        String g = key.substring(G_PREFIX.length());
-        for (Map.Entry<String, List<String>> e : folderSubs.entrySet()) {
-            if (e.getValue().contains(g)) return F_PREFIX + e.getKey();
+        String p = parentOf.get(key);
+        if (p != null && p.startsWith(P_PREFIX) && !showPlaylistRows()) return null;
+        return p;
+    }
+
+    private boolean isFolder(String key) {
+        return KEY_QF.equals(key) || key.startsWith(F_PREFIX) || key.startsWith(P_PREFIX);
+    }
+
+    /** Depth for indenting: playlist rows 0, their lists/groups 1, groups inside a list 2. */
+    private int depth(String key) {
+        if (key.startsWith(Q_PREFIX)) return 1;
+        int d = 0;
+        String p = parentKey(key);
+        while (p != null) {
+            d++;
+            p = parentKey(p);
         }
-        return null;
+        return d;
     }
 
     private void toggleFolder(String key) {
         if (KEY_QF.equals(key)) {
             qualityExpanded = !qualityExpanded;
+        } else if (key.startsWith(P_PREFIX)) {
+            expandedSource = key.equals(expandedSource) ? "" : key;
+            if (!expandedSource.equals(key)) expandedFolder = "";
         } else {
-            String folder = key.substring(F_PREFIX.length());
-            expandedFolder = folder.equals(expandedFolder) ? "" : folder;
+            expandedFolder = key.equals(expandedFolder) ? "" : key;
         }
         selectedKey = key;
         buildGroupKeys();
@@ -453,22 +572,29 @@ public class MainActivity extends Activity {
         channelList.setSelection(0);
     }
 
+    /** The playlist a sidebar row belongs to, or null for Favourites/All/Offline/Quality. */
+    private String sourceIdOfKey(String key) {
+        if (key.startsWith(P_PREFIX)) return key.substring(P_PREFIX.length());
+        if (key.startsWith(F_PREFIX) || key.startsWith(G_PREFIX)) {
+            String rest = key.substring(2);
+            int bar = rest.indexOf('|');
+            return bar > 0 ? rest.substring(0, bar) : null;
+        }
+        return null;
+    }
+
     private String groupLabel(String key) {
         if (KEY_FAV.equals(key)) return "★ Favourites";
         if (KEY_ALL.equals(key)) return "All channels";
         if (KEY_OFF.equals(key)) return "⚠ Offline";
         if (KEY_QF.equals(key)) return (qualityExpanded ? "▾ " : "▸ ") + "▣ Quality";
         if (key.startsWith(Q_PREFIX)) return INDENT + key.substring(Q_PREFIX.length());
-        if (key.startsWith(F_PREFIX)) {
-            String f = key.substring(F_PREFIX.length());
-            return (f.equals(expandedFolder) ? "▾ " : "▸ ") + f;
-        }
-        String g = key.substring(G_PREFIX.length());
-        if (parentFolderKey(key) != null) {
-            int i = g.indexOf(SEP);
-            return INDENT + (i > 0 ? g.substring(i + SEP.length()) : "Other");
-        }
-        return g;
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < depth(key); i++) b.append(INDENT);
+        if (key.startsWith(P_PREFIX)) b.append(key.equals(expandedSource) ? "▾ " : "▸ ").append("📺 ");
+        else if (key.startsWith(F_PREFIX)) b.append(key.equals(expandedFolder) ? "▾ " : "▸ ");
+        String label = labelOf.get(key);
+        return b.append(label != null ? label : "").toString();
     }
 
     private int groupCount(String key) {
@@ -476,32 +602,24 @@ public class MainActivity extends Activity {
         if (KEY_ALL.equals(key)) return all.size();
         if (KEY_OFF.equals(key)) return offlineList.size();
         if (KEY_QF.equals(key)) return tierOf.size();
-        if (key.startsWith(F_PREFIX)) {
-            List<Channel> f = byFolder.get(key.substring(F_PREFIX.length()));
-            return f != null ? f.size() : 0;
-        }
-        List<Channel> l = key.startsWith(Q_PREFIX)
-                ? byQuality.get(key.substring(Q_PREFIX.length()))
-                : byGroup.get(key.substring(G_PREFIX.length()));
+        List<Channel> l = key.startsWith(Q_PREFIX) ? byQuality.get(key.substring(Q_PREFIX.length()))
+                : listForKey.get(key);
         return l != null ? l.size() : 0;
     }
 
-    // ---------- offline re-checks ----------
+    // =====================================================================================
+    // Offline re-checks (all playlists)
+    // =====================================================================================
 
-    /**
-     * Quietly re-tests channels marked offline (one small request each, nothing is played).
-     * Runs when the app opens, after a playlist refresh, and then for each channel once it's
-     * been an hour since its last check.
-     */
     private void checkOffline(boolean force) {
-        final Source s = source;
-        if (s == null || checkingOffline || !s.id.equals(loadedSourceId) || offline.isEmpty()) return;
-        final boolean firstThisLaunch = OFFLINE_CHECKED_THIS_LAUNCH.add(s.id);
+        if (checkingOffline || offlineList.isEmpty() || loadingCount > 0) return;
+        final boolean first = !offlineCheckedThisLaunch;
+        offlineCheckedThisLaunch = true;
         long now = System.currentTimeMillis();
         final List<Channel> due = new ArrayList<>();
         for (Channel c : offlineList) {
-            Long last = offline.get(Store.channelKey(s.id, c));
-            if (force || firstThisLaunch || last == null || now - last >= OFFLINE_RECHECK_MS) due.add(c);
+            Long last = offline.get(key(c));
+            if (force || first || last == null || now - last >= OFFLINE_RECHECK_MS) due.add(c);
         }
         if (due.isEmpty()) return;
         checkingOffline = true;
@@ -514,42 +632,39 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> checkingOffline = false);
                 return;
             }
-            probeAll(s, due, app, left, back);
+            for (final Channel c : due) {
+                final Source s = srcOf.get(c);
+                final String k = key(c);
+                probeExec.execute(() -> {
+                    if (StreamProbe.isOnline(c.url, StreamHeaders.forChannel(c, s != null ? s.userAgent : null))) {
+                        Store.markOnline(app, k);
+                        back.incrementAndGet();
+                    } else {
+                        Store.markOffline(app, k); // still down: remember when we checked
+                    }
+                    if (left.decrementAndGet() == 0) {
+                        runOnUiThread(() -> {
+                            checkingOffline = false;
+                            if (isFinishing()) return;
+                            offline = Store.offline(this);
+                            if (back.get() > 0) {
+                                rebuildGroups();
+                                Toast.makeText(this, back.get() + (back.get() == 1 ? " channel is" : " channels are")
+                                        + " back online", Toast.LENGTH_SHORT).show();
+                            }
+                        });
+                    }
+                });
+            }
         });
     }
 
-    private void probeAll(final Source s, List<Channel> due, final android.content.Context app,
-                          final java.util.concurrent.atomic.AtomicInteger left,
-                          final java.util.concurrent.atomic.AtomicInteger back) {
-        for (final Channel c : due) {
-            probeExec.execute(() -> {
-                String key = Store.channelKey(s.id, c);
-                if (StreamProbe.isOnline(c.url, StreamHeaders.forChannel(c, s.userAgent))) {
-                    Store.markOnline(app, key);
-                    back.incrementAndGet();
-                } else {
-                    Store.markOffline(app, key); // still down: remember when we checked
-                }
-                if (left.decrementAndGet() == 0) {
-                    runOnUiThread(() -> {
-                        checkingOffline = false;
-                        if (isFinishing()) return;
-                        offline = Store.offline(this);
-                        if (back.get() > 0 && s.id.equals(loadedSourceId)) {
-                            rebuildGroups();
-                            Toast.makeText(this, back.get() + (back.get() == 1 ? " channel is" : " channels are")
-                                    + " back online", Toast.LENGTH_SHORT).show();
-                        }
-                    });
-                }
-            });
-        }
-    }
-
-    // ---------- filtering ----------
+    // =====================================================================================
+    // Filtering
+    // =====================================================================================
 
     private boolean isFav(Channel c) {
-        return source != null && favs.contains(Store.favKey(source, c));
+        return favs.contains(key(c));
     }
 
     private boolean hasFavourites() {
@@ -574,24 +689,19 @@ public class MainActivity extends Activity {
     private List<Channel> baseList() {
         if (KEY_ALL.equals(selectedKey)) return all;
         if (KEY_OFF.equals(selectedKey)) return new ArrayList<>(offlineList);
-        if (KEY_QF.equals(selectedKey)) {
-            List<Channel> out = new ArrayList<>();
-            for (Channel c : all) if (tierOf.containsKey(c)) out.add(c);
-            return out;
-        }
-        if (selectedKey.startsWith(F_PREFIX)) {
-            List<Channel> f = byFolder.get(selectedKey.substring(F_PREFIX.length()));
-            return f != null ? f : new ArrayList<>();
-        }
         if (KEY_FAV.equals(selectedKey)) {
             List<Channel> out = new ArrayList<>();
             for (Channel c : all) if (isFav(c)) out.add(c);
             return out;
         }
-        List<Channel> g = selectedKey.startsWith(Q_PREFIX)
-                ? byQuality.get(selectedKey.substring(Q_PREFIX.length()))
-                : byGroup.get(selectedKey.substring(G_PREFIX.length()));
-        return g != null ? g : new ArrayList<>();
+        if (KEY_QF.equals(selectedKey)) {
+            List<Channel> out = new ArrayList<>();
+            for (Channel c : all) if (tierOf.containsKey(c)) out.add(c);
+            return out;
+        }
+        List<Channel> l = selectedKey.startsWith(Q_PREFIX)
+                ? byQuality.get(selectedKey.substring(Q_PREFIX.length())) : listForKey.get(selectedKey);
+        return l != null ? l : new ArrayList<>();
     }
 
     private void applyFilter() {
@@ -599,8 +709,7 @@ public class MainActivity extends Activity {
         if (q.isEmpty()) {
             shown = baseList();
         } else {
-            // Search looks through every channel (name and group), not just the open group.
-            // All words must match in any order: "sport hd" finds "HD Sports 1".
+            // Search looks through every channel of every playlist (name and group)
             String[] words = ChannelSort.queryWords(q);
             List<Channel> out = new ArrayList<>();
             for (Channel c : all) if (ChannelSort.matches(c, words, sortKeys)) out.add(c);
@@ -614,28 +723,28 @@ public class MainActivity extends Activity {
             sectionStarts.clear();
         }
         channelAdapter.notifyDataSetChanged();
-        // ListView caches fast-scroll sections; toggling makes it pick up the new letters
         channelList.setFastScrollEnabled(false);
         channelList.setFastScrollEnabled(true);
     }
 
-    // ---------- actions ----------
+    // =====================================================================================
+    // Actions
+    // =====================================================================================
 
     private void play(int pos) {
         if (pos < 0 || pos >= shown.size()) return;
         PlaybackQueue.list = shown;
         PlaybackQueue.index = pos;
-        PlaybackQueue.sourceUserAgent = source != null ? source.userAgent : null;
-        PlaybackQueue.sourceId = source != null ? source.id : null;
+        PlaybackQueue.sourceOf = new IdentityHashMap<>(srcOf);
         PlaybackQueue.allChannels = all;
         lastQueue = shown;
         startActivity(new Intent(this, PlayerActivity.class));
     }
 
     private void toggleFavourite(int pos) {
-        if (source == null || pos < 0 || pos >= shown.size()) return;
+        if (pos < 0 || pos >= shown.size()) return;
         Channel c = shown.get(pos);
-        boolean now = Store.toggleFavourite(this, Store.favKey(source, c));
+        boolean now = Store.toggleFavourite(this, key(c));
         favs = Store.favourites(this);
         Toast.makeText(this, (now ? "Added to favourites: " : "Removed from favourites: ") + c.name,
                 Toast.LENGTH_SHORT).show();
@@ -660,33 +769,27 @@ public class MainActivity extends Activity {
         return super.onKeyDown(keyCode, event);
     }
 
+    /** Playlists menu: tap one to edit it, add a new one, or open settings. */
     private void showPlaylists() {
         final List<Source> list = Store.sources(this);
         String[] items = new String[list.size() + 2];
         for (int i = 0; i < list.size(); i++) {
             Source s = list.get(i);
-            String mark = source != null && s.id.equals(source.id) ? "● " : "   ";
-            items[i] = mark + (s.name.isEmpty() ? "Playlist " + (i + 1) : s.name);
+            List<Channel> l = channelsBySource.get(s.id);
+            items[i] = "✎ " + (s.name.isEmpty() ? "Playlist " + (i + 1) : s.name)
+                    + (l != null ? String.format(Locale.US, "  (%,d)", l.size()) : "");
         }
         items[list.size()] = "+ Add playlist";
         items[list.size() + 1] = "⚙ Settings";
-        AlertDialog.Builder b = new AlertDialog.Builder(this)
-                .setTitle("Playlists")
+        new AlertDialog.Builder(this)
+                .setTitle("Playlists (tap to edit)")
                 .setItems(items, (d, which) -> {
-                    if (which == list.size()) {
-                        openSourceEditor(null);
-                    } else if (which == list.size() + 1) {
-                        showSettings();
-                    } else {
-                        source = list.get(which);
-                        Store.setCurrent(this, source.id);
-                        load(false, false);
-                    }
-                });
-        if (source != null) {
-            b.setNeutralButton("Edit current", (d, w) -> openSourceEditor(source.id));
-        }
-        b.setNegativeButton("Close", null).show();
+                    if (which == list.size()) openSourceEditor(null);
+                    else if (which == list.size() + 1) showSettings();
+                    else openSourceEditor(list.get(which).id);
+                })
+                .setNegativeButton("Close", null)
+                .show();
     }
 
     private void showSettings() {
@@ -753,10 +856,7 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != REQ_SOURCE || resultCode != RESULT_OK) return;
-        source = Store.current(this);
-        loadedSourceId = null;
-        if (source == null) showEmpty();
-        else load(true, false);
+        reloadEverything();
     }
 
     // ---------- adapters ----------
