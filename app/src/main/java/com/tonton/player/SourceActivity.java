@@ -190,6 +190,11 @@ public class SourceActivity extends Activity {
             source.type = Source.TYPE_REPO;
             source.repo = text(repoUrl);
             source.parts = new ArrayList<>(pickedParts);
+            if (foundLists != null) {
+                // remember everything the repo has now, so only lists added later count as new
+                source.knownPaths = new ArrayList<>();
+                for (String[] f : foundLists) source.knownPaths.add(f[2]);
+            }
             source.url = "";
             if (source.name.isEmpty()) {
                 RepoLists.Ref ref = RepoLists.parse(source.repo);
@@ -297,14 +302,14 @@ public class SourceActivity extends Activity {
                 .setPositiveButton("Done", (d, w) -> {
                     pickedParts.clear();
                     for (int i = 0; i < checked.length; i++) {
-                        if (checked[i]) pickedParts.add(new String[]{foundLists.get(i)[0], foundLists.get(i)[1]});
+                        if (checked[i]) pickedParts.add(foundLists.get(i).clone());
                     }
                     updateRepoStatus();
                 })
                 .setNeutralButton(allChecked(checked) ? "Select none" : "Select all", (d, w) -> {
                     boolean all = !allChecked(checked);
                     pickedParts.clear();
-                    if (all) for (String[] f : foundLists) pickedParts.add(new String[]{f[0], f[1]});
+                    if (all) for (String[] f : foundLists) pickedParts.add(f.clone());
                     updateRepoStatus();
                     showListPicker();
                 })

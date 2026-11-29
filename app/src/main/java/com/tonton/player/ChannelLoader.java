@@ -19,6 +19,15 @@ import java.util.Map;
 /** Loads channels for a playlist, from cache or from the network. Call off the main thread. */
 public final class ChannelLoader {
 
+    /** A short "what changed" message from the last load (new/renamed lists), or null. Read once. */
+    private static volatile String notice;
+
+    public static String takeNotice() {
+        String n = notice;
+        notice = null;
+        return n;
+    }
+
     private ChannelLoader() {}
 
     public static List<Channel> load(Context ctx, Source s, boolean refresh) throws Exception {
@@ -47,6 +56,7 @@ public final class ChannelLoader {
 
     /** Downloads each picked list and merges them; each list's channels are grouped under its name. */
     private static List<Channel> loadRepoParts(Context ctx, Source s) throws Exception {
+        syncWithRepo(ctx, s);
         if (s.parts.isEmpty()) throw new IOException("No lists picked. Edit the playlist and choose some.");
         List<Channel> out = new ArrayList<>();
         int failed = 0;
@@ -63,6 +73,108 @@ public final class ChannelLoader {
         }
         if (out.isEmpty() && failed > 0) throw new IOException("Couldn't download the picked lists");
         return out;
+    }
+
+    /**
+     * Re-scans the repo: adds lists that are new since last time and follows picked lists that
+     * were renamed or moved (matched by their name, e.g. "Malaysia"). Network trouble or GitHub's
+     * rate limit just means the saved picks are used as they are.
+     */
+    private static void syncWithRepo(Context ctx, Source s) {
+        RepoLists.Ref ref = RepoLists.parse(s.repo);
+        if (ref == null) return;
+        List<String[]> found;
+        try {
+            found = findRepoLists(ctx, ref);
+        } catch (Exception e) {
+            return;
+        }
+        if (found.isEmpty()) return;
+
+        Map<String, String[]> byPath = new HashMap<>();
+        Map<String, String[]> byUrl = new HashMap<>();
+        Map<String, List<String[]>> byLabel = new HashMap<>();
+        for (String[] f : found) {
+            byPath.put(f[2], f);
+            byUrl.put(f[1], f);
+            List<String[]> l = byLabel.get(f[0]);
+            if (l == null) {
+                l = new ArrayList<>();
+                byLabel.put(f[0], l);
+            }
+            l.add(f);
+        }
+
+        List<String> renamed = new ArrayList<>();
+        List<String> gone = new ArrayList<>();
+        java.util.Set<String> pickedPaths = new java.util.HashSet<>();
+        List<String[]> newParts = new ArrayList<>();
+        for (String[] p : s.parts) {
+            String path = p.length > 2 ? p[2] : "";
+            String[] f = !path.isEmpty() ? byPath.get(path) : byUrl.get(p[1]);
+            if (f == null) {
+                // moved/renamed: same list name, a path we don't already use
+                List<String[]> same = byLabel.get(p[0]);
+                if (same != null) {
+                    for (String[] cand : same) {
+                        if (!pickedPaths.contains(cand[2])) {
+                            f = cand;
+                            renamed.add(p[0]);
+                            break;
+                        }
+                    }
+                }
+            }
+            if (f == null) {
+                gone.add(p[0]);
+                newParts.add(p); // keep it; it may come back, and loading just skips it
+                continue;
+            }
+            pickedPaths.add(f[2]);
+            newParts.add(new String[]{f[0], f[1], f[2]});
+        }
+
+        // Lists that didn't exist at the last scan get added automatically
+        List<String> added = new ArrayList<>();
+        java.util.Set<String> known = new java.util.HashSet<>(s.knownPaths);
+        boolean firstScan = known.isEmpty();
+        if (!firstScan) {
+            for (String[] f : found) {
+                if (!known.contains(f[2]) && !pickedPaths.contains(f[2])) {
+                    newParts.add(new String[]{f[0], f[1], f[2]});
+                    pickedPaths.add(f[2]);
+                    added.add(f[0]);
+                }
+            }
+        }
+
+        s.parts = newParts;
+        s.knownPaths = new ArrayList<>();
+        for (String[] f : found) s.knownPaths.add(f[2]);
+        Store.saveSource(ctx, s);
+
+        StringBuilder msg = new StringBuilder();
+        if (!added.isEmpty()) msg.append(added.size()).append(" new list").append(added.size() == 1 ? "" : "s")
+                .append(" added: ").append(joinShort(added));
+        if (!renamed.isEmpty()) {
+            if (msg.length() > 0) msg.append(" · ");
+            msg.append("Followed renamed: ").append(joinShort(renamed));
+        }
+        if (!gone.isEmpty()) {
+            if (msg.length() > 0) msg.append(" · ");
+            msg.append("No longer in repo: ").append(joinShort(gone));
+        }
+        notice = msg.length() > 0 ? msg.toString() : null;
+    }
+
+    private static String joinShort(List<String> names) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < names.size() && i < 4; i++) {
+            if (i > 0) b.append(", ");
+            b.append(names.get(i));
+        }
+        if (names.size() > 4) b.append(" +").append(names.size() - 4).append(" more");
+        return b.toString();
     }
 
     /** Lists every .m3u/.m3u8 in a GitHub repo (or one folder of it): {label, rawUrl}, sorted by label. */

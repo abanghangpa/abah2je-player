@@ -28,7 +28,9 @@ public final class Source {
     public int refreshHours = 6;
     /** GitHub repo playlists: the repo link and the lists picked from it. */
     public String repo = "";
-    public List<String[]> parts = new ArrayList<>(); // {label, rawUrl}
+    public List<String[]> parts = new ArrayList<>(); // {label, rawUrl, path}
+    /** Every list path the repo had at the last scan, so truly new lists can be spotted. */
+    public List<String> knownPaths = new ArrayList<>();
 
     JSONObject toJson() throws JSONException {
         JSONObject o = new JSONObject();
@@ -44,8 +46,11 @@ public final class Source {
         o.put("refreshHours", refreshHours);
         o.put("repo", repo);
         JSONArray arr = new JSONArray();
-        for (String[] p : parts) arr.put(new JSONArray().put(p[0]).put(p[1]));
+        for (String[] p : parts) arr.put(new JSONArray().put(p[0]).put(p[1]).put(p.length > 2 ? p[2] : ""));
         o.put("parts", arr);
+        JSONArray known = new JSONArray();
+        for (String k : knownPaths) known.put(k);
+        o.put("knownPaths", known);
         return o;
     }
 
@@ -66,9 +71,13 @@ public final class Source {
         if (arr != null) {
             for (int i = 0; i < arr.length(); i++) {
                 JSONArray p = arr.optJSONArray(i);
-                if (p != null && p.length() >= 2) s.parts.add(new String[]{p.optString(0), p.optString(1)});
+                if (p != null && p.length() >= 2) {
+                    s.parts.add(new String[]{p.optString(0), p.optString(1), p.optString(2, "")});
+                }
             }
         }
+        JSONArray known = o.optJSONArray("knownPaths");
+        if (known != null) for (int i = 0; i < known.length(); i++) s.knownPaths.add(known.optString(i));
         return s;
     }
 }

@@ -240,6 +240,8 @@ public class MainActivity extends Activity {
                     boolean newSource = !s.id.equals(loadedSourceId);
                     loadedSourceId = s.id;
                     setChannels(list, newSource);
+                    String notice = ChannelLoader.takeNotice();
+                    if (notice != null) Toast.makeText(MainActivity.this, notice, Toast.LENGTH_LONG).show();
                     if (background) {
                         status.setText(String.format(Locale.US, "Channel list updated · %,d channels", list.size()));
                     } else {
