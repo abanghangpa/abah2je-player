@@ -14,6 +14,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.BaseAdapter;
+import android.widget.Button;
+import android.widget.SectionIndexer;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.ListView;
@@ -84,6 +86,11 @@ public class MainActivity extends Activity {
     private boolean checkingOffline;
     /** Playlists whose offline channels were already checked since the app started. */
     private static final Set<String> OFFLINE_CHECKED_THIS_LAUNCH = new HashSet<>();
+    private boolean sortAz;
+    private Button sortButton;
+    private final Map<Channel, String> sortKeys = ChannelSort.newKeyCache();
+    private final List<String> sectionLetters = new ArrayList<>();
+    private final List<Integer> sectionStarts = new ArrayList<>();
     private final Set<Channel> measuredSet = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
 
     private final GroupAdapter groupAdapter = new GroupAdapter();
@@ -139,6 +146,17 @@ public class MainActivity extends Activity {
             if (source != null) load(true, false);
         });
         findViewById(R.id.sources).setOnClickListener(v -> showPlaylists());
+        sortAz = Store.sortAz(this);
+        sortButton = findViewById(R.id.sort);
+        updateSortButton();
+        sortButton.setOnClickListener(v -> {
+            sortAz = !sortAz;
+            Store.setSortAz(this, sortAz);
+            updateSortButton();
+            rebuildGroups();
+            channelList.setSelection(0);
+            Toast.makeText(this, sortAz ? "Sorted A–Z" : "Playlist order", Toast.LENGTH_SHORT).show();
+        });
         sourceTitle.setOnClickListener(v -> showPlaylists());
 
         source = Store.current(this);
@@ -270,6 +288,7 @@ public class MainActivity extends Activity {
     private void setChannels(List<Channel> list, boolean newSource) {
         int keepPos = newSource ? 0 : channelList.getFirstVisiblePosition();
         all = list;
+        sortKeys.clear();
         nameTier.clear();
         for (Channel c : all) {
             String t = Quality.fromName(c.name);
@@ -324,7 +343,12 @@ public class MainActivity extends Activity {
         groupKeys.add(KEY_ALL);
         if (!offlineList.isEmpty()) groupKeys.add(KEY_OFF);
         for (String t : Quality.ORDER) if (byQuality.containsKey(t)) groupKeys.add(Q_PREFIX + t);
-        for (String g : byGroup.keySet()) groupKeys.add(G_PREFIX + g);
+        List<String> groupNamesOrdered = new ArrayList<>(byGroup.keySet());
+        if (sortAz) {
+            java.util.Collections.sort(groupNamesOrdered,
+                    (x, y) -> ChannelSort.sortKey(x).compareTo(ChannelSort.sortKey(y)));
+        }
+        for (String g : groupNamesOrdered) groupKeys.add(G_PREFIX + g);
         if (!groupKeys.contains(selectedKey)) selectedKey = KEY_ALL;
         groupAdapter.notifyDataSetChanged();
         groupList.setItemChecked(groupKeys.indexOf(selectedKey), true);
@@ -436,16 +460,28 @@ public class MainActivity extends Activity {
     }
 
     private void applyFilter() {
-        String q = search.getText().toString().trim().toLowerCase(Locale.ROOT);
+        String q = search.getText().toString().trim();
         if (q.isEmpty()) {
             shown = baseList();
         } else {
-            // Search looks through every channel, not just the open group
+            // Search looks through every channel (name and group), not just the open group.
+            // All words must match in any order: "sport hd" finds "HD Sports 1".
+            String[] words = ChannelSort.queryWords(q);
             List<Channel> out = new ArrayList<>();
-            for (Channel c : all) if (c.name.toLowerCase(Locale.ROOT).contains(q)) out.add(c);
+            for (Channel c : all) if (ChannelSort.matches(c, words, sortKeys)) out.add(c);
             shown = out;
         }
+        if (sortAz) {
+            shown = ChannelSort.sortAz(shown, sortKeys);
+            ChannelSort.buildSections(shown, sortKeys, sectionLetters, sectionStarts);
+        } else {
+            sectionLetters.clear();
+            sectionStarts.clear();
+        }
         channelAdapter.notifyDataSetChanged();
+        // ListView caches fast-scroll sections; toggling makes it pick up the new letters
+        channelList.setFastScrollEnabled(false);
+        channelList.setFastScrollEnabled(true);
     }
 
     // ---------- actions ----------
@@ -477,6 +513,10 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (channelList.hasFocus() && keyCode >= KeyEvent.KEYCODE_A && keyCode <= KeyEvent.KEYCODE_Z
+                && jumpToLetter((char) ('a' + keyCode - KeyEvent.KEYCODE_A))) {
+            return true;
+        }
         if (keyCode == KeyEvent.KEYCODE_MENU && channelList.hasFocus()) {
             toggleFavourite(channelList.getSelectedItemPosition());
             return true;
@@ -548,7 +588,43 @@ public class MainActivity extends Activity {
         ImageView logo;
     }
 
-    private class ChannelAdapter extends BaseAdapter {
+    private void updateSortButton() {
+        sortButton.setText(sortAz ? "A–Z ✓" : "A–Z");
+    }
+
+    /** Letter jump on TV remotes: pressing a letter key jumps to channels starting with it. */
+    private boolean jumpToLetter(char letter) {
+        if (!sortAz || sectionLetters.isEmpty()) return false;
+        String want = String.valueOf(Character.toUpperCase(letter));
+        int idx = sectionLetters.indexOf(want);
+        if (idx < 0) return false;
+        channelList.requestFocus();
+        channelList.setSelection(sectionStarts.get(idx));
+        return true;
+    }
+
+    private class ChannelAdapter extends BaseAdapter implements SectionIndexer {
+        @Override
+        public Object[] getSections() {
+            return sectionLetters.toArray();
+        }
+
+        @Override
+        public int getPositionForSection(int section) {
+            if (sectionStarts.isEmpty()) return 0;
+            return sectionStarts.get(Math.max(0, Math.min(section, sectionStarts.size() - 1)));
+        }
+
+        @Override
+        public int getSectionForPosition(int position) {
+            int s = 0;
+            for (int i = 0; i < sectionStarts.size(); i++) {
+                if (sectionStarts.get(i) <= position) s = i;
+                else break;
+            }
+            return s;
+        }
+
         @Override public int getCount() { return shown.size(); }
         @Override public Object getItem(int p) { return shown.get(p); }
         @Override public long getItemId(int p) { return p; }

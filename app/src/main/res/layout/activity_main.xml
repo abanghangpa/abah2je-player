@@ -21,7 +21,7 @@
             android:clickable="true"
             android:ellipsize="end"
             android:focusable="true"
-            android:maxWidth="220dp"
+            android:maxWidth="130dp"
             android:padding="8dp"
             android:singleLine="true"
             android:text="@string/app_name"
@@ -35,12 +35,19 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
             android:layout_weight="1"
-            android:hint="Search channels"
+            android:hint="Search channels or groups"
             android:imeOptions="actionSearch"
             android:inputType="text"
             android:singleLine="true"
             android:textColor="#FFFFFF"
             android:textColorHint="@color/text_dim" />
+
+        <Button
+            android:id="@+id/sort"
+            style="@android:style/Widget.Material.Button.Borderless.Colored"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="A–Z" />
 
         <Button
             android:id="@+id/refresh"

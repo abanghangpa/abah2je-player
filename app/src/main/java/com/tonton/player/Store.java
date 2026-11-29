@@ -79,6 +79,14 @@ public final class Store {
         prefs(c).edit().putString(KEY_SOURCES, arr.toString()).apply();
     }
 
+    public static boolean sortAz(Context c) {
+        return prefs(c).getBoolean("sortAz", false);
+    }
+
+    public static void setSortAz(Context c, boolean on) {
+        prefs(c).edit().putBoolean("sortAz", on).apply();
+    }
+
     public static Source current(Context c) {
         Source s = source(c, prefs(c).getString(KEY_CURRENT, null));
         if (s != null) return s;
