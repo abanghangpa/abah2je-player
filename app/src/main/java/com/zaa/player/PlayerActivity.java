@@ -565,14 +565,12 @@ public class PlayerActivity extends Activity {
             item.setLiveConfiguration(new MediaItem.LiveConfiguration.Builder()
                     .setTargetOffsetMs(liveOffset).build());
         }
-        // Licensed DRM: the provider's licence server issues the keys (as in their own apps)
-        androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider drmProvider =
-                new androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider();
-        drmProvider.setDrmHttpDataSourceFactory(http);
+        // Licensed DRM: the provider's licence server issues the keys (as in their own apps);
+        // a key written straight into the playlist is used directly instead
         MediaItem.DrmConfiguration drmConfig = drmConfigFor(c);
         if (drmConfig != null) item.setDrmConfiguration(drmConfig);
         MediaSource media = new DefaultMediaSourceFactory(dataSource)
-                .setDrmSessionManagerProvider(drmProvider)
+                .setDrmSessionManagerProvider(drmSessionManagerProvider(c, http))
                 .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(BufferMode.segmentRetries(bufferMode)))
                 .createMediaSource(item.build());
 
@@ -669,8 +667,33 @@ public class PlayerActivity extends Activity {
         offerBackup("is encrypted", false); // maybe another version isn't
     }
 
+    /**
+     * DRM session manager: ClearKey answered from the playlist's own key when one is written
+     * there, otherwise the usual licence-server session manager.
+     */
+    private androidx.media3.exoplayer.drm.DrmSessionManagerProvider drmSessionManagerProvider(
+            Channel c, DataSource.Factory http) {
+        InlineKey inline = c.inlineKey();
+        if (inline != null) {
+            androidx.media3.exoplayer.drm.DrmSessionManager local =
+                    new androidx.media3.exoplayer.drm.DefaultDrmSessionManager.Builder()
+                            .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID,
+                                    androidx.media3.exoplayer.drm.FrameworkMediaDrm.DEFAULT_PROVIDER)
+                            .build(new InlineClearKeyCallback(inline));
+            return item -> local;
+        }
+        androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider provider =
+                new androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider();
+        provider.setDrmHttpDataSourceFactory(http);
+        return provider;
+    }
+
     /** Licence settings for a channel: from the playlist line, else from the playlist's settings. */
     private MediaItem.DrmConfiguration drmConfigFor(Channel c) {
+        if (c.inlineKey() != null) {
+            // Key written straight into the playlist: ClearKey, answered locally (no server)
+            return new MediaItem.DrmConfiguration.Builder(C.CLEARKEY_UUID).build();
+        }
         String server = c.licenseServer();
         String type = c.drmType;
         Map<String, String> headers = c.licenseHeaders();
@@ -711,8 +734,8 @@ public class PlayerActivity extends Activity {
         if (isDrmError(e)) {
             Channel c = list.get(index);
             if (MainActivity.hasLicence(c, PlaybackQueue.sourceFor(c))) {
-                showError("🔒 The licence server refused this channel\n" + e.getErrorCodeName()
-                        + "\n\nCheck the licence details from your provider (playlist settings), "
+                showError("🔒 Couldn't decrypt this channel\n" + e.getErrorCodeName()
+                        + "\n\nCheck the licence details or key from your provider (playlist settings), "
                         + "or that your subscription covers this channel.\n\nPress ▲/▼ to change channel");
                 return;
             }

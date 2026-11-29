@@ -37,6 +37,8 @@ public final class Channel {
     // ----- cached derived details (computing twice is harmless, so no locking) -----
     private String sortKey, mergeKey, baseName, nameTier;
     private boolean tierDone;
+    private InlineKey inlineKey;
+    private boolean inlineKeyDone;
 
     // Thousands of channels share the same group names and header sets: keep one copy of each.
     private static final Map<String, String> GROUP_POOL = new ConcurrentHashMap<>();
@@ -85,8 +87,21 @@ public final class Channel {
     }
 
     /**
+     * Content key written straight into the playlist ({@code "kid:key"} or {@code "key"} in
+     * {@code #KODIPROP:inputstream.adaptive.license_key=…}), or null. Such channels play through
+     * ClearKey without a licence server — see {@link InlineClearKeyCallback}.
+     */
+    public InlineKey inlineKey() {
+        if (!inlineKeyDone) {
+            inlineKey = InlineKey.parse(drmLicense);
+            inlineKeyDone = true;
+        }
+        return inlineKey;
+    }
+
+    /**
      * Licence-server address the provider gave for this stream, or null. Keys written straight into
-     * a playlist (instead of a licence server) are not used.
+     * a playlist (instead of a licence server) are used through {@link #inlineKey()}.
      */
     public String licenseServer() {
         if (drmLicense == null) return null;
