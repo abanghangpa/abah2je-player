@@ -21,6 +21,11 @@ public final class Library {
     public static final String KEY_OFF = "off";
     public static final String KEY_QF = "qf";
     public static final String KEY_RECENT = "recent";
+    public static final String KEY_AZ = "az";          // the A–Z folder
+    public static final String L_PREFIX = "l:";        // l:<letter>
+    /** Letter rows in order: A … Z, then # for numbers and symbols. */
+    public static final String[] LETTERS = {"A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
+            "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "#"};
     public static final String Q_PREFIX = "q:";
     public static final String P_PREFIX = "p:";
     public static final String F_PREFIX = "f:";
@@ -71,6 +76,8 @@ public final class Library {
     public int favCount;
     /** Channels in the Quality folder: confirmed online (or watched), with a known quality. */
     public int qualityCount;
+    /** Channels by first letter of their name (for the A–Z folder). */
+    public final Map<String, List<Channel>> byLetter = new HashMap<>();
     public final List<Channel> recentList = new ArrayList<>();
     public int lockedCount;
     public int hiddenCount;
@@ -155,6 +162,16 @@ public final class Library {
                 }
                 q.add(c);
             }
+        }
+
+        for (Channel c : lib.all) {
+            String letter = ChannelSort.section(c.sortKey());
+            List<Channel> l = lib.byLetter.get(letter);
+            if (l == null) {
+                l = new ArrayList<>();
+                lib.byLetter.put(letter, l);
+            }
+            l.add(c);
         }
 
         for (String sid : in.sourceIds) lib.buildTree(sid, in);
@@ -261,7 +278,7 @@ public final class Library {
         View v = new View();
         String q = query == null ? "" : query.trim();
         boolean combined = !q.isEmpty() || KEY_ALL.equals(selectedKey) || KEY_FAV.equals(selectedKey)
-                || KEY_RECENT.equals(selectedKey)
+                || KEY_RECENT.equals(selectedKey) || KEY_AZ.equals(selectedKey) || selectedKey.startsWith(L_PREFIX)
                 || KEY_QF.equals(selectedKey) || selectedKey.startsWith(Q_PREFIX);
         List<Channel> list;
         boolean alreadyUnique = false;
@@ -279,7 +296,8 @@ public final class Library {
         if (hideDuplicates && !alreadyUnique && !KEY_OFF.equals(selectedKey)) {
             list = Dedupe.collapse(list, combined, offlineSet, v.copies);
         }
-        if (sortAz && !(q.isEmpty() && KEY_RECENT.equals(selectedKey))) {
+        boolean letterView = q.isEmpty() && (KEY_AZ.equals(selectedKey) || selectedKey.startsWith(L_PREFIX));
+        if ((sortAz || letterView) && !(q.isEmpty() && KEY_RECENT.equals(selectedKey))) {
             list = ChannelSort.sortAz(list, null);
             ChannelSort.buildSections(list, null, v.letters, v.starts);
         }
@@ -291,6 +309,11 @@ public final class Library {
     public int baseListSizeHint(String key) {
         if (KEY_ALL.equals(key)) return all.size();
         if (KEY_RECENT.equals(key)) return recentList.size();
+        if (KEY_AZ.equals(key)) return all.size();
+        if (key.startsWith(L_PREFIX)) {
+            List<Channel> l = byLetter.get(key.substring(L_PREFIX.length()));
+            return l != null ? l.size() : 0;
+        }
         if (KEY_FAV.equals(key)) return favCount;
         if (KEY_OFF.equals(key)) return offlineList.size();
         if (KEY_QF.equals(key)) return qualityCount;
@@ -302,6 +325,11 @@ public final class Library {
     public List<Channel> baseList(String key) {
         if (KEY_ALL.equals(key)) return all;
         if (KEY_RECENT.equals(key)) return recentList;
+        if (KEY_AZ.equals(key)) return all;
+        if (key.startsWith(L_PREFIX)) {
+            List<Channel> l = byLetter.get(key.substring(L_PREFIX.length()));
+            return l != null ? l : new ArrayList<>();
+        }
         if (KEY_OFF.equals(key)) return new ArrayList<>(offlineList);
         if (KEY_FAV.equals(key)) {
             List<Channel> out = new ArrayList<>();

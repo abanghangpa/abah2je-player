@@ -21,7 +21,7 @@
             android:clickable="true"
             android:ellipsize="end"
             android:focusable="true"
-            android:maxWidth="130dp"
+            android:maxWidth="160dp"
             android:padding="8dp"
             android:singleLine="true"
             android:text="@string/app_name"
@@ -29,18 +29,10 @@
             android:textSize="19sp"
             android:textStyle="bold" />
 
-        <EditText
-            android:id="@+id/search"
+        <View
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:hint="Search channels or groups"
-            android:imeOptions="actionSearch"
-            android:inputType="text"
-            android:singleLine="true"
-            android:textColor="#FFFFFF"
-            android:textColorHint="@color/text_dim" />
+            android:layout_height="1dp"
+            android:layout_weight="1" />
 
         <Button
             android:id="@+id/sort"
@@ -63,6 +55,20 @@
             android:layout_height="wrap_content"
             android:text="Playlists" />
     </LinearLayout>
+
+    <!-- Search gets its own full-width row so it never gets squeezed out on phones -->
+    <EditText
+        android:id="@+id/search"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:drawableStart="@android:drawable/ic_menu_search"
+        android:drawablePadding="6dp"
+        android:hint="Search channels or groups"
+        android:imeOptions="actionSearch"
+        android:inputType="text"
+        android:singleLine="true"
+        android:textColor="#FFFFFF"
+        android:textColorHint="@color/text_dim" />
 
     <LinearLayout
         android:layout_width="match_parent"

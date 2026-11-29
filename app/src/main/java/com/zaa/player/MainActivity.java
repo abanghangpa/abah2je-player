@@ -50,6 +50,8 @@ public class MainActivity extends Activity {
     private static final String KEY_OFF = Library.KEY_OFF;
     private static final String KEY_QF = Library.KEY_QF;
     private static final String KEY_RECENT = Library.KEY_RECENT;
+    private static final String KEY_AZ = Library.KEY_AZ;
+    private static final String L_PREFIX = Library.L_PREFIX;
     private static final String Q_PREFIX = Library.Q_PREFIX;
     private static final String P_PREFIX = Library.P_PREFIX;
     private static final String F_PREFIX = Library.F_PREFIX;
@@ -101,6 +103,7 @@ public class MainActivity extends Activity {
     private String expandedSource = "";
     private String expandedFolder = "";
     private boolean qualityExpanded;
+    private boolean azExpanded;
     private boolean firstLoadDone;
     private boolean resumeLastPending;
     // PIN lock: locked groups stay out of everything until the PIN is entered (relocks after 10 min away)
@@ -524,6 +527,12 @@ public class MainActivity extends Activity {
         if (!lib.recentList.isEmpty()) groupKeys.add(KEY_RECENT);
         groupKeys.add(KEY_ALL);
         if (!lib.offlineList.isEmpty()) groupKeys.add(KEY_OFF);
+        if (!lib.all.isEmpty()) {
+            groupKeys.add(KEY_AZ);
+            if (azExpanded) {
+                for (String l : Library.LETTERS) if (lib.byLetter.containsKey(l)) groupKeys.add(L_PREFIX + l);
+            }
+        }
         if (!lib.byQuality.isEmpty()) {
             groupKeys.add(KEY_QF);
             if (qualityExpanded) {
@@ -554,17 +563,18 @@ public class MainActivity extends Activity {
 
     private String parentKey(String key) {
         if (key.startsWith(Q_PREFIX)) return KEY_QF;
+        if (key.startsWith(L_PREFIX)) return KEY_AZ;
         String p = lib.parentOf.get(key);
         if (p != null && p.startsWith(P_PREFIX) && !showPlaylistRows()) return null;
         return p;
     }
 
     private boolean isFolder(String key) {
-        return KEY_QF.equals(key) || key.startsWith(F_PREFIX) || key.startsWith(P_PREFIX);
+        return KEY_QF.equals(key) || KEY_AZ.equals(key) || key.startsWith(F_PREFIX) || key.startsWith(P_PREFIX);
     }
 
     private int depth(String key) {
-        if (key.startsWith(Q_PREFIX)) return 1;
+        if (key.startsWith(Q_PREFIX) || key.startsWith(L_PREFIX)) return 1;
         int d = 0;
         String p = parentKey(key);
         while (p != null) {
@@ -577,6 +587,8 @@ public class MainActivity extends Activity {
     private void toggleFolder(String key) {
         if (KEY_QF.equals(key)) {
             qualityExpanded = !qualityExpanded;
+        } else if (KEY_AZ.equals(key)) {
+            azExpanded = !azExpanded;
         } else if (key.startsWith(P_PREFIX)) {
             expandedSource = key.equals(expandedSource) ? "" : key;
             if (!expandedSource.equals(key)) expandedFolder = "";
@@ -607,6 +619,8 @@ public class MainActivity extends Activity {
         if (KEY_ALL.equals(key)) return "All channels";
         if (KEY_OFF.equals(key)) return "⚠ Offline";
         if (KEY_QF.equals(key)) return (qualityExpanded ? "▾ " : "▸ ") + "▣ Quality";
+        if (KEY_AZ.equals(key)) return (azExpanded ? "▾ " : "▸ ") + "🔤 A–Z";
+        if (key.startsWith(L_PREFIX)) return INDENT + key.substring(L_PREFIX.length());
         if (key.startsWith(Q_PREFIX)) return INDENT + key.substring(Q_PREFIX.length());
         StringBuilder b = new StringBuilder();
         for (int i = 0; i < depth(key); i++) b.append(INDENT);
@@ -623,6 +637,7 @@ public class MainActivity extends Activity {
         if (KEY_ALL.equals(key)) return lib.uniqueAllCount;
         if (KEY_OFF.equals(key)) return lib.offlineList.size();
         if (KEY_QF.equals(key)) return lib.qualityCount;
+        if (KEY_AZ.equals(key) || key.startsWith(L_PREFIX)) return lib.baseListSizeHint(key);
         List<Channel> l = key.startsWith(Q_PREFIX) ? lib.byQuality.get(key.substring(Q_PREFIX.length()))
                 : lib.listForKey.get(key);
         return l != null ? l.size() : 0;
