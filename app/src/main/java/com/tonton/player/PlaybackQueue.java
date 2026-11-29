@@ -7,6 +7,7 @@ public final class PlaybackQueue {
     public static List<Channel> list;
     public static int index;
     public static String sourceUserAgent;
+    public static String sourceId;
 
     private PlaybackQueue() {}
 }

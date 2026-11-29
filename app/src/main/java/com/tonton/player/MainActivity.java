@@ -24,6 +24,7 @@ import android.widget.Toast;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -35,8 +36,10 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity {
 
     private static final int REQ_SOURCE = 1;
-    private static final int POS_FAV = 0;
-    private static final int POS_ALL = 1;
+    private static final String KEY_FAV = "fav";
+    private static final String KEY_ALL = "all";
+    private static final String Q_PREFIX = "q:";
+    private static final String G_PREFIX = "g:";
 
     private ListView groupList, channelList;
     private EditText search;
@@ -63,9 +66,15 @@ public class MainActivity extends Activity {
 
     private List<Channel> all = new ArrayList<>();
     private final Map<String, List<Channel>> byGroup = new LinkedHashMap<>();
-    private final List<String> groupNames = new ArrayList<>();
+    private final Map<String, List<Channel>> byQuality = new LinkedHashMap<>();
+    /** Sidebar entries: KEY_FAV, KEY_ALL, "q:&lt;tier&gt;", "g:&lt;group name&gt;". */
+    private final List<String> groupKeys = new ArrayList<>();
+    private String selectedKey = KEY_ALL;
     private Set<String> favs;
-    private int groupPos = POS_ALL;
+    private Map<String, Integer> measured = new java.util.HashMap<>();
+    private final IdentityHashMap<Channel, String> nameTier = new IdentityHashMap<>();
+    private final IdentityHashMap<Channel, String> tierOf = new IdentityHashMap<>();
+    private final Set<Channel> measuredSet = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
 
     private final GroupAdapter groupAdapter = new GroupAdapter();
     private final ChannelAdapter channelAdapter = new ChannelAdapter();
@@ -85,6 +94,7 @@ public class MainActivity extends Activity {
         progress = findViewById(R.id.progress);
 
         favs = Store.favourites(this);
+        measured = Store.measuredHeights(this);
         groupList.setAdapter(groupAdapter);
         channelList.setAdapter(channelAdapter);
 
@@ -95,7 +105,8 @@ public class MainActivity extends Activity {
         groupList.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
-                if (groupList.hasFocus() && pos != groupPos) selectGroup(pos);
+                if (groupList.hasFocus() && pos < groupKeys.size()
+                        && !groupKeys.get(pos).equals(selectedKey)) selectGroup(pos);
             }
 
             @Override
@@ -132,12 +143,20 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         favs = Store.favourites(this);
-        channelAdapter.notifyDataSetChanged();
-        groupAdapter.notifyDataSetChanged();
+        boolean returning = lastQueue != null && PlaybackQueue.list == lastQueue && lastQueue == shown;
+        int lastIndex = PlaybackQueue.index;
+        Map<String, Integer> m = Store.measuredHeights(this);
+        if (!m.equals(measured)) {
+            // new resolutions were measured while watching: regroup by quality
+            measured = m;
+            if (!all.isEmpty()) rebuildGroups();
+        } else {
+            channelAdapter.notifyDataSetChanged();
+            groupAdapter.notifyDataSetChanged();
+        }
         // Return to the channel last watched in the player
-        if (lastQueue != null && PlaybackQueue.list == lastQueue && lastQueue == shown
-                && PlaybackQueue.index < shown.size()) {
-            channelList.setSelection(PlaybackQueue.index);
+        if (returning && !shown.isEmpty()) {
+            channelList.setSelection(Math.min(lastIndex, shown.size() - 1));
             channelList.requestFocus();
         }
         handler.removeCallbacks(periodicCheck);
@@ -236,8 +255,13 @@ public class MainActivity extends Activity {
     private void setChannels(List<Channel> list, boolean newSource) {
         int keepPos = newSource ? 0 : channelList.getFirstVisiblePosition();
         all = list;
+        nameTier.clear();
+        for (Channel c : all) {
+            String t = Quality.fromName(c.name);
+            if (t != null) nameTier.put(c, t);
+        }
         if (newSource) {
-            groupPos = hasFavourites() ? POS_FAV : POS_ALL;
+            selectedKey = hasFavourites() ? KEY_FAV : KEY_ALL;
             search.setText("");
         }
         rebuildGroups();
@@ -249,6 +273,9 @@ public class MainActivity extends Activity {
 
     private void rebuildGroups() {
         byGroup.clear();
+        byQuality.clear();
+        tierOf.clear();
+        measuredSet.clear();
         for (Channel c : all) {
             List<Channel> g = byGroup.get(c.group);
             if (g == null) {
@@ -256,15 +283,46 @@ public class MainActivity extends Activity {
                 byGroup.put(c.group, g);
             }
             g.add(c);
+
+            // A resolution measured while watching beats a guess from the name
+            Integer h = source != null ? measured.get(Store.channelKey(source.id, c)) : null;
+            String tier = h != null ? Quality.fromHeight(h) : nameTier.get(c);
+            if (h != null) measuredSet.add(c);
+            if (tier != null) {
+                tierOf.put(c, tier);
+                List<Channel> q = byQuality.get(tier);
+                if (q == null) {
+                    q = new ArrayList<>();
+                    byQuality.put(tier, q);
+                }
+                q.add(c);
+            }
         }
-        groupNames.clear();
-        groupNames.add("★ Favourites");
-        groupNames.add("All channels");
-        groupNames.addAll(byGroup.keySet());
-        if (groupPos >= groupNames.size()) groupPos = POS_ALL;
+        groupKeys.clear();
+        groupKeys.add(KEY_FAV);
+        groupKeys.add(KEY_ALL);
+        for (String t : Quality.ORDER) if (byQuality.containsKey(t)) groupKeys.add(Q_PREFIX + t);
+        for (String g : byGroup.keySet()) groupKeys.add(G_PREFIX + g);
+        if (!groupKeys.contains(selectedKey)) selectedKey = KEY_ALL;
         groupAdapter.notifyDataSetChanged();
-        groupList.setItemChecked(groupPos, true);
+        groupList.setItemChecked(groupKeys.indexOf(selectedKey), true);
         applyFilter();
+    }
+
+    private String groupLabel(String key) {
+        if (KEY_FAV.equals(key)) return "★ Favourites";
+        if (KEY_ALL.equals(key)) return "All channels";
+        if (key.startsWith(Q_PREFIX)) return "▣ " + key.substring(Q_PREFIX.length());
+        return key.substring(G_PREFIX.length());
+    }
+
+    private int groupCount(String key) {
+        if (KEY_FAV.equals(key)) return countFavourites();
+        if (KEY_ALL.equals(key)) return all.size();
+        List<Channel> l = key.startsWith(Q_PREFIX)
+                ? byQuality.get(key.substring(Q_PREFIX.length()))
+                : byGroup.get(key.substring(G_PREFIX.length()));
+        return l != null ? l.size() : 0;
     }
 
     // ---------- filtering ----------
@@ -285,20 +343,23 @@ public class MainActivity extends Activity {
     }
 
     private void selectGroup(int pos) {
-        groupPos = pos;
+        if (pos < 0 || pos >= groupKeys.size()) return;
+        selectedKey = groupKeys.get(pos);
         groupList.setItemChecked(pos, true);
         applyFilter();
         channelList.setSelection(0);
     }
 
     private List<Channel> baseList() {
-        if (groupPos == POS_ALL) return all;
-        if (groupPos == POS_FAV) {
+        if (KEY_ALL.equals(selectedKey)) return all;
+        if (KEY_FAV.equals(selectedKey)) {
             List<Channel> out = new ArrayList<>();
             for (Channel c : all) if (isFav(c)) out.add(c);
             return out;
         }
-        List<Channel> g = byGroup.get(groupNames.get(groupPos));
+        List<Channel> g = selectedKey.startsWith(Q_PREFIX)
+                ? byQuality.get(selectedKey.substring(Q_PREFIX.length()))
+                : byGroup.get(selectedKey.substring(G_PREFIX.length()));
         return g != null ? g : new ArrayList<>();
     }
 
@@ -322,6 +383,7 @@ public class MainActivity extends Activity {
         PlaybackQueue.list = shown;
         PlaybackQueue.index = pos;
         PlaybackQueue.sourceUserAgent = source != null ? source.userAgent : null;
+        PlaybackQueue.sourceId = source != null ? source.id : null;
         lastQueue = shown;
         startActivity(new Intent(this, PlayerActivity.class));
     }
@@ -333,7 +395,7 @@ public class MainActivity extends Activity {
         favs = Store.favourites(this);
         Toast.makeText(this, (now ? "Added to favourites: " : "Removed from favourites: ") + c.name,
                 Toast.LENGTH_SHORT).show();
-        if (groupPos == POS_FAV && search.getText().length() == 0) {
+        if (KEY_FAV.equals(selectedKey) && search.getText().length() == 0) {
             applyFilter();
         } else {
             channelAdapter.notifyDataSetChanged();
@@ -395,28 +457,22 @@ public class MainActivity extends Activity {
     // ---------- adapters ----------
 
     private class GroupAdapter extends BaseAdapter {
-        @Override public int getCount() { return groupNames.size(); }
-        @Override public Object getItem(int p) { return groupNames.get(p); }
+        @Override public int getCount() { return groupKeys.size(); }
+        @Override public Object getItem(int p) { return groupKeys.get(p); }
         @Override public long getItemId(int p) { return p; }
 
         @Override
         public View getView(int pos, View convertView, ViewGroup parent) {
             TextView tv = (TextView) (convertView != null ? convertView
                     : LayoutInflater.from(MainActivity.this).inflate(R.layout.item_group, parent, false));
-            int count;
-            if (pos == POS_FAV) count = countFavourites();
-            else if (pos == POS_ALL) count = all.size();
-            else {
-                List<Channel> g = byGroup.get(groupNames.get(pos));
-                count = g != null ? g.size() : 0;
-            }
-            tv.setText(groupNames.get(pos) + "  (" + count + ")");
+            String key = groupKeys.get(pos);
+            tv.setText(groupLabel(key) + "  (" + groupCount(key) + ")");
             return tv;
         }
     }
 
     private static class Holder {
-        TextView num, name, star;
+        TextView num, name, star, quality;
         ImageView logo;
     }
 
@@ -435,6 +491,7 @@ public class MainActivity extends Activity {
                 h.num = v.findViewById(R.id.num);
                 h.name = v.findViewById(R.id.name);
                 h.star = v.findViewById(R.id.star);
+                h.quality = v.findViewById(R.id.quality);
                 h.logo = v.findViewById(R.id.logo);
                 v.setTag(h);
             } else {
@@ -444,6 +501,17 @@ public class MainActivity extends Activity {
             h.num.setText(String.valueOf(pos + 1));
             h.name.setText(c.name);
             h.star.setVisibility(isFav(c) ? View.VISIBLE : View.GONE);
+            String tier = tierOf.get(c);
+            if (tier == null) {
+                h.quality.setVisibility(View.GONE);
+            } else {
+                // filled badge = measured while watching, outline = guessed from the name
+                h.quality.setVisibility(View.VISIBLE);
+                h.quality.setText(Quality.badge(tier));
+                boolean real = measuredSet.contains(c);
+                h.quality.setBackgroundResource(real ? R.drawable.badge_measured : R.drawable.badge_guess);
+                h.quality.setTextColor(real ? 0xFF0E1116 : 0xFF9AA4B2);
+            }
             LogoLoader.load(c.logo, h.logo);
             return v;
         }

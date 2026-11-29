@@ -12,10 +12,12 @@ import android.view.WindowManager;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.VideoSize;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
@@ -120,6 +122,16 @@ public class PlayerActivity extends Activity {
             @Override
             public void onPlayerError(PlaybackException e) {
                 handleError(e);
+            }
+
+            @Override
+            public void onVideoSizeChanged(VideoSize size) {
+                if (size.height <= 0) return;
+                if (PlaybackQueue.sourceId != null) {
+                    Store.saveMeasuredHeight(PlayerActivity.this,
+                            Store.channelKey(PlaybackQueue.sourceId, list.get(index)), size.height);
+                }
+                if (info.getVisibility() == View.VISIBLE) updateInfoText();
             }
         });
         startChannel(false);
@@ -229,9 +241,19 @@ public class PlayerActivity extends Activity {
         showInfo();
     }
 
-    private void showInfo() {
+    private void updateInfoText() {
         Channel c = list.get(index);
-        info.setText((index + 1) + "   " + c.name + "\n" + c.group);
+        String text = (index + 1) + "   " + c.name + "\n" + c.group;
+        Format f = player != null ? player.getVideoFormat() : null;
+        if (f != null) {
+            String q = Quality.describe(f.width, f.height, f.frameRate, f.bitrate);
+            if (!q.isEmpty()) text += "\n" + q;
+        }
+        info.setText(text);
+    }
+
+    private void showInfo() {
+        updateInfoText();
         info.setVisibility(View.VISIBLE);
         handler.removeCallbacks(hideInfo);
         handler.postDelayed(hideInfo, 4000);

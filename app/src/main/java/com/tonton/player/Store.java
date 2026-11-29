@@ -8,8 +8,10 @@ import org.json.JSONException;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** Saved playlists, the current playlist and favourites. */
@@ -92,10 +94,34 @@ public final class Store {
         return new File(c.getFilesDir(), "channels_" + sourceId + ".tsv");
     }
 
+    // ---------- measured quality ----------
+
+    private static SharedPreferences qualityPrefs(Context c) {
+        return c.getSharedPreferences("quality", Context.MODE_PRIVATE);
+    }
+
+    /** Video heights measured while watching, keyed like favourites. */
+    public static Map<String, Integer> measuredHeights(Context c) {
+        Map<String, Integer> out = new HashMap<>();
+        for (Map.Entry<String, ?> e : qualityPrefs(c).getAll().entrySet()) {
+            if (e.getValue() instanceof Integer) out.put(e.getKey(), (Integer) e.getValue());
+        }
+        return out;
+    }
+
+    public static void saveMeasuredHeight(Context c, String key, int height) {
+        SharedPreferences p = qualityPrefs(c);
+        if (p.getInt(key, -1) != height) p.edit().putInt(key, height).apply();
+    }
+
     // ---------- favourites ----------
 
     public static String favKey(Source s, Channel ch) {
-        return s.id + "|" + ch.name;
+        return channelKey(s.id, ch);
+    }
+
+    public static String channelKey(String sourceId, Channel ch) {
+        return sourceId + "|" + ch.name;
     }
 
     public static Set<String> favourites(Context c) {
