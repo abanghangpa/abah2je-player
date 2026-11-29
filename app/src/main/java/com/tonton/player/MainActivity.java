@@ -594,7 +594,7 @@ public class MainActivity extends Activity {
         if (KEY_RECENT.equals(key)) return lib.recentList.size();
         if (KEY_ALL.equals(key)) return lib.uniqueAllCount;
         if (KEY_OFF.equals(key)) return lib.offlineList.size();
-        if (KEY_QF.equals(key)) return lib.tierOf.size();
+        if (KEY_QF.equals(key)) return lib.qualityCount;
         List<Channel> l = key.startsWith(Q_PREFIX) ? lib.byQuality.get(key.substring(Q_PREFIX.length()))
                 : lib.listForKey.get(key);
         return l != null ? l.size() : 0;
@@ -688,9 +688,14 @@ public class MainActivity extends Activity {
                 sweeping.set(false);
                 return;
             }
-            // favourites first, then everything else
+            // favourites first, then channels with a quality tag (fills the Quality folder fast), then the rest
             for (Channel c : everything) if (favSnapshot.contains(c.key) && st.needsSweep(c)) sweepQueue.add(c);
-            for (Channel c : everything) if (!favSnapshot.contains(c.key) && st.needsSweep(c)) sweepQueue.add(c);
+            for (Channel c : everything) {
+                if (!favSnapshot.contains(c.key) && c.nameTier() != null && st.needsSweep(c)) sweepQueue.add(c);
+            }
+            for (Channel c : everything) {
+                if (!favSnapshot.contains(c.key) && c.nameTier() == null && st.needsSweep(c)) sweepQueue.add(c);
+            }
             if (sweepQueue.isEmpty() && sweepPriority.isEmpty()) {
                 sweeping.set(false);
                 return;

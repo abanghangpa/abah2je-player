@@ -66,6 +66,8 @@ public final class Library {
     public List<Channel> allUnique;
     public Map<Channel, List<Channel>> allUniqueCopies = new IdentityHashMap<>();
     public int favCount;
+    /** Channels in the Quality folder: confirmed online (or watched), with a known quality. */
+    public int qualityCount;
     public final List<Channel> recentList = new ArrayList<>();
     public int hiddenCount;
     public int uniqueAllCount;
@@ -131,8 +133,11 @@ public final class Library {
             Integer h = in.measured.get(k);
             String tier = h != null ? Quality.fromHeight(h) : c.nameTier();
             if (h != null) lib.measuredSet.add(c);
-            if (tier != null) {
-                lib.tierOf.put(c, tier);
+            if (tier != null) lib.tierOf.put(c, tier); // badge shown everywhere
+            // the Quality folder only lists channels known to work: confirmed online or watched
+            boolean works = !lib.offlineSet.contains(c) && (lib.onlineSet.contains(c) || h != null);
+            if (tier != null && works) {
+                lib.qualityCount++;
                 List<Channel> q = lib.byQuality.get(tier);
                 if (q == null) {
                     q = new ArrayList<>();
@@ -278,7 +283,7 @@ public final class Library {
         if (KEY_RECENT.equals(key)) return recentList.size();
         if (KEY_FAV.equals(key)) return favCount;
         if (KEY_OFF.equals(key)) return offlineList.size();
-        if (KEY_QF.equals(key)) return tierOf.size();
+        if (KEY_QF.equals(key)) return qualityCount;
         List<Channel> l = key.startsWith(Q_PREFIX) ? byQuality.get(key.substring(Q_PREFIX.length()))
                 : listForKey.get(key);
         return l != null ? l.size() : 0;
@@ -295,7 +300,10 @@ public final class Library {
         }
         if (KEY_QF.equals(key)) {
             List<Channel> out = new ArrayList<>();
-            for (Channel c : all) if (tierOf.containsKey(c)) out.add(c);
+            for (String t : Quality.ORDER) {
+                List<Channel> l = byQuality.get(t);
+                if (l != null) out.addAll(l);
+            }
             return out;
         }
         List<Channel> l = key.startsWith(Q_PREFIX) ? byQuality.get(key.substring(Q_PREFIX.length()))
