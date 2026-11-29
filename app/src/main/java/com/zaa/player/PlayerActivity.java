@@ -1,4 +1,4 @@
-package com.tonton.player;
+package com.zaa.player;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -994,12 +994,12 @@ public class PlayerActivity extends Activity {
     private void showAudioHelp() {
         new AlertDialog.Builder(this)
                 .setTitle("Lip-sync & surround")
-                .setMessage("Lip-sync: Tonton uses the delay that your Bluetooth speaker or headphones report to "
+                .setMessage("Lip-sync: ZAA uses the delay that your Bluetooth speaker or headphones report to "
                         + "Android, so sound and picture normally line up by themselves. If they don't, the "
                         + "headset is reporting the wrong delay. Try reconnecting it, or the developer option "
                         + "'Disable Bluetooth A2DP hardware offload'.\n\n"
                         + "Surround: when the box is connected over HDMI to a soundbar or receiver that supports "
-                        + "Dolby, Tonton sends Dolby Digital / Digital Plus to it untouched. Check the TV box's "
+                        + "Dolby, ZAA sends Dolby Digital / Digital Plus to it untouched. Check the TV box's "
                         + "sound settings: set the audio output to 'Auto' or 'Passthrough'.")
                 .setPositiveButton("OK", null)
                 .show();

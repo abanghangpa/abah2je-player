@@ -1,4 +1,4 @@
-package com.tonton.player;
+package com.zaa.player;
 
 import java.util.Arrays;
 import java.util.HashSet;
@@ -10,7 +10,7 @@ public final class RepoLists {
 
     /** File names too generic to describe a list; the folder name is used instead. */
     private static final Set<String> GENERIC = new HashSet<>(Arrays.asList(
-            "livetv", "live", "playlist", "playlists", "index", "channels", "channel", "list", "tv", "iptv",
+            "livetv", "live", "playlist", "playlists", "index", "channels", "channel", "list", "tv",
             "streams", "main", "all", "output", "m3u", "default"));
 
     private RepoLists() {}

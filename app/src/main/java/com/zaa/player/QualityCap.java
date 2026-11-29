@@ -1,4 +1,4 @@
-package com.tonton.player;
+package com.zaa.player;
 
 /** Highest video quality the player may pick when a stream offers several. */
 public final class QualityCap {

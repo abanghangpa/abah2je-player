@@ -1,4 +1,4 @@
-package com.tonton.player;
+package com.zaa.player;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -17,7 +17,7 @@ import java.util.Set;
 /** Saved playlists, the current playlist and favourites. */
 public final class Store {
 
-    private static final String PREFS = "tonton";
+    private static final String PREFS = "tonton"; // storage name from the first version (keeps your data)
     private static final String KEY_SOURCES = "sources";
     private static final String KEY_CURRENT = "current";
     private static final String KEY_FAVS = "favourites";

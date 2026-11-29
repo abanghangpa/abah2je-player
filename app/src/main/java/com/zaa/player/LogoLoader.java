@@ -1,4 +1,4 @@
-package com.tonton.player;
+package com.zaa.player;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;

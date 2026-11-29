@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "TontonPlayer"
+rootProject.name = "ZAA"
 include(":app")

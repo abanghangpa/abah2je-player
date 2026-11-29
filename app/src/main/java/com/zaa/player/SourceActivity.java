@@ -1,4 +1,4 @@
-package com.tonton.player;
+package com.zaa.player;
 
 import android.app.Activity;
 import android.app.AlertDialog;

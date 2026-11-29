@@ -3,10 +3,11 @@ plugins {
 }
 
 android {
-    namespace = "com.tonton.player"
+    namespace = "com.zaa.player"
     compileSdk = 35
 
     defaultConfig {
+        // Internal app ID kept from the first version so updates install over it and keep your data
         applicationId = "com.tonton.player"
         minSdk = 21
         targetSdk = 34

@@ -1,4 +1,4 @@
-package com.tonton.player;
+package com.zaa.player;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -13,7 +13,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Parses M3U / M3U8 (extended) IPTV playlists, including the ways playlists attach
+ * Parses M3U / M3U8 (extended) playlists, including the ways playlists attach
  * HTTP headers to a stream:
  * <ul>
  *   <li>EXTINF attributes: user-agent, http-user-agent, http-referrer, http-origin</li>

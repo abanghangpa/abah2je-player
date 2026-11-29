@@ -1,4 +1,4 @@
-package com.tonton.player;
+package com.zaa.player;
 
 import android.app.Application;
 import android.os.Build;
@@ -24,7 +24,7 @@ public class App extends Application {
             try {
                 StringWriter sw = new StringWriter();
                 PrintWriter pw = new PrintWriter(sw);
-                pw.println("Tonton Player crash report");
+                pw.println("ZAA crash report");
                 pw.println("Time: " + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date()));
                 pw.println("App version: " + versionName());
                 pw.println("Device: " + Build.MANUFACTURER + " " + Build.MODEL + " (Android " + Build.VERSION.RELEASE

@@ -1,4 +1,4 @@
-package com.tonton.player;
+package com.zaa.player;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
@@ -19,7 +19,7 @@ import java.util.Map;
 /** Stores a parsed channel list on disk so the app opens instantly next time. */
 public final class ChannelCache {
 
-    private static final String HEADER = "#TONTON-CACHE-2";
+    private static final String HEADER = "#ZAA-CACHE-2";
 
     private ChannelCache() {}
 

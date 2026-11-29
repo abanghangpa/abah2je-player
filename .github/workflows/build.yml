@@ -41,15 +41,15 @@ jobs:
         run: rm -f app/release.keystore
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk TontonPlayer-1.0.${{ github.run_number }}.apk
+        run: cp app/build/outputs/apk/release/app-release.apk ZAA-1.0.${{ github.run_number }}.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: TontonPlayer-apk
-          path: TontonPlayer-*.apk
+          name: ZAA-apk
+          path: ZAA-*.apk
 
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
-          name: Tonton Player 1.0.${{ github.run_number }}
-          files: TontonPlayer-*.apk
+          name: ZAA 1.0.${{ github.run_number }}
+          files: ZAA-*.apk

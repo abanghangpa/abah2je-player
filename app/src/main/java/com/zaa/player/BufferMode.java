@@ -1,4 +1,4 @@
-package com.tonton.player;
+package com.zaa.player;
 
 /**
  * Buffer presets. For live TV the buffer can only hold video that has already been published,

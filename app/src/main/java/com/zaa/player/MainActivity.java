@@ -1,4 +1,4 @@
-package com.tonton.player;
+package com.zaa.player;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -1263,12 +1263,12 @@ public class MainActivity extends Activity {
         }
         final String text = report;
         new AlertDialog.Builder(this)
-                .setTitle("Tonton closed unexpectedly last time")
+                .setTitle("ZAA closed unexpectedly last time")
                 .setMessage("A crash report was saved. Sharing it helps get the problem fixed.")
                 .setPositiveButton("Share report", (d, w) -> {
                     Intent send = new Intent(Intent.ACTION_SEND);
                     send.setType("text/plain");
-                    send.putExtra(Intent.EXTRA_SUBJECT, "Tonton Player crash report");
+                    send.putExtra(Intent.EXTRA_SUBJECT, "ZAA crash report");
                     send.putExtra(Intent.EXTRA_TEXT, text);
                     try {
                         startActivity(Intent.createChooser(send, "Share crash report"));
