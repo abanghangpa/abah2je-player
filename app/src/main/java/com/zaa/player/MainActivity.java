@@ -67,6 +67,11 @@ public class MainActivity extends Activity {
     private EditText search;
     private TextView sourceTitle, status;
     private ProgressBar progress;
+    // phone held upright: one column, groups in a slide-out panel
+    private TextView groupButton;
+    private View scrim;
+    private android.widget.FrameLayout sideSlot, drawerSlot;
+    private boolean compact;
 
     private final ExecutorService exec = Executors.newSingleThreadExecutor();      // playlist loading
     private final ExecutorService modelExec = Executors.newSingleThreadExecutor(); // building the model
@@ -153,6 +158,13 @@ public class MainActivity extends Activity {
         sourceTitle = findViewById(R.id.sourceTitle);
         status = findViewById(R.id.status);
         progress = findViewById(R.id.progress);
+        groupButton = findViewById(R.id.groupButton);
+        scrim = findViewById(R.id.scrim);
+        sideSlot = findViewById(R.id.sideSlot);
+        drawerSlot = findViewById(R.id.drawerSlot);
+        groupButton.setOnClickListener(v -> openDrawer());
+        scrim.setOnClickListener(v -> closeDrawer());
+        applyLayoutMode();
 
         LogoLoader.init(this);
         favs = Store.favourites(this);
@@ -176,6 +188,7 @@ public class MainActivity extends Activity {
                 toggleFolder(key);
             } else {
                 selectGroup(pos);
+                closeDrawer();
                 channelList.requestFocus();
             }
         });
@@ -295,6 +308,94 @@ public class MainActivity extends Activity {
     }
 
     // =====================================================================================
+    // Phone (upright) vs TV / landscape layout
+    // =====================================================================================
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        applyLayoutMode();
+    }
+
+    private void applyLayoutMode() {
+        android.content.res.Configuration cfg = getResources().getConfiguration();
+        boolean tv = getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
+        compact = !tv && cfg.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+                && cfg.smallestScreenWidthDp < 600;
+        android.view.ViewGroup parent = (android.view.ViewGroup) groupList.getParent();
+        android.view.ViewGroup target = compact ? drawerSlot : sideSlot;
+        if (parent != target) {
+            parent.removeView(groupList);
+            target.addView(groupList, new android.widget.FrameLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        sideSlot.setVisibility(compact ? View.GONE : View.VISIBLE);
+        groupButton.setVisibility(compact ? View.VISIBLE : View.GONE);
+        if (compact) {
+            int w = getResources().getDisplayMetrics().widthPixels;
+            int max = (int) (340 * getResources().getDisplayMetrics().density);
+            drawerSlot.getLayoutParams().width = Math.min(max, (int) (w * 0.85f));
+            drawerSlot.requestLayout();
+        } else {
+            drawerSlot.setVisibility(View.GONE);
+            scrim.setVisibility(View.GONE);
+        }
+        updateGroupButton();
+    }
+
+    private void openDrawer() {
+        if (!compact) return;
+        scrim.setVisibility(View.VISIBLE);
+        drawerSlot.setVisibility(View.VISIBLE);
+        drawerSlot.setTranslationX(-drawerSlot.getLayoutParams().width);
+        drawerSlot.animate().translationX(0).setDuration(180).start();
+        int pos = groupKeys.indexOf(selectedKey);
+        if (pos >= 0) groupList.setSelection(Math.max(0, pos - 2));
+        groupList.requestFocus();
+    }
+
+    private void closeDrawer() {
+        if (!compact || drawerSlot.getVisibility() != View.VISIBLE) return;
+        scrim.setVisibility(View.GONE);
+        drawerSlot.animate().translationX(-drawerSlot.getWidth()).setDuration(150)
+                .withEndAction(() -> drawerSlot.setVisibility(View.GONE)).start();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (compact && drawerSlot.getVisibility() == View.VISIBLE) {
+            closeDrawer();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    /** "☰  Malaysia · News  (12)  ▾" */
+    private void updateGroupButton() {
+        if (groupButton == null || !compact) return;
+        String label = groupLabel(selectedKey).trim();
+        if (label.startsWith("▸ ") || label.startsWith("▾ ")) label = label.substring(2);
+        groupButton.setText(String.format(Locale.US, "☰   %s   (%,d)   ▾", label, groupCount(selectedKey)));
+    }
+
+    /** In mixed views, show which playlist/group a channel comes from. */
+    private boolean showSubtitles() {
+        return search.getText().length() > 0 || KEY_ALL.equals(selectedKey) || KEY_FAV.equals(selectedKey)
+                || KEY_RECENT.equals(selectedKey) || KEY_OFF.equals(selectedKey) || KEY_QF.equals(selectedKey)
+                || KEY_AZ.equals(selectedKey) || selectedKey.startsWith(Q_PREFIX) || selectedKey.startsWith(L_PREFIX)
+                || selectedKey.startsWith(P_PREFIX) || selectedKey.startsWith(F_PREFIX);
+    }
+
+    private String subtitleOf(Channel c) {
+        String g = c.group == null ? "" : c.group;
+        if (sources.size() > 1) {
+            Source s = sourcesById.get(lib.sourceIdOf.get(c));
+            if (s != null && s.name != null && !s.name.isEmpty()) return g.isEmpty() ? s.name : s.name + " · " + g;
+        }
+        return g;
+    }
+
+    // =====================================================================================
     // Loading playlists
     // =====================================================================================
 
@@ -407,8 +508,8 @@ public class MainActivity extends Activity {
             if (bad.size() == 1) b.append(" (").append(loadErrors.values().iterator().next()).append(')');
         } else if (lib.all.size() > 0 && lib.checkedCount < lib.all.size() && Store.sweepEnabled(this)) {
             int done = Math.min(lib.all.size(), lib.checkedCount + sweptNow.get());
-            b.append(String.format(Locale.US, " · checked %,d of %,d%s", done, lib.all.size(),
-                    sweeping.get() ? "…" : ""));
+            b.append(String.format(Locale.US, " · %s %,d / %,d links", sweeping.get() ? "checking" : "checked",
+                    done, lib.all.size()));
         } else {
             b.append(" · long-press a channel to favourite");
         }
@@ -559,6 +660,7 @@ public class MainActivity extends Activity {
         selectedKey = k != null ? k : KEY_ALL;
         groupAdapter.notifyDataSetChanged();
         groupList.setItemChecked(groupKeys.indexOf(selectedKey), true);
+        updateGroupButton();
     }
 
     private String parentKey(String key) {
@@ -647,6 +749,7 @@ public class MainActivity extends Activity {
         if (pos < 0 || pos >= groupKeys.size()) return;
         selectedKey = groupKeys.get(pos);
         groupList.setItemChecked(pos, true);
+        updateGroupButton();
         requestFilter(false);
     }
 
@@ -1471,7 +1574,7 @@ public class MainActivity extends Activity {
     }
 
     private static class Holder {
-        TextView num, name, star, quality, dot;
+        TextView num, name, star, quality, dot, sub;
         ImageView logo;
     }
 
@@ -1532,6 +1635,7 @@ public class MainActivity extends Activity {
                 h.name = v.findViewById(R.id.name);
                 h.star = v.findViewById(R.id.star);
                 h.dot = v.findViewById(R.id.dot);
+                h.sub = v.findViewById(R.id.sub);
                 h.quality = v.findViewById(R.id.quality);
                 h.logo = v.findViewById(R.id.logo);
                 v.setTag(h);
@@ -1550,6 +1654,9 @@ public class MainActivity extends Activity {
             }
             h.star.setVisibility(isFav(c) ? View.VISIBLE : View.GONE);
             h.dot.setVisibility(lib.onlineSet.contains(c) ? View.VISIBLE : View.INVISIBLE);
+            String sub = showSubtitles() ? subtitleOf(c) : "";
+            h.sub.setText(sub);
+            h.sub.setVisibility(sub.isEmpty() ? View.GONE : View.VISIBLE);
             boolean off = lib.offlineSet.contains(c);
             String tier = lib.tierOf.get(c);
             h.name.setTextColor(off ? 0xFF8A6A6A : 0xFFFFFFFF);

@@ -5,8 +5,12 @@
     android:background="@color/bg"
     android:fitsSystemWindows="true"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:paddingStart="12dp"
+    android:paddingTop="8dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="8dp">
 
+    <!-- Top bar: name + compact icon buttons (always fits, even on small phones) -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -15,30 +19,28 @@
 
         <TextView
             android:id="@+id/sourceTitle"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_weight="1"
             android:background="@drawable/list_selector"
             android:clickable="true"
             android:ellipsize="end"
             android:focusable="true"
-            android:maxWidth="160dp"
-            android:padding="8dp"
+            android:padding="6dp"
             android:singleLine="true"
             android:text="@string/app_name"
             android:textColor="#FFFFFF"
-            android:textSize="19sp"
+            android:textSize="20sp"
             android:textStyle="bold" />
-
-        <View
-            android:layout_width="0dp"
-            android:layout_height="1dp"
-            android:layout_weight="1" />
 
         <Button
             android:id="@+id/sort"
             style="@android:style/Widget.Material.Button.Borderless.Colored"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:minWidth="52dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
             android:text="A–Z" />
 
         <Button
@@ -46,14 +48,24 @@
             style="@android:style/Widget.Material.Button.Borderless.Colored"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Refresh" />
+            android:contentDescription="Refresh"
+            android:minWidth="48dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="↻"
+            android:textSize="20sp" />
 
         <Button
             android:id="@+id/sources"
             style="@android:style/Widget.Material.Button.Borderless.Colored"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Playlists" />
+            android:contentDescription="Playlists and settings"
+            android:minWidth="48dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="⚙"
+            android:textSize="20sp" />
     </LinearLayout>
 
     <!-- Search gets its own full-width row so it never gets squeezed out on phones -->
@@ -70,12 +82,32 @@
         android:textColor="#FFFFFF"
         android:textColorHint="@color/text_dim" />
 
+    <!-- Phone (upright): shows where you are; tap to open the groups panel -->
+    <TextView
+        android:id="@+id/groupButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:background="@drawable/group_button_bg"
+        android:clickable="true"
+        android:ellipsize="end"
+        android:focusable="true"
+        android:paddingStart="12dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="10dp"
+        android:singleLine="true"
+        android:textColor="#FFFFFF"
+        android:textSize="16sp"
+        android:visibility="gone" />
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="8dp">
+        android:paddingStart="4dp">
 
         <ProgressBar
             android:id="@+id/progress"
@@ -89,39 +121,71 @@
             android:id="@+id/status"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="2"
             android:textColor="@color/text_dim"
-            android:textSize="13sp" />
+            android:textSize="12sp" />
     </LinearLayout>
 
-    <LinearLayout
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="8dp"
-        android:layout_weight="1"
-        android:orientation="horizontal">
+        android:layout_marginTop="6dp"
+        android:layout_weight="1">
 
-        <ListView
-            android:id="@+id/groups"
-            android:layout_width="0dp"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:layout_weight="1"
+            android:orientation="horizontal">
+
+            <!-- TV / landscape: groups column lives here -->
+            <FrameLayout
+                android:id="@+id/sideSlot"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1">
+
+                <ListView
+                    android:id="@+id/groups"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@color/panel"
+                    android:choiceMode="singleChoice"
+                    android:divider="@android:color/transparent"
+                    android:dividerHeight="0dp"
+                    android:listSelector="@drawable/list_selector"
+                    android:nextFocusRight="@+id/channels" />
+            </FrameLayout>
+
+            <ListView
+                android:id="@+id/channels"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="2.3"
+                android:divider="@color/divider"
+                android:dividerHeight="1px"
+                android:fastScrollEnabled="true"
+                android:listSelector="@drawable/list_selector"
+                android:nextFocusLeft="@+id/groups" />
+        </LinearLayout>
+
+        <!-- Phone (upright): groups slide in over the list -->
+        <View
+            android:id="@+id/scrim"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#99000000"
+            android:clickable="true"
+            android:visibility="gone" />
+
+        <FrameLayout
+            android:id="@+id/drawerSlot"
+            android:layout_width="300dp"
+            android:layout_height="match_parent"
+            android:layout_gravity="start"
             android:background="@color/panel"
-            android:choiceMode="singleChoice"
-            android:divider="@android:color/transparent"
-            android:dividerHeight="0dp"
-            android:listSelector="@drawable/list_selector"
-            android:nextFocusRight="@+id/channels" />
-
-        <ListView
-            android:id="@+id/channels"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_marginStart="8dp"
-            android:layout_weight="2.3"
-            android:divider="@color/divider"
-            android:dividerHeight="1px"
-            android:fastScrollEnabled="true"
-            android:listSelector="@drawable/list_selector"
-            android:nextFocusLeft="@+id/groups" />
-    </LinearLayout>
+            android:elevation="8dp"
+            android:visibility="gone" />
+    </FrameLayout>
 </LinearLayout>
