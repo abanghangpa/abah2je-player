@@ -150,6 +150,33 @@ public class PlayerActivity extends Activity {
     private final StringBuilder numberTyped = new StringBuilder();
     private final Runnable commitNumber = this::goToTypedNumber;
 
+    // ----- data meter -----
+    private static final long HEAVY_BYTES_PER_HOUR = 1_500_000_000L; // warn above ~1.5 GB/hour on mobile data
+    private final java.util.concurrent.atomic.AtomicLong bytesTotal = new java.util.concurrent.atomic.AtomicLong();
+    private final long[] rateBytes = new long[13];   // samples every 5s -> last 60s
+    private final long[] rateTimes = new long[13];
+    private int rateIdx;
+    private long lastSavedBytes;
+    private boolean metered;
+    private final java.util.Set<String> warnedChannels = new java.util.HashSet<>();
+    private final androidx.media3.datasource.TransferListener meter = new androidx.media3.datasource.TransferListener() {
+        @Override public void onTransferInitializing(DataSource source, androidx.media3.datasource.DataSpec spec, boolean isNetwork) {}
+        @Override public void onTransferStart(DataSource source, androidx.media3.datasource.DataSpec spec, boolean isNetwork) {}
+        @Override public void onTransferEnd(DataSource source, androidx.media3.datasource.DataSpec spec, boolean isNetwork) {}
+
+        @Override
+        public void onBytesTransferred(DataSource source, androidx.media3.datasource.DataSpec spec, boolean isNetwork, int bytes) {
+            if (isNetwork) bytesTotal.addAndGet(bytes);
+        }
+    };
+    private final Runnable meterTick = new Runnable() {
+        @Override
+        public void run() {
+            sampleMeter();
+            handler.postDelayed(this, 5000);
+        }
+    };
+
     // device connection
     private final ExecutorService netExec = Executors.newSingleThreadExecutor();
     private boolean waitingForNetwork;
@@ -317,6 +344,8 @@ public class PlayerActivity extends Activity {
         createPlayer();
         startChannel(false);
         showInfo();
+        handler.removeCallbacks(meterTick);
+        handler.postDelayed(meterTick, 5000);
     }
 
     @Override
@@ -328,6 +357,7 @@ public class PlayerActivity extends Activity {
         netCheckToken++;
         releasePlayer();
         restoreDisplayMode();
+        saveMobileBytes();
         final StatusStore st = StatusStore.get(this);
         netExec.execute(st::save);
     }
@@ -523,7 +553,8 @@ public class PlayerActivity extends Activity {
         Map<String, String> headers = new HashMap<>(
                 StreamHeaders.forChannel(c, sourceUa(c)));
         String ua = headers.remove(Channel.UA);
-        OkHttpDataSource.Factory http = new OkHttpDataSource.Factory(httpClient()).setUserAgent(ua);
+        OkHttpDataSource.Factory http = new OkHttpDataSource.Factory(httpClient()).setUserAgent(ua)
+                .setTransferListener(meter); // counts every byte downloaded (data meter)
         if (!headers.isEmpty()) http.setDefaultRequestProperties(headers);
         DataSource.Factory dataSource = new DefaultDataSource.Factory(this, http);
 
@@ -552,6 +583,75 @@ public class PlayerActivity extends Activity {
         if (c.drm) return true;
         StatusStore.Entry e = c.key == null ? null : StatusStore.get(this).entry(c.key);
         return e != null && e.state == StatusStore.PROTECTED && e.urlHash == c.url.hashCode();
+    }
+
+    // ---------- data meter ----------
+
+    @SuppressWarnings("deprecation")
+    private boolean isMetered() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            return cm != null && cm.isActiveNetworkMetered();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void sampleMeter() {
+        metered = isMetered();
+        rateIdx = (rateIdx + 1) % rateBytes.length;
+        rateBytes[rateIdx] = bytesTotal.get();
+        rateTimes[rateIdx] = System.currentTimeMillis();
+        saveMobileBytes();
+        if (info.getVisibility() == View.VISIBLE) updateInfoText();
+        // warn once per channel when it's heavy on mobile data
+        long perHour = bytesPerHour();
+        Channel c = list.get(index);
+        if (metered && perHour > HEAVY_BYTES_PER_HOUR && warnedChannels.add(c.url)) {
+            Toast.makeText(this, "⚠ On mobile data: \"" + c.name + "\" uses about " + formatBytes(perHour)
+                    + " per hour.\nHold the screen (or MENU) → Other versions for a lighter copy.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Download rate over the last minute, as bytes per hour (0 until there's enough data). */
+    private long bytesPerHour() {
+        int oldest = (rateIdx + 1) % rateBytes.length;
+        long t0 = rateTimes[oldest], t1 = rateTimes[rateIdx];
+        if (t0 == 0) { // fewer than 13 samples yet: use the first one we have
+            for (int i = 0; i < rateTimes.length; i++) {
+                int k = (oldest + i) % rateTimes.length;
+                if (rateTimes[k] != 0) {
+                    oldest = k;
+                    t0 = rateTimes[k];
+                    break;
+                }
+            }
+        }
+        long dt = t1 - t0;
+        if (dt < 15_000) return 0;
+        long db = rateBytes[rateIdx] - rateBytes[oldest];
+        return db * 3_600_000L / dt;
+    }
+
+    private void saveMobileBytes() {
+        long now = bytesTotal.get();
+        long delta = now - lastSavedBytes;
+        lastSavedBytes = now;
+        if (metered) Store.addMobileBytes(this, delta);
+    }
+
+    static String formatBytes(long b) {
+        if (b >= 1_000_000_000L) return String.format(Locale.US, "%.1f GB", b / 1e9);
+        if (b >= 1_000_000L) return String.format(Locale.US, "%.0f MB", b / 1e6);
+        return String.format(Locale.US, "%.0f KB", b / 1e3);
+    }
+
+    private String dataLine() {
+        StringBuilder b = new StringBuilder("Data: ").append(formatBytes(bytesTotal.get())).append(" this session");
+        long ph = bytesPerHour();
+        if (ph > 0) b.append(" · ~").append(formatBytes(ph)).append("/hour");
+        if (metered) b.append("\n📶 Mobile data today: ").append(formatBytes(Store.mobileBytesToday(this)));
+        return b.toString();
     }
 
     private void showDrmMessage(Channel c) {
@@ -1238,6 +1338,7 @@ public class PlayerActivity extends Activity {
             t.append("\nBuffer ").append(Math.round(player.getTotalBufferedDuration() / 1000f)).append("s · ")
                     .append(BufferMode.NAMES[bufferMode]);
             if (softwareDecoders) t.append(" · backup decoder");
+            t.append('\n').append(dataLine());
             String live = liveLine();
             if (!live.isEmpty()) t.append('\n').append(live);
             t.append("\nHold screen / MENU for options");

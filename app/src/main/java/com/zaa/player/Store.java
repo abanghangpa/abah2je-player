@@ -299,6 +299,23 @@ public final class Store {
         prefs(c).edit().putBoolean("pip", on).apply();
     }
 
+    // ---------- mobile data used today ----------
+
+    private static String today() {
+        return new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(new java.util.Date());
+    }
+
+    public static long mobileBytesToday(Context c) {
+        return prefs(c).getLong("mobileBytes:" + today(), 0);
+    }
+
+    public static void addMobileBytes(Context c, long bytes) {
+        if (bytes <= 0) return;
+        String k = "mobileBytes:" + today();
+        SharedPreferences p = prefs(c);
+        p.edit().putLong(k, p.getLong(k, 0) + bytes).apply();
+    }
+
     public static boolean sortAz(Context c) {
         return prefs(c).getBoolean("sortAz", false);
     }
