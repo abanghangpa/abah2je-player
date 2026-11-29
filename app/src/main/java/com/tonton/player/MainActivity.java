@@ -104,8 +104,20 @@ public class MainActivity extends Activity {
     private Set<String> favs;
     private int favCount;
     private Map<String, Integer> measured = new HashMap<>();
-    private Map<String, Long> offline = new HashMap<>();
+    private int statusVersion = -2;
     private boolean checkingOffline;
+
+    // ----- background sweep: checks every channel once, keeps "online" results -----
+    private static final int SWEEP_WORKERS = 4;
+    private static final long SWEEP_MIN_MS_PER_CHECK = 800;   // 4 workers -> at most 5 checks/second
+    private final ExecutorService sweepExec = Executors.newFixedThreadPool(SWEEP_WORKERS + 1);
+    private final java.util.concurrent.atomic.AtomicBoolean sweeping = new java.util.concurrent.atomic.AtomicBoolean();
+    private final java.util.concurrent.LinkedBlockingDeque<Channel> sweepQueue = new java.util.concurrent.LinkedBlockingDeque<>();
+    private final java.util.concurrent.LinkedBlockingDeque<Channel> sweepPriority = new java.util.concurrent.LinkedBlockingDeque<>();
+    private final java.util.concurrent.atomic.AtomicInteger sweptNow = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger sweepWorkersLeft = new java.util.concurrent.atomic.AtomicInteger();
+    private long lastSweepRebuild;
+    private final java.util.concurrent.atomic.AtomicInteger sweepGen = new java.util.concurrent.atomic.AtomicInteger();
     private boolean sortAz;
     private Button sortButton;
 
@@ -129,7 +141,6 @@ public class MainActivity extends Activity {
         favs = Store.favourites(this);
         Dedupe.neverMerge = Store.neverMerge(this);
         measured = Store.measuredHeights(this);
-        offline = Store.offline(this);
         groupList.setAdapter(groupAdapter);
         channelList.setAdapter(channelAdapter);
 
@@ -202,10 +213,9 @@ public class MainActivity extends Activity {
         boolean returning = lastQueue != null && PlaybackQueue.list == lastQueue && lastQueue == shown;
         final int lastIndex = PlaybackQueue.index;
         Map<String, Integer> m = Store.measuredHeights(this);
-        Map<String, Long> off = Store.offline(this);
-        if (mergeChanged || !m.equals(measured) || !off.keySet().equals(offline.keySet())) {
+        boolean statusChanged = StatusStore.versionIfLoaded() != statusVersion;
+        if (mergeChanged || statusChanged || !m.equals(measured)) {
             measured = m;
-            offline = off;
             if (!channelsBySource.isEmpty()) rebuildGroups();
         } else {
             channelAdapter.notifyDataSetChanged();
@@ -217,12 +227,16 @@ public class MainActivity extends Activity {
         }
         handler.removeCallbacks(periodicCheck);
         handler.postDelayed(periodicCheck, 1500);
+        startSweep();
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         handler.removeCallbacks(periodicCheck);
+        stopSweep(); // never competes with the player for bandwidth
+        final android.content.Context app = getApplicationContext();
+        modelExec.execute(() -> StatusStore.get(app).save());
     }
 
     @Override
@@ -230,6 +244,7 @@ public class MainActivity extends Activity {
         super.onDestroy();
         exec.shutdownNow();
         modelExec.shutdownNow();
+        sweepExec.shutdownNow();
         filterExec.shutdownNow();
         probeExec.shutdownNow();
     }
@@ -351,6 +366,10 @@ public class MainActivity extends Activity {
             for (Source s : sources) if (loadErrors.containsKey(s.id)) bad.add(nameOf(s));
             b.append(" · couldn't load ").append(android.text.TextUtils.join(", ", bad));
             if (bad.size() == 1) b.append(" (").append(loadErrors.values().iterator().next()).append(')');
+        } else if (lib.all.size() > 0 && lib.checkedCount < lib.all.size() && Store.sweepEnabled(this)) {
+            int done = Math.min(lib.all.size(), lib.checkedCount + sweptNow.get());
+            b.append(String.format(Locale.US, " · checked %,d of %,d%s", done, lib.all.size(),
+                    sweeping.get() ? "…" : ""));
         } else {
             b.append(" · long-press a channel to favourite");
         }
@@ -371,17 +390,22 @@ public class MainActivity extends Activity {
         in.channels.putAll(channelsBySource);
         in.favs = new HashSet<>(favs);
         in.measured = new HashMap<>(measured);
-        in.offline = new HashMap<>(offline);
         in.sortAz = sortAz;
+        final android.content.Context app = getApplicationContext();
         in.hideDuplicates = Store.hideDuplicates(this);
         final int token = ++modelToken;
         building = true;
         progress.setVisibility(View.VISIBLE);
         modelExec.execute(() -> {
+            StatusStore st = StatusStore.get(app); // loads the status file the first time
+            in.offline = st.offline();
+            in.online = st.online();
+            final int ver = StatusStore.versionIfLoaded();
             final Library built = Library.build(in);
             runOnUiThread(() -> {
                 if (isFinishing() || token != modelToken) return;
                 building = false;
+                statusVersion = ver;
                 applyLibrary(built);
             });
         });
@@ -398,6 +422,7 @@ public class MainActivity extends Activity {
         buildGroupKeys();
         requestFilter(true);
         updateStatus();
+        startSweep();
     }
 
     // =====================================================================================
@@ -410,6 +435,7 @@ public class MainActivity extends Activity {
         final String q = search.getText().toString();
         final boolean az = sortAz;
         final boolean dup = Store.hideDuplicates(this);
+        final boolean sweep = Store.sweepEnabled(this);
         final Library l = lib;
         final int token = ++filterToken;
         final int keepPos = keepPosition ? channelList.getFirstVisiblePosition() : 0;
@@ -437,6 +463,7 @@ public class MainActivity extends Activity {
         channelList.setFastScrollEnabled(false);
         channelList.setFastScrollEnabled(true);
         channelList.setSelection(keepPos > 0 && keepPos < shown.size() ? keepPos : 0);
+        prioritiseVisible();
     }
 
     // =====================================================================================
@@ -571,7 +598,7 @@ public class MainActivity extends Activity {
         long now = System.currentTimeMillis();
         List<Channel> due = new ArrayList<>();
         for (Channel c : lib.offlineList) {
-            Long last = offline.get(c.key);
+            Long last = lib.offlineTimes.get(c.key);
             if (force || first || last == null || now - last >= OFFLINE_RECHECK_MS) due.add(c);
         }
         if (due.isEmpty()) return;
@@ -586,17 +613,18 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> checkingOffline = false);
                 return;
             }
-            final Set<String> backOnline = java.util.Collections.synchronizedSet(new HashSet<>());
-            final Set<String> stillDown = java.util.Collections.synchronizedSet(new HashSet<>());
+            final StatusStore st = StatusStore.get(app);
+            final java.util.concurrent.atomic.AtomicInteger backOnline = new java.util.concurrent.atomic.AtomicInteger();
             final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(batch.size());
             for (final Channel c : batch) {
                 final Source s = sourcesById.get(srcIds.get(c));
                 probeExec.execute(() -> {
                     try {
                         if (StreamProbe.isOnline(c.url, StreamHeaders.forChannel(c, s != null ? s.userAgent : null))) {
-                            backOnline.add(c.key);
+                            st.setOnline(c);
+                            backOnline.incrementAndGet();
                         } else {
-                            stillDown.add(c.key);
+                            st.setOffline(c); // still down: remember when we checked
                         }
                     } finally {
                         done.countDown();
@@ -608,18 +636,117 @@ public class MainActivity extends Activity {
             } catch (InterruptedException e) {
                 return;
             }
-            Store.applyOfflineResults(app, backOnline, stillDown); // one save for the whole round
+            st.save(); // one save for the whole round
             runOnUiThread(() -> {
                 checkingOffline = false;
                 if (isFinishing()) return;
-                offline = Store.offline(this);
-                if (!backOnline.isEmpty()) {
-                    rebuildGroups();
-                    Toast.makeText(this, backOnline.size() + (backOnline.size() == 1 ? " channel is" : " channels are")
+                rebuildGroups();
+                int n = backOnline.get();
+                if (n > 0) {
+                    Toast.makeText(this, n + (n == 1 ? " channel is" : " channels are")
                             + " back online", Toast.LENGTH_SHORT).show();
                 }
             });
         });
+    }
+
+    // =====================================================================================
+    // Background sweep: every channel checked once; "online" is kept, offline re-checked hourly
+    // =====================================================================================
+
+    private void startSweep() {
+        if (!Store.sweepEnabled(this) || lib.all.isEmpty() || isFinishing()) return;
+        if (!sweeping.compareAndSet(false, true)) return;
+        final int gen = sweepGen.incrementAndGet(); // older workers notice and stop
+        final List<Channel> everything = lib.all;
+        final Set<String> favSnapshot = new HashSet<>(favs);
+        final android.content.Context app = getApplicationContext();
+        sweepQueue.clear();
+        sweepExec.execute(() -> {
+            StatusStore st = StatusStore.get(app);
+            if (!NetCheck.hasInternet(app)) {
+                sweeping.set(false);
+                return;
+            }
+            // favourites first, then everything else
+            for (Channel c : everything) if (favSnapshot.contains(c.key) && st.needsSweep(c)) sweepQueue.add(c);
+            for (Channel c : everything) if (!favSnapshot.contains(c.key) && st.needsSweep(c)) sweepQueue.add(c);
+            if (sweepQueue.isEmpty() && sweepPriority.isEmpty()) {
+                sweeping.set(false);
+                return;
+            }
+            sweepWorkersLeft.set(SWEEP_WORKERS);
+            for (int i = 0; i < SWEEP_WORKERS; i++) sweepExec.execute(() -> sweepWorker(app, st, gen));
+        });
+    }
+
+    private void stopSweep() {
+        sweeping.set(false);
+        sweepGen.incrementAndGet();
+    }
+
+    private void sweepWorker(android.content.Context app, StatusStore st, int gen) {
+        int fails = 0;
+        try {
+            while (sweeping.get() && gen == sweepGen.get()) {
+                Channel c = sweepPriority.pollFirst();
+                if (c == null) c = sweepQueue.pollFirst();
+                if (c == null) break; // all done
+                if (!st.needsSweep(c)) continue;
+                long start = System.currentTimeMillis();
+                Source s = sourcesById.get(lib.sourceIdOf.get(c));
+                boolean ok = StreamProbe.isOnline(c.url, StreamHeaders.forChannel(c, s != null ? s.userAgent : null));
+                if (ok) {
+                    fails = 0;
+                    st.setOnline(c);
+                } else {
+                    fails++;
+                    // a run of failures may mean *our* internet dropped: don't blame the channels
+                    if (!NetCheck.hasNetwork(app) || (fails % 10 == 0 && !NetCheck.hasInternet(app))) {
+                        sweepQueue.offerFirst(c);
+                        sweeping.set(false);
+                        break;
+                    }
+                    st.setOffline(c);
+                }
+                int n = sweptNow.incrementAndGet();
+                if (n % 100 == 0) st.save();
+                if (n % 25 == 0) runOnUiThread(this::onSweepProgress);
+                long rest = SWEEP_MIN_MS_PER_CHECK - (System.currentTimeMillis() - start);
+                if (rest > 0) Thread.sleep(rest);
+            }
+        } catch (InterruptedException ignored) {
+        } finally {
+            if (gen == sweepGen.get() && sweepWorkersLeft.decrementAndGet() == 0) {
+                sweeping.set(false);
+                st.save();
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    lastSweepRebuild = System.currentTimeMillis();
+                    rebuildGroups(); // show the final results
+                });
+            }
+        }
+    }
+
+    /** Updates the "checked X of Y" line, and the list itself at most every 30 seconds. */
+    private void onSweepProgress() {
+        if (isFinishing()) return;
+        updateStatus();
+        long now = System.currentTimeMillis();
+        if (now - lastSweepRebuild > 30_000 && !building) {
+            lastSweepRebuild = now;
+            rebuildGroups();
+        }
+    }
+
+    /** The rows you're looking at get checked before everything else. */
+    private void prioritiseVisible() {
+        if (!sweeping.get() || shown.isEmpty()) return;
+        int first = Math.max(0, channelList.getFirstVisiblePosition());
+        int last = Math.min(shown.size(), first + 40);
+        sweepPriority.clear();
+        for (int i = first; i < last; i++) sweepPriority.add(shown.get(i));
     }
 
     // =====================================================================================
@@ -710,7 +837,9 @@ public class MainActivity extends Activity {
                 (level ? "✓ " : "✗ ") + "Even out volume between channels",
                 (cc ? "✓ " : "✗ ") + "Show captions when available",
                 (dup ? "✓ " : "✗ ") + "Merge duplicate channels (one row per channel)",
-                "Undo all \"don't merge\" choices (" + Store.neverMerge(this).size() + ")"};
+                "Undo all \"don't merge\" choices (" + Store.neverMerge(this).size() + ")",
+                (sweep ? "✓ " : "✗ ") + "Check all channels in the background",
+                "Re-check all channels (forget saved \"online\" results)"};
         new AlertDialog.Builder(this)
                 .setTitle("Settings")
                 .setItems(items, (d, which) -> {
@@ -724,10 +853,27 @@ public class MainActivity extends Activity {
                             Store.setHideDuplicates(this, !dup);
                             rebuildGroups();
                             break;
-                        default:
+                        case 6:
                             Store.clearNeverMerge(this);
                             rebuildGroups();
                             break;
+                        case 7:
+                            Store.setSweepEnabled(this, !sweep);
+                            if (sweep) stopSweep();
+                            else startSweep();
+                            break;
+                        default: {
+                            final android.content.Context app = getApplicationContext();
+                            stopSweep();
+                            modelExec.execute(() -> {
+                                StatusStore.get(app).clearOnline();
+                                StatusStore.get(app).save();
+                            });
+                            sweptNow.set(0);
+                            rebuildGroups(); // the sweep restarts once the list is rebuilt
+                            Toast.makeText(this, "All channels will be checked again", Toast.LENGTH_SHORT).show();
+                            break;
+                        }
                     }
                     showSettings(); // reopen to show the new value
                 })
@@ -797,7 +943,7 @@ public class MainActivity extends Activity {
     }
 
     private static class Holder {
-        TextView num, name, star, quality;
+        TextView num, name, star, quality, dot;
         ImageView logo;
     }
 
@@ -857,6 +1003,7 @@ public class MainActivity extends Activity {
                 h.num = v.findViewById(R.id.num);
                 h.name = v.findViewById(R.id.name);
                 h.star = v.findViewById(R.id.star);
+                h.dot = v.findViewById(R.id.dot);
                 h.quality = v.findViewById(R.id.quality);
                 h.logo = v.findViewById(R.id.logo);
                 v.setTag(h);
@@ -874,6 +1021,7 @@ public class MainActivity extends Activity {
                 h.name.setText(c.name);
             }
             h.star.setVisibility(isFav(c) ? View.VISIBLE : View.GONE);
+            h.dot.setVisibility(lib.onlineSet.contains(c) ? View.VISIBLE : View.INVISIBLE);
             boolean off = lib.offlineSet.contains(c);
             String tier = lib.tierOf.get(c);
             h.name.setTextColor(off ? 0xFF8A6A6A : 0xFFFFFFFF);

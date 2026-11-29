@@ -1,0 +1,212 @@
+package com.tonton.player;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * Online/offline status for every channel, kept in a plain file (fast with 70,000+ channels).
+ * "Online" is kept until the channel's link changes or it fails to play; "offline" is re-checked.
+ */
+public final class StatusStore {
+
+    public static final byte ONLINE = 1;
+    public static final byte OFFLINE = 2;
+
+    /** status, the link it was checked with (hash) and when. */
+    public static final class Entry {
+        public final byte state;
+        public final int urlHash;
+        public final long time;
+
+        Entry(byte state, int urlHash, long time) {
+            this.state = state;
+            this.urlHash = urlHash;
+            this.time = time;
+        }
+    }
+
+    private static volatile StatusStore instance;
+    /** Bumped on every change, so screens can tell when to refresh. */
+    private volatile int version;
+
+    private final File file;
+    private final Map<String, Entry> map = new HashMap<>();
+    private boolean dirty;
+
+    private StatusStore(File file) {
+        this.file = file;
+    }
+
+    /** Loads on first use (call from a background thread the first time). */
+    public static synchronized StatusStore get(Context ctx) {
+        if (instance == null) {
+            Context app = ctx.getApplicationContext();
+            instance = new StatusStore(new File(app.getFilesDir(), "status.tsv"));
+            instance.load();
+            instance.importOldOffline(app);
+        }
+        return instance;
+    }
+
+    private synchronized void load() {
+        if (!file.exists()) return;
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(
+                new FileInputStream(file), StandardCharsets.UTF_8), 64 * 1024)) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                String[] f = line.split("\t", -1);
+                if (f.length < 4) continue;
+                try {
+                    map.put(f[0], new Entry(Byte.parseByte(f[1]), Integer.parseInt(f[2]), Long.parseLong(f[3])));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Earlier versions kept offline channels in settings; move them here once. */
+    private void importOldOffline(Context c) {
+        SharedPreferences p = c.getSharedPreferences("offline", Context.MODE_PRIVATE);
+        Map<String, ?> old = p.getAll();
+        if (old.isEmpty()) return;
+        synchronized (this) {
+            for (Map.Entry<String, ?> e : old.entrySet()) {
+                long t = e.getValue() instanceof Long ? (Long) e.getValue() : 0L;
+                if (!map.containsKey(e.getKey())) map.put(e.getKey(), new Entry(OFFLINE, 0, t));
+            }
+            dirty = true;
+        }
+        p.edit().clear().apply();
+        save();
+    }
+
+    /** Current change counter, or -1 if the store hasn't been loaded yet (never blocks). */
+    public static int versionIfLoaded() {
+        StatusStore s = instance;
+        return s == null ? -1 : s.version;
+    }
+
+    public synchronized Entry entry(String key) {
+        return map.get(key);
+    }
+
+    /** Known online with this exact link. */
+    public synchronized boolean isOnline(Channel c) {
+        Entry e = c.key == null ? null : map.get(c.key);
+        return e != null && e.state == ONLINE && e.urlHash == c.url.hashCode();
+    }
+
+    /** Needs a check: never checked, or checked with a different link. Offline ones are excluded. */
+    public synchronized boolean needsSweep(Channel c) {
+        if (c.key == null) return false;
+        Entry e = map.get(c.key);
+        if (e == null) return true;
+        if (e.state == OFFLINE) return false; // the hourly offline re-check handles these
+        return e.urlHash != c.url.hashCode();
+    }
+
+    public synchronized void setOnline(Channel c) {
+        if (c.key == null) return;
+        map.put(c.key, new Entry(ONLINE, c.url.hashCode(), System.currentTimeMillis()));
+        dirty = true;
+        version++;
+    }
+
+    public synchronized void setOffline(Channel c) {
+        if (c.key == null) return;
+        map.put(c.key, new Entry(OFFLINE, c.url.hashCode(), System.currentTimeMillis()));
+        dirty = true;
+        version++;
+    }
+
+    /** For callers that only know the key (older code paths). */
+    public synchronized void setOfflineKey(String key) {
+        Entry e = map.get(key);
+        map.put(key, new Entry(OFFLINE, e != null ? e.urlHash : 0, System.currentTimeMillis()));
+        dirty = true;
+        version++;
+    }
+
+    public synchronized void setOnlineKey(String key, String url) {
+        map.put(key, new Entry(ONLINE, url.hashCode(), System.currentTimeMillis()));
+        dirty = true;
+        version++;
+    }
+
+    /** key -> last checked time, for channels currently offline. */
+    public synchronized Map<String, Long> offline() {
+        Map<String, Long> out = new HashMap<>();
+        for (Map.Entry<String, Entry> e : map.entrySet()) {
+            if (e.getValue().state == OFFLINE) out.put(e.getKey(), e.getValue().time);
+        }
+        return out;
+    }
+
+    /** key -> link hash, for channels known online. */
+    public synchronized Map<String, Integer> online() {
+        Map<String, Integer> out = new HashMap<>();
+        for (Map.Entry<String, Entry> e : map.entrySet()) {
+            if (e.getValue().state == ONLINE) out.put(e.getKey(), e.getValue().urlHash);
+        }
+        return out;
+    }
+
+    /** Forget every "online" result so everything gets swept again (offline ones stay). */
+    public synchronized void clearOnline() {
+        java.util.Iterator<Entry> it = map.values().iterator();
+        while (it.hasNext()) if (it.next().state == ONLINE) it.remove();
+        dirty = true;
+        version++;
+    }
+
+    /** Writes the file if anything changed. Call off the main thread. */
+    public void save() {
+        Map<String, Entry> copy;
+        synchronized (this) {
+            if (!dirty) return;
+            copy = new HashMap<>(map);
+            dirty = false;
+        }
+        File tmp = new File(file.getPath() + ".tmp");
+        try (BufferedWriter w = new BufferedWriter(new OutputStreamWriter(
+                new FileOutputStream(tmp), StandardCharsets.UTF_8), 64 * 1024)) {
+            for (Map.Entry<String, Entry> e : copy.entrySet()) {
+                String k = e.getKey().replace('\t', ' ').replace('\n', ' ');
+                Entry v = e.getValue();
+                w.write(k);
+                w.write('\t');
+                w.write(Byte.toString(v.state));
+                w.write('\t');
+                w.write(Integer.toString(v.urlHash));
+                w.write('\t');
+                w.write(Long.toString(v.time));
+                w.write('\n');
+            }
+        } catch (Exception e) {
+            synchronized (this) {
+                dirty = true;
+            }
+            return;
+        }
+        if (!tmp.renameTo(file)) {
+            file.delete();
+            tmp.renameTo(file);
+        }
+    }
+
+    public synchronized int size() {
+        return map.size();
+    }
+}

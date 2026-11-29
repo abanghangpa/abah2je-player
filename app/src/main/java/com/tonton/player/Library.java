@@ -34,6 +34,8 @@ public final class Library {
         public Set<String> favs = new HashSet<>();
         public Map<String, Integer> measured = new HashMap<>();
         public Map<String, Long> offline = new HashMap<>();
+        /** key -> link hash of channels confirmed working. */
+        public Map<String, Integer> online = new HashMap<>();
         public boolean sortAz;
         public boolean hideDuplicates = true;
     }
@@ -50,6 +52,10 @@ public final class Library {
     public final List<Channel> offlineList = new ArrayList<>();
     public final Set<Channel> offlineSet = Collections.newSetFromMap(new IdentityHashMap<>());
     public final Set<String> favs;
+    public final Set<Channel> onlineSet = Collections.newSetFromMap(new IdentityHashMap<>());
+    public Map<String, Long> offlineTimes = new HashMap<>();
+    /** Channels with a known status (online with the same link, or offline). */
+    public int checkedCount;
     public Map<String, List<Channel>> copiesIndex = new HashMap<>();
     public Map<String, List<Channel>> versionsIndex = new HashMap<>();
     public List<Channel> allUnique;
@@ -67,6 +73,7 @@ public final class Library {
 
     public static Library build(Inputs in) {
         Library lib = new Library(in.favs);
+        lib.offlineTimes = in.offline;
         for (String sid : in.sourceIds) {
             List<Channel> l = in.channels.get(sid);
             if (l == null) continue;
@@ -84,6 +91,13 @@ public final class Library {
             if (in.offline.containsKey(k)) {
                 lib.offlineList.add(c);
                 lib.offlineSet.add(c);
+                lib.checkedCount++;
+            } else {
+                Integer h0 = in.online.get(k);
+                if (h0 != null && h0 == c.url.hashCode()) {
+                    lib.onlineSet.add(c);
+                    lib.checkedCount++;
+                }
             }
             Integer h = in.measured.get(k);
             String tier = h != null ? Quality.fromHeight(h) : c.nameTier();

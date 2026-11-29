@@ -225,6 +225,8 @@ public class PlayerActivity extends Activity {
         netCheckToken++;
         releasePlayer();
         restoreDisplayMode();
+        final StatusStore st = StatusStore.get(this);
+        netExec.execute(st::save);
     }
 
     @Override
@@ -319,8 +321,7 @@ public class PlayerActivity extends Activity {
                 retries = 0;
                 hasBeenReady = true;
                 error.setVisibility(View.GONE);
-                String key = currentKey();
-                if (key != null) Store.markOnline(PlayerActivity.this, key);
+                StatusStore.get(PlayerActivity.this).setOnline(list.get(index));
                 warmUpNeighbours();
             } else if (state == Player.STATE_BUFFERING && hasBeenReady) {
                 onRebuffer();
@@ -469,8 +470,7 @@ public class PlayerActivity extends Activity {
                     waitForNetwork();
                     return;
                 }
-                String key = currentKey();
-                if (key != null) Store.markOffline(this, key);
+                StatusStore.get(this).setOffline(list.get(index));
                 if (tryAnotherCopy()) return; // same channel from another link/playlist
                 showError("Can't play this channel (moved to Offline)\n" + codeName
                         + "\nYour internet is working, so the problem is on the channel's side."

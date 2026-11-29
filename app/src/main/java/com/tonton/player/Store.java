@@ -157,6 +157,15 @@ public final class Store {
         Dedupe.neverMerge = new HashSet<>();
     }
 
+    /** Check every channel once in the background while the main screen is open. */
+    public static boolean sweepEnabled(Context c) {
+        return prefs(c).getBoolean("sweep", true);
+    }
+
+    public static void setSweepEnabled(Context c, boolean on) {
+        prefs(c).edit().putBoolean("sweep", on).apply();
+    }
+
     public static boolean sortAz(Context c) {
         return prefs(c).getBoolean("sortAz", false);
     }
