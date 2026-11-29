@@ -79,6 +79,14 @@ public final class Store {
         prefs(c).edit().putString(KEY_SOURCES, arr.toString()).apply();
     }
 
+    public static int bufferMode(Context c) {
+        return BufferMode.clamp(prefs(c).getInt("bufferMode", BufferMode.BALANCED));
+    }
+
+    public static void setBufferMode(Context c, int mode) {
+        prefs(c).edit().putInt("bufferMode", BufferMode.clamp(mode)).apply();
+    }
+
     public static boolean sortAz(Context c) {
         return prefs(c).getBoolean("sortAz", false);
     }

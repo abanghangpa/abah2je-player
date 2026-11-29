@@ -1,6 +1,11 @@
 package com.tonton.player;
 
 import android.app.Activity;
+import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -21,9 +26,11 @@ import androidx.media3.common.VideoSize;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 
@@ -31,6 +38,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** Full-screen live player. Up/Down (or swipe) changes channel. */
 public class PlayerActivity extends Activity {
@@ -56,6 +65,28 @@ public class PlayerActivity extends Activity {
     private boolean triedHls;
     private boolean usingHls;
     private int resizeIdx;
+    private int bufferMode;
+
+    // ----- device connection handling -----
+    private final ExecutorService netExec = Executors.newSingleThreadExecutor();
+    private boolean waitingForNetwork;
+    private int netCheckToken;
+    private ConnectivityManager.NetworkCallback netCallback;
+    private final Runnable networkPoll = new Runnable() {
+        @Override
+        public void run() {
+            if (!waitingForNetwork) return;
+            final int token = netCheckToken;
+            netExec.execute(() -> {
+                final boolean online = NetCheck.hasInternet(getApplicationContext());
+                handler.post(() -> {
+                    if (token != netCheckToken || !waitingForNetwork) return;
+                    if (online) resumeAfterNetwork();
+                    else handler.postDelayed(networkPoll, 5000);
+                });
+            });
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -108,7 +139,14 @@ public class PlayerActivity extends Activity {
     protected void onStart() {
         super.onStart();
         if (list == null) return;
-        player = new ExoPlayer.Builder(this).build();
+        bufferMode = Store.bufferMode(this);
+        DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(BufferMode.minBufferMs(bufferMode), BufferMode.maxBufferMs(bufferMode),
+                        BufferMode.playbackMs(bufferMode), BufferMode.rebufferMs(bufferMode))
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build();
+        player = new ExoPlayer.Builder(this).setLoadControl(loadControl).build();
+        registerNetworkCallback();
         playerView.setPlayer(player);
         player.addListener(new Player.Listener() {
             @Override
@@ -144,10 +182,71 @@ public class PlayerActivity extends Activity {
     protected void onStop() {
         super.onStop();
         handler.removeCallbacksAndMessages(null);
+        unregisterNetworkCallback();
+        waitingForNetwork = false;
+        netCheckToken++;
         if (player != null) {
             player.release();
             player = null;
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        netExec.shutdownNow();
+    }
+
+    // ---------- device connection ----------
+
+    private void registerNetworkCallback() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return;
+            netCallback = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) {
+                    // give the connection a moment to settle before reconnecting
+                    handler.postDelayed(() -> {
+                        if (waitingForNetwork) handler.post(networkPoll);
+                    }, 1500);
+                }
+            };
+            cm.registerNetworkCallback(new NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), netCallback);
+        } catch (Exception ignored) {
+            netCallback = null;
+        }
+    }
+
+    private void unregisterNetworkCallback() {
+        if (netCallback == null) return;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null) cm.unregisterNetworkCallback(netCallback);
+        } catch (Exception ignored) {
+        }
+        netCallback = null;
+    }
+
+    /** The device lost its internet: don't blame the channel, wait and resume by itself. */
+    private void waitForNetwork() {
+        waitingForNetwork = true;
+        netCheckToken++;
+        retries = 0;
+        showError("No internet connection on this device\n\n"
+                + "The channel isn't the problem. Playback resumes automatically when you're back online.");
+        handler.removeCallbacks(networkPoll);
+        handler.postDelayed(networkPoll, 3000);
+    }
+
+    private void resumeAfterNetwork() {
+        waitingForNetwork = false;
+        netCheckToken++;
+        retries = 0;
+        error.setVisibility(View.GONE);
+        startChannel(usingHls);
+        showInfo();
     }
 
     @Override
@@ -185,7 +284,16 @@ public class PlayerActivity extends Activity {
 
         MediaItem.Builder item = new MediaItem.Builder().setUri(c.url);
         if (asHls) item.setMimeType(MimeTypes.APPLICATION_M3U8);
-        MediaSource media = new DefaultMediaSourceFactory(dataSource).createMediaSource(item.build());
+        int liveOffset = BufferMode.liveOffsetMs(bufferMode);
+        if (liveOffset > 0) {
+            // sit further behind live so there's always video in reserve
+            item.setLiveConfiguration(new MediaItem.LiveConfiguration.Builder()
+                    .setTargetOffsetMs(liveOffset).build());
+        }
+        MediaSource media = new DefaultMediaSourceFactory(dataSource)
+                // quietly retry each failed piece of video several times before giving up
+                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(BufferMode.segmentRetries(bufferMode)))
+                .createMediaSource(item.build());
 
         player.setMediaSource(media);
         player.prepare();
@@ -202,6 +310,12 @@ public class PlayerActivity extends Activity {
         if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
             player.seekToDefaultPosition();
             player.prepare();
+            return;
+        }
+        if (waitingForNetwork) return;
+        // Quick check: no network at all -> it's the device, not the channel
+        if (isNetworkError(e) && !NetCheck.hasNetwork(this)) {
+            waitForNetwork();
             return;
         }
         Channel c = list.get(index);
@@ -222,10 +336,34 @@ public class PlayerActivity extends Activity {
             }, 2000L * retries);
             return;
         }
-        String key = currentKey();
-        if (key != null) Store.markOffline(this, key);
-        showError("Can't play this channel (moved to Offline)\n" + e.getErrorCodeName()
-                + "\n\nPress ▲/▼ or swipe to change channel");
+        // Before blaming the channel, make sure this device can reach the internet at all
+        showError("Checking your connection…");
+        final int forIndex = index;
+        final int token = ++netCheckToken;
+        final String codeName = e.getErrorCodeName();
+        netExec.execute(() -> {
+            final boolean online = NetCheck.hasInternet(getApplicationContext());
+            handler.post(() -> {
+                if (player == null || token != netCheckToken || forIndex != index) return;
+                if (!online) {
+                    waitForNetwork();
+                    return;
+                }
+                String key = currentKey();
+                if (key != null) Store.markOffline(this, key);
+                showError("Can't play this channel (moved to Offline)\n" + codeName
+                        + "\nYour internet is working, so the problem is on the channel's side."
+                        + "\n\nPress ▲/▼ or swipe to change channel");
+            });
+        });
+    }
+
+    private static boolean isNetworkError(PlaybackException e) {
+        int code = e.errorCode;
+        return code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+                || code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+                || code == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+                || code == PlaybackException.ERROR_CODE_TIMEOUT;
     }
 
     private String currentKey() {
@@ -244,6 +382,8 @@ public class PlayerActivity extends Activity {
         PlaybackQueue.index = index;
         retries = 0;
         triedHls = false;
+        waitingForNetwork = false;
+        netCheckToken++;
         error.setVisibility(View.GONE);
         handler.removeCallbacksAndMessages(null);
         startChannel(false);
@@ -257,6 +397,10 @@ public class PlayerActivity extends Activity {
         if (f != null) {
             String q = Quality.describe(f.width, f.height, f.frameRate, f.bitrate);
             if (!q.isEmpty()) text += "\n" + q;
+        }
+        if (player != null) {
+            text += "\nBuffer " + Math.round(player.getTotalBufferedDuration() / 1000f) + "s · "
+                    + BufferMode.NAMES[bufferMode];
         }
         info.setText(text);
     }

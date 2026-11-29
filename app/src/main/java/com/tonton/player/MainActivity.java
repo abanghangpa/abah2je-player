@@ -395,6 +395,19 @@ public class MainActivity extends Activity {
         final android.content.Context app = getApplicationContext();
         final java.util.concurrent.atomic.AtomicInteger left = new java.util.concurrent.atomic.AtomicInteger(due.size());
         final java.util.concurrent.atomic.AtomicInteger back = new java.util.concurrent.atomic.AtomicInteger();
+        // If this device has no internet, every check would fail: skip and leave the list untouched
+        probeExec.execute(() -> {
+            if (!NetCheck.hasInternet(app)) {
+                runOnUiThread(() -> checkingOffline = false);
+                return;
+            }
+            probeAll(s, due, app, left, back);
+        });
+    }
+
+    private void probeAll(final Source s, List<Channel> due, final android.content.Context app,
+                          final java.util.concurrent.atomic.AtomicInteger left,
+                          final java.util.concurrent.atomic.AtomicInteger back) {
         for (final Channel c : due) {
             probeExec.execute(() -> {
                 String key = Store.channelKey(s.id, c);
@@ -526,18 +539,21 @@ public class MainActivity extends Activity {
 
     private void showPlaylists() {
         final List<Source> list = Store.sources(this);
-        String[] items = new String[list.size() + 1];
+        String[] items = new String[list.size() + 2];
         for (int i = 0; i < list.size(); i++) {
             Source s = list.get(i);
             String mark = source != null && s.id.equals(source.id) ? "● " : "   ";
             items[i] = mark + (s.name.isEmpty() ? "Playlist " + (i + 1) : s.name);
         }
         items[list.size()] = "+ Add playlist";
+        items[list.size() + 1] = "⚙ Buffer: " + BufferMode.NAMES[Store.bufferMode(this)];
         AlertDialog.Builder b = new AlertDialog.Builder(this)
                 .setTitle("Playlists")
                 .setItems(items, (d, which) -> {
                     if (which == list.size()) {
                         openSourceEditor(null);
+                    } else if (which == list.size() + 1) {
+                        showBufferModes();
                     } else {
                         source = list.get(which);
                         Store.setCurrent(this, source.id);
@@ -548,6 +564,20 @@ public class MainActivity extends Activity {
             b.setNeutralButton("Edit current", (d, w) -> openSourceEditor(source.id));
         }
         b.setNegativeButton("Close", null).show();
+    }
+
+    private void showBufferModes() {
+        String[] labels = new String[BufferMode.NAMES.length];
+        for (int i = 0; i < labels.length; i++) labels[i] = BufferMode.NAMES[i] + "\n" + BufferMode.DESCRIPTIONS[i];
+        new AlertDialog.Builder(this)
+                .setTitle("Buffer")
+                .setSingleChoiceItems(labels, Store.bufferMode(this), (d, which) -> {
+                    Store.setBufferMode(this, which);
+                    Toast.makeText(this, "Buffer: " + BufferMode.NAMES[which], Toast.LENGTH_SHORT).show();
+                    d.dismiss();
+                })
+                .setNegativeButton("Close", null)
+                .show();
     }
 
     private void openSourceEditor(String id) {
