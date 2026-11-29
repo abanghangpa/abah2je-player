@@ -545,6 +545,7 @@ public class MainActivity extends Activity {
             StatusStore st = StatusStore.get(app); // loads the status file the first time
             in.offline = st.offline();
             in.online = st.online();
+            in.protectedOnes = st.protectedOnes();
             final int ver = StatusStore.versionIfLoaded();
             final Library built = Library.build(in);
             runOnUiThread(() -> {
@@ -786,12 +787,9 @@ public class MainActivity extends Activity {
                 final Source s = sourcesById.get(srcIds.get(c));
                 probeExec.execute(() -> {
                     try {
-                        if (StreamProbe.isOnline(c.url, StreamHeaders.forChannel(c, s != null ? s.userAgent : null))) {
-                            st.setOnline(c);
-                            backOnline.incrementAndGet();
-                        } else {
-                            st.setOffline(c); // still down: remember when we checked
-                        }
+                        int r = StreamProbe.check(c.url, StreamHeaders.forChannel(c, s != null ? s.userAgent : null));
+                        st.setResult(c, r); // offline again just records when we checked
+                        if (r == StreamProbe.ONLINE) backOnline.incrementAndGet();
                     } finally {
                         done.countDown();
                     }
@@ -866,10 +864,10 @@ public class MainActivity extends Activity {
                 if (!st.needsSweep(c)) continue;
                 long start = System.currentTimeMillis();
                 Source s = sourcesById.get(lib.sourceIdOf.get(c));
-                boolean ok = StreamProbe.isOnline(c.url, StreamHeaders.forChannel(c, s != null ? s.userAgent : null));
-                if (ok) {
+                int r = StreamProbe.check(c.url, StreamHeaders.forChannel(c, s != null ? s.userAgent : null));
+                if (r != StreamProbe.OFFLINE) {
                     fails = 0;
-                    st.setOnline(c);
+                    st.setResult(c, r); // online, or encrypted (DRM)
                 } else {
                     fails++;
                     // a run of failures may mean *our* internet dropped: don't blame the channels
@@ -1658,9 +1656,15 @@ public class MainActivity extends Activity {
             h.sub.setText(sub);
             h.sub.setVisibility(sub.isEmpty() ? View.GONE : View.VISIBLE);
             boolean off = lib.offlineSet.contains(c);
+            boolean drm = lib.protectedSet.contains(c);
             String tier = lib.tierOf.get(c);
-            h.name.setTextColor(off ? 0xFF8A6A6A : 0xFFFFFFFF);
-            if (off) {
+            h.name.setTextColor(off || drm ? 0xFF8A6A6A : 0xFFFFFFFF);
+            if (drm) {
+                h.quality.setVisibility(View.VISIBLE);
+                h.quality.setText("🔒 DRM");
+                h.quality.setBackgroundResource(R.drawable.badge_drm);
+                h.quality.setTextColor(0xFFFFB347);
+            } else if (off) {
                 h.quality.setVisibility(View.VISIBLE);
                 h.quality.setText("OFFLINE");
                 h.quality.setBackgroundResource(R.drawable.badge_offline);

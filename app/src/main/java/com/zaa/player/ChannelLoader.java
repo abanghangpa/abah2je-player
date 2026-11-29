@@ -68,7 +68,7 @@ public final class ChannelLoader {
                 try (InputStream in = Http.open(ctx, part[1], s.userAgent)) {
                     for (Channel c : M3uParser.parse(new InputStreamReader(in, StandardCharsets.UTF_8))) {
                         String g = M3uParser.NO_GROUP.equals(c.group) ? label : label + " · " + c.group;
-                        got.add(new Channel(c.name, c.url, g, c.logo, c.tvgId, c.headers));
+                        got.add(new Channel(c.name, c.url, g, c.logo, c.tvgId, c.headers, c.drm));
                     }
                 }
                 return got;

@@ -42,6 +42,8 @@ public final class Library {
         public Map<String, Long> offline = new HashMap<>();
         /** key -> link hash of channels confirmed working. */
         public Map<String, Integer> online = new HashMap<>();
+        /** key -> link hash of channels found to be DRM-protected. */
+        public Map<String, Integer> protectedOnes = new HashMap<>();
         public boolean sortAz;
         public boolean hideDuplicates = true;
         /** Sidebar keys (playlist / list / group) the user hid: their channels are left out entirely. */
@@ -66,6 +68,8 @@ public final class Library {
     public final Set<Channel> offlineSet = Collections.newSetFromMap(new IdentityHashMap<>());
     public final Set<String> favs;
     public final Set<Channel> onlineSet = Collections.newSetFromMap(new IdentityHashMap<>());
+    /** Encrypted channels: can't be played here (marked 🔒 DRM). */
+    public final Set<Channel> protectedSet = Collections.newSetFromMap(new IdentityHashMap<>());
     public Map<String, Long> offlineTimes = new HashMap<>();
     /** Channels with a known status (online with the same link, or offline). */
     public int checkedCount;
@@ -141,8 +145,12 @@ public final class Library {
                 lib.offlineSet.add(c);
                 lib.checkedCount++;
             } else {
+                Integer p0 = in.protectedOnes.get(k);
                 Integer h0 = in.online.get(k);
-                if (h0 != null && h0 == c.url.hashCode()) {
+                if (c.drm || (p0 != null && p0 == c.url.hashCode())) {
+                    lib.protectedSet.add(c);
+                    lib.checkedCount++;
+                } else if (h0 != null && h0 == c.url.hashCode()) {
                     lib.onlineSet.add(c);
                     lib.checkedCount++;
                 }
@@ -152,7 +160,8 @@ public final class Library {
             if (h != null) lib.measuredSet.add(c);
             if (tier != null) lib.tierOf.put(c, tier); // badge shown everywhere
             // the Quality folder only lists channels known to work: confirmed online or watched
-            boolean works = !lib.offlineSet.contains(c) && (lib.onlineSet.contains(c) || h != null);
+            boolean works = !lib.offlineSet.contains(c) && !lib.protectedSet.contains(c)
+                    && (lib.onlineSet.contains(c) || h != null);
             if (tier != null && works) {
                 lib.qualityCount++;
                 List<Channel> q = lib.byQuality.get(tier);

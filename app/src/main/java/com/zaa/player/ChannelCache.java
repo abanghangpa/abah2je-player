@@ -19,7 +19,7 @@ import java.util.Map;
 /** Stores a parsed channel list on disk so the app opens instantly next time. */
 public final class ChannelCache {
 
-    private static final String HEADER = "#ZAA-CACHE-2";
+    private static final String HEADER = "#ZAA-CACHE-3";
 
     private ChannelCache() {}
 
@@ -35,7 +35,8 @@ public final class ChannelCache {
                 w.write(clean(c.group)); w.write('\t');
                 w.write(clean(c.logo)); w.write('\t');
                 w.write(clean(c.tvgId)); w.write('\t');
-                w.write(encodeHeaders(c.headers));
+                w.write(encodeHeaders(c.headers)); w.write('\t');
+                w.write(c.drm ? "1" : "0");
                 w.write('\n');
             }
         }
@@ -56,7 +57,8 @@ public final class ChannelCache {
             while ((line = r.readLine()) != null) {
                 String[] f = line.split("\t", -1);
                 if (f.length < 6) continue;
-                out.add(new Channel(f[0], f[1], f[2], nul(f[3]), nul(f[4]), decodeHeaders(f[5])));
+                out.add(new Channel(f[0], f[1], f[2], nul(f[3]), nul(f[4]), decodeHeaders(f[5]),
+                        f.length > 6 && "1".equals(f[6])));
             }
             return out;
         } catch (IOException e) {

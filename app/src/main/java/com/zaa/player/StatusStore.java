@@ -22,6 +22,8 @@ public final class StatusStore {
 
     public static final byte ONLINE = 1;
     public static final byte OFFLINE = 2;
+    /** Encrypted (DRM): answers fine but can only play in the broadcaster's own app. */
+    public static final byte PROTECTED = 3;
 
     /** status, the link it was checked with (hash) and when. */
     public static final class Entry {
@@ -114,6 +116,7 @@ public final class StatusStore {
         Entry e = map.get(c.key);
         if (e == null) return true;
         if (e.state == OFFLINE) return false; // the hourly offline re-check handles these
+        if (c.drm) return false;               // the playlist already says it's protected
         return e.urlHash != c.url.hashCode();
     }
 
@@ -129,6 +132,29 @@ public final class StatusStore {
         map.put(c.key, new Entry(OFFLINE, c.url.hashCode(), System.currentTimeMillis()));
         dirty = true;
         version++;
+    }
+
+    public synchronized void setProtected(Channel c) {
+        if (c.key == null) return;
+        map.put(c.key, new Entry(PROTECTED, c.url.hashCode(), System.currentTimeMillis()));
+        dirty = true;
+        version++;
+    }
+
+    /** Stores a {@link StreamProbe} result. */
+    public void setResult(Channel c, int probe) {
+        if (probe == StreamProbe.ONLINE) setOnline(c);
+        else if (probe == StreamProbe.PROTECTED) setProtected(c);
+        else setOffline(c);
+    }
+
+    /** key -> link hash, for channels found to be DRM-protected. */
+    public synchronized Map<String, Integer> protectedOnes() {
+        Map<String, Integer> out = new HashMap<>();
+        for (Map.Entry<String, Entry> e : map.entrySet()) {
+            if (e.getValue().state == PROTECTED) out.put(e.getKey(), e.getValue().urlHash);
+        }
+        return out;
     }
 
     /** For callers that only know the key (older code paths). */

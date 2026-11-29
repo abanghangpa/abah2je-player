@@ -495,6 +495,12 @@ public class PlayerActivity extends Activity {
             }
         }
         usingHls = asHls;
+        if (isKnownProtected(c)) {
+            // don't even try: it only plays in the broadcaster's own app
+            player.stop();
+            showDrmMessage(c);
+            return;
+        }
         fpsEstimator = new FrameRate.Estimator();
         measuredFps = 0;
         dropEvents.clear();
@@ -542,6 +548,23 @@ public class PlayerActivity extends Activity {
         return u.contains(".m3u8") || u.contains("output=hls") || u.contains("/hls/");
     }
 
+    private boolean isKnownProtected(Channel c) {
+        if (c.drm) return true;
+        StatusStore.Entry e = c.key == null ? null : StatusStore.get(this).entry(c.key);
+        return e != null && e.state == StatusStore.PROTECTED && e.urlHash == c.url.hashCode();
+    }
+
+    private void showDrmMessage(Channel c) {
+        showError("🔒 \"" + c.name + "\" is encrypted (DRM)\n\n"
+                + "It can only be played in the broadcaster's own app, so ZAA can't play it.\n"
+                + "This isn't a problem with your internet or the app.\n\nPress ▲/▼ or swipe to change channel");
+        offerBackup("is encrypted", false); // maybe another version isn't
+    }
+
+    private static boolean isDrmError(PlaybackException e) {
+        return e.errorCode >= 6000 && e.errorCode < 7000; // ERROR_CODE_DRM_*
+    }
+
     private static boolean isDecoderError(PlaybackException e) {
         int code = e.errorCode;
         return code == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
@@ -559,6 +582,12 @@ public class PlayerActivity extends Activity {
             return;
         }
         if (waitingForNetwork) return;
+        if (isDrmError(e)) {
+            Channel c = list.get(index);
+            StatusStore.get(this).setProtected(c);
+            showDrmMessage(c);
+            return;
+        }
         if (isNetworkError(e) && !NetCheck.hasNetwork(this)) {
             waitForNetwork();
             return;
@@ -593,12 +622,21 @@ public class PlayerActivity extends Activity {
         final int forIndex = index;
         final int token = ++netCheckToken;
         final String codeName = e.getErrorCodeName();
+        final Channel failing = list.get(index);
         netExec.execute(() -> {
             final boolean online = NetCheck.hasInternet(getApplicationContext());
+            // look inside the stream: encrypted channels answer normally but can't play here
+            final int probe = online ? StreamProbe.check(failing.url,
+                    StreamHeaders.forChannel(failing, sourceUa(failing))) : StreamProbe.OFFLINE;
             handler.post(() -> {
                 if (player == null || token != netCheckToken || forIndex != index) return;
                 if (!online) {
                     waitForNetwork();
+                    return;
+                }
+                if (probe == StreamProbe.PROTECTED) {
+                    StatusStore.get(this).setProtected(failing);
+                    showDrmMessage(failing);
                     return;
                 }
                 StatusStore.get(this).setOffline(list.get(index));

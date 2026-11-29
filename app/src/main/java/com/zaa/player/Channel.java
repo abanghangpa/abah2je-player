@@ -24,6 +24,8 @@ public final class Channel {
     public final String tvgId;
     /** Extra HTTP headers the stream needs (User-Agent, Referer, Origin, Cookie, ...). Never null. */
     public final Map<String, String> headers;
+    /** The playlist says this stream needs a DRM licence (it can't be played here). */
+    public final boolean drm;
 
     /** "sourceId|name": identifies the channel for favourites, offline status and quality. Set on load. */
     public String key;
@@ -39,6 +41,12 @@ public final class Channel {
 
     public Channel(String name, String url, String group, String logo, String tvgId,
                    Map<String, String> headers) {
+        this(name, url, group, logo, tvgId, headers, false);
+    }
+
+    public Channel(String name, String url, String group, String logo, String tvgId,
+                   Map<String, String> headers, boolean drm) {
+        this.drm = drm;
         this.name = name;
         this.url = url;
         this.group = pool(group);

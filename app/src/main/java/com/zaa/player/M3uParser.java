@@ -40,6 +40,7 @@ public final class M3uParser {
 
         String name = null, group = null, logo = null, tvgId = null, extGrp = null;
         Map<String, String> headers = new LinkedHashMap<>();
+        boolean drm = false;
         boolean first = true;
         String line;
         while ((line = br.readLine()) != null) {
@@ -103,6 +104,9 @@ public final class M3uParser {
                         if (key.endsWith(".stream_headers") || key.endsWith(".manifest_headers")
                                 || key.endsWith(".common_headers")) {
                             parseQueryHeaders(prop.substring(eq + 1), headers);
+                        } else if (key.endsWith(".license_type") || key.endsWith(".license_key")
+                                || key.endsWith(".drm") || key.endsWith(".drm_legacy")) {
+                            drm = true; // needs a DRM licence
                         }
                     }
                 }
@@ -120,10 +124,11 @@ public final class M3uParser {
 
             String g = notEmpty(group) ? group : (notEmpty(extGrp) ? extGrp : NO_GROUP);
             String n = notEmpty(name) ? name : url;
-            out.add(new Channel(n, url, g, emptyToNull(logo), emptyToNull(tvgId), headers));
+            out.add(new Channel(n, url, g, emptyToNull(logo), emptyToNull(tvgId), headers, drm));
 
             name = group = logo = tvgId = extGrp = null;
             headers = new LinkedHashMap<>();
+            drm = false;
         }
         return out;
     }
