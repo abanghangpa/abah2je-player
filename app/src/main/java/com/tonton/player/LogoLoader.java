@@ -36,7 +36,40 @@ public final class LogoLoader {
             });
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
+    /** Logos are also saved on the device so they aren't downloaded again on every launch. */
+    private static volatile java.io.File diskDir;
+    private static final long DISK_LIMIT = 60L * 1024 * 1024;   // trim back to 40 MB above this
+
     private LogoLoader() {}
+
+    /** Call once at startup; also trims the cache in the background if it grew too big. */
+    public static void init(android.content.Context ctx) {
+        if (diskDir != null) return;
+        java.io.File dir = new java.io.File(ctx.getCacheDir(), "logos");
+        dir.mkdirs();
+        diskDir = dir;
+        POOL.execute(() -> trim(dir));
+    }
+
+    private static void trim(java.io.File dir) {
+        java.io.File[] files = dir.listFiles();
+        if (files == null) return;
+        long total = 0;
+        for (java.io.File f : files) total += f.length();
+        if (total < DISK_LIMIT) return;
+        java.util.Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+        for (java.io.File f : files) {
+            if (total < 40L * 1024 * 1024) break;
+            total -= f.length();
+            f.delete();
+        }
+    }
+
+    private static java.io.File diskFile(String url) {
+        java.io.File dir = diskDir;
+        if (dir == null) return null;
+        return new java.io.File(dir, Integer.toHexString(url.hashCode()) + "_" + url.length());
+    }
 
     public static void load(final String url, final ImageView view) {
         view.setTag(url);
@@ -80,8 +113,34 @@ public final class LogoLoader {
     }
 
     private static Bitmap fetch(String url) {
-        try (InputStream in = Http.open(null, url, null)) {
-            byte[] data = Http.readAll(in);
+        java.io.File cached = diskFile(url);
+        byte[] data = null;
+        if (cached != null && cached.exists()) {
+            try (InputStream in = new java.io.FileInputStream(cached)) {
+                data = Http.readAll(in);
+                cached.setLastModified(System.currentTimeMillis()); // recently used: keep it
+            } catch (Exception ignored) {
+                data = null;
+            }
+        }
+        if (data == null) {
+            try (InputStream in = Http.open(null, url, null)) {
+                data = Http.readAll(in);
+            } catch (Throwable t) {
+                return null;
+            }
+            if (cached != null && data.length > 0 && data.length < 512 * 1024) {
+                try (java.io.FileOutputStream out = new java.io.FileOutputStream(cached)) {
+                    out.write(data);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return decode(data);
+    }
+
+    private static Bitmap decode(byte[] data) {
+        try {
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
             BitmapFactory.decodeByteArray(data, 0, data.length, bounds);

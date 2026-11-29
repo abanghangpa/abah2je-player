@@ -166,6 +166,91 @@ public final class Store {
         prefs(c).edit().putBoolean("sweep", on).apply();
     }
 
+    // ---------- recently watched ----------
+
+    private static final int MAX_RECENT = 30;
+
+    /** Most recent first. */
+    public static List<String> recent(Context c) {
+        List<String> out = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(prefs(c).getString("recent", "[]"));
+            for (int i = 0; i < a.length(); i++) out.add(a.getString(i));
+        } catch (JSONException ignored) {
+        }
+        return out;
+    }
+
+    public static void addRecent(Context c, String key) {
+        if (key == null) return;
+        List<String> l = recent(c);
+        l.remove(key);
+        l.add(0, key);
+        while (l.size() > MAX_RECENT) l.remove(l.size() - 1);
+        prefs(c).edit().putString("recent", new JSONArray(l).toString()).apply();
+    }
+
+    /** Reopen the last channel when the app starts. */
+    public static boolean resumeLast(Context c) {
+        return prefs(c).getBoolean("resumeLast", false);
+    }
+
+    public static void setResumeLast(Context c, boolean on) {
+        prefs(c).edit().putBoolean("resumeLast", on).apply();
+    }
+
+    // ---------- hidden playlists / lists / groups ----------
+
+    public static Set<String> hidden(Context c) {
+        return new HashSet<>(prefs(c).getStringSet("hidden", new HashSet<>()));
+    }
+
+    public static void setHidden(Context c, Set<String> keys) {
+        prefs(c).edit().putStringSet("hidden", new HashSet<>(keys)).apply();
+    }
+
+    /** Readable names for hidden rows, so they can be listed for un-hiding. */
+    public static String hiddenLabel(Context c, String key) {
+        return prefs(c).getString("hiddenLabel:" + key, key);
+    }
+
+    public static void setHiddenLabel(Context c, String key, String label) {
+        prefs(c).edit().putString("hiddenLabel:" + key, label).apply();
+    }
+
+    // ---------- per-channel memory: picture size, audio language, working copy ----------
+
+    private static SharedPreferences memPrefs(Context c) {
+        return c.getSharedPreferences("channelMemory", Context.MODE_PRIVATE);
+    }
+
+    public static int rememberedResize(Context c, String key) {
+        return key == null ? -1 : memPrefs(c).getInt("r:" + key, -1);
+    }
+
+    public static void rememberResize(Context c, String key, int mode) {
+        if (key != null) memPrefs(c).edit().putInt("r:" + key, mode).apply();
+    }
+
+    public static String rememberedAudio(Context c, String key) {
+        return key == null ? null : memPrefs(c).getString("a:" + key, null);
+    }
+
+    public static void rememberAudio(Context c, String key, String lang) {
+        if (key != null) memPrefs(c).edit().putString("a:" + key, lang).apply();
+    }
+
+    /** The link that last worked for this channel (when its own link had failed). */
+    public static String rememberedCopy(Context c, String key) {
+        return key == null ? null : memPrefs(c).getString("c:" + key, null);
+    }
+
+    public static void rememberCopy(Context c, String key, String url) {
+        if (key == null) return;
+        if (url == null) memPrefs(c).edit().remove("c:" + key).apply();
+        else memPrefs(c).edit().putString("c:" + key, url).apply();
+    }
+
     public static boolean sortAz(Context c) {
         return prefs(c).getBoolean("sortAz", false);
     }

@@ -1,0 +1,53 @@
+package com.tonton.player;
+
+import android.app.Application;
+import android.os.Build;
+
+import java.io.File;
+import java.io.FileWriter;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
+/** Saves a crash report if the app ever crashes, so it can be shared next time. */
+public class App extends Application {
+
+    public static final String CRASH_FILE = "last_crash.txt";
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        final Thread.UncaughtExceptionHandler original = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
+            try {
+                StringWriter sw = new StringWriter();
+                PrintWriter pw = new PrintWriter(sw);
+                pw.println("Tonton Player crash report");
+                pw.println("Time: " + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date()));
+                pw.println("App version: " + versionName());
+                pw.println("Device: " + Build.MANUFACTURER + " " + Build.MODEL + " (Android " + Build.VERSION.RELEASE
+                        + ", API " + Build.VERSION.SDK_INT + ")");
+                pw.println("Thread: " + thread.getName());
+                pw.println();
+                error.printStackTrace(pw);
+                pw.flush();
+                try (FileWriter w = new FileWriter(new File(getFilesDir(), CRASH_FILE))) {
+                    w.write(sw.toString());
+                }
+            } catch (Throwable ignored) {
+                // never let crash reporting itself crash
+            }
+            if (original != null) original.uncaughtException(thread, error);
+        });
+    }
+
+    private String versionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "?";
+        }
+    }
+}

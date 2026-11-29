@@ -47,6 +47,7 @@ public class MainActivity extends Activity {
     private static final String KEY_ALL = Library.KEY_ALL;
     private static final String KEY_OFF = Library.KEY_OFF;
     private static final String KEY_QF = Library.KEY_QF;
+    private static final String KEY_RECENT = Library.KEY_RECENT;
     private static final String Q_PREFIX = Library.Q_PREFIX;
     private static final String P_PREFIX = Library.P_PREFIX;
     private static final String F_PREFIX = Library.F_PREFIX;
@@ -99,6 +100,8 @@ public class MainActivity extends Activity {
     private String expandedFolder = "";
     private boolean qualityExpanded;
     private boolean firstLoadDone;
+    private boolean resumeLastPending;
+    private List<String> recentSnapshot = new ArrayList<>();
 
     // ----- per-channel state -----
     private Set<String> favs;
@@ -138,9 +141,11 @@ public class MainActivity extends Activity {
         status = findViewById(R.id.status);
         progress = findViewById(R.id.progress);
 
+        LogoLoader.init(this);
         favs = Store.favourites(this);
         Dedupe.neverMerge = Store.neverMerge(this);
         measured = Store.measuredHeights(this);
+        resumeLastPending = savedInstanceState == null && Store.resumeLast(this);
         groupList.setAdapter(groupAdapter);
         channelList.setAdapter(channelAdapter);
 
@@ -163,6 +168,10 @@ public class MainActivity extends Activity {
 
             @Override
             public void onNothingSelected(AdapterView<?> p) {}
+        });
+        groupList.setOnItemLongClickListener((p, v, pos, id) -> {
+            if (pos >= 0 && pos < groupKeys.size()) offerHide(groupKeys.get(pos));
+            return true;
         });
         channelList.setOnItemClickListener((p, v, pos, id) -> play(pos));
         channelList.setOnItemLongClickListener((p, v, pos, id) -> {
@@ -194,6 +203,7 @@ public class MainActivity extends Activity {
             Toast.makeText(this, sortAz ? "Sorted A–Z" : "Playlist order", Toast.LENGTH_SHORT).show();
         });
 
+        showCrashReportIfAny();
         setSources(Store.sources(this));
         if (sources.isEmpty()) {
             showEmpty();
@@ -214,7 +224,8 @@ public class MainActivity extends Activity {
         final int lastIndex = PlaybackQueue.index;
         Map<String, Integer> m = Store.measuredHeights(this);
         boolean statusChanged = StatusStore.versionIfLoaded() != statusVersion;
-        if (mergeChanged || statusChanged || !m.equals(measured)) {
+        boolean recentChanged = !Store.recent(this).equals(recentSnapshot);
+        if (mergeChanged || statusChanged || recentChanged || !m.equals(measured)) {
             measured = m;
             if (!channelsBySource.isEmpty()) rebuildGroups();
         } else {
@@ -391,6 +402,9 @@ public class MainActivity extends Activity {
         in.favs = new HashSet<>(favs);
         in.measured = new HashMap<>(measured);
         in.sortAz = sortAz;
+        in.hidden = Store.hidden(this);
+        in.recent = Store.recent(this);
+        recentSnapshot = new ArrayList<>(in.recent);
         final android.content.Context app = getApplicationContext();
         in.hideDuplicates = Store.hideDuplicates(this);
         final int token = ++modelToken;
@@ -417,7 +431,11 @@ public class MainActivity extends Activity {
         for (Channel c : lib.all) if (favs.contains(c.key)) favCount++;
         if (!firstLoadDone && !lib.all.isEmpty()) {
             firstLoadDone = true;
-            selectedKey = favCount > 0 ? KEY_FAV : KEY_ALL;
+            selectedKey = !lib.recentList.isEmpty() ? KEY_RECENT : favCount > 0 ? KEY_FAV : KEY_ALL;
+        }
+        if (resumeLastPending && !lib.recentList.isEmpty() && loadingCount == 0) {
+            resumeLastPending = false; // reopen the channel you watched last
+            openChannel(lib.recentList, 0);
         }
         buildGroupKeys();
         requestFilter(true);
@@ -476,6 +494,7 @@ public class MainActivity extends Activity {
     private void buildGroupKeys() {
         groupKeys.clear();
         groupKeys.add(KEY_FAV);
+        if (!lib.recentList.isEmpty()) groupKeys.add(KEY_RECENT);
         groupKeys.add(KEY_ALL);
         if (!lib.offlineList.isEmpty()) groupKeys.add(KEY_OFF);
         if (!lib.byQuality.isEmpty()) {
@@ -557,6 +576,7 @@ public class MainActivity extends Activity {
 
     private String groupLabel(String key) {
         if (KEY_FAV.equals(key)) return "★ Favourites";
+        if (KEY_RECENT.equals(key)) return "🕘 Recently watched";
         if (KEY_ALL.equals(key)) return "All channels";
         if (KEY_OFF.equals(key)) return "⚠ Offline";
         if (KEY_QF.equals(key)) return (qualityExpanded ? "▾ " : "▸ ") + "▣ Quality";
@@ -571,6 +591,7 @@ public class MainActivity extends Activity {
 
     private int groupCount(String key) {
         if (KEY_FAV.equals(key)) return favCount;
+        if (KEY_RECENT.equals(key)) return lib.recentList.size();
         if (KEY_ALL.equals(key)) return lib.uniqueAllCount;
         if (KEY_OFF.equals(key)) return lib.offlineList.size();
         if (KEY_QF.equals(key)) return lib.tierOf.size();
@@ -761,14 +782,18 @@ public class MainActivity extends Activity {
 
     private void play(int pos) {
         if (pos < 0 || pos >= shown.size()) return;
-        PlaybackQueue.list = shown;
+        openChannel(shown, pos);
+    }
+
+    private void openChannel(List<Channel> list, int pos) {
+        PlaybackQueue.list = list;
         PlaybackQueue.index = pos;
         PlaybackQueue.sourceIdOf = lib.sourceIdOf;   // shared, not copied
         PlaybackQueue.sourcesById = new HashMap<>(sourcesById);
         PlaybackQueue.allChannels = lib.all;
         PlaybackQueue.copiesIndex = lib.copiesIndex;
         PlaybackQueue.versionsIndex = lib.versionsIndex;
-        lastQueue = shown;
+        lastQueue = list;
         startActivity(new Intent(this, PlayerActivity.class));
     }
 
@@ -802,6 +827,94 @@ public class MainActivity extends Activity {
         return super.onKeyDown(keyCode, event);
     }
 
+    // ---------- hiding playlists / lists / groups ----------
+
+    private void offerHide(final String key) {
+        if (!(key.startsWith(P_PREFIX) || key.startsWith(F_PREFIX) || key.startsWith(G_PREFIX))) return;
+        String label = lib.labelOf.get(key);
+        if (label == null) return;
+        final String name = label;
+        final int count = groupCount(key);
+        new AlertDialog.Builder(this)
+                .setTitle("Hide \"" + name + "\"?")
+                .setMessage(String.format(Locale.US, "Its %,d channels won't appear anywhere (lists, search, "
+                        + "All channels) and won't be checked in the background.\n\n"
+                        + "Bring it back any time: Playlists → ⚙ Settings → Hidden.", count))
+                .setPositiveButton("Hide", (d, w) -> {
+                    Set<String> h = Store.hidden(this);
+                    h.add(key);
+                    Store.setHidden(this, h);
+                    Store.setHiddenLabel(this, key, name);
+                    if (key.equals(selectedKey)) selectedKey = KEY_ALL;
+                    rebuildGroups();
+                    Toast.makeText(this, "Hidden: " + name, Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showHiddenManager() {
+        final List<String> keys = new ArrayList<>(Store.hidden(this));
+        if (keys.isEmpty()) {
+            Toast.makeText(this, "Nothing is hidden. Long-press a playlist, list or group to hide it.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        final String[] labels = new String[keys.size()];
+        final boolean[] keep = new boolean[keys.size()];
+        for (int i = 0; i < keys.size(); i++) {
+            labels[i] = Store.hiddenLabel(this, keys.get(i));
+            keep[i] = true;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Hidden (untick to show again)")
+                .setMultiChoiceItems(labels, keep, (d, which, checked) -> keep[which] = checked)
+                .setPositiveButton("Done", (d, w) -> {
+                    Set<String> h = new HashSet<>();
+                    for (int i = 0; i < keys.size(); i++) if (keep[i]) h.add(keys.get(i));
+                    Store.setHidden(this, h);
+                    rebuildGroups();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    // ---------- crash report from the last run ----------
+
+    private void showCrashReportIfAny() {
+        final File f = new File(getFilesDir(), App.CRASH_FILE);
+        if (!f.exists()) return;
+        String report;
+        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+            report = new String(Http.readAll(in), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            f.delete();
+            return;
+        }
+        final String text = report;
+        new AlertDialog.Builder(this)
+                .setTitle("Tonton closed unexpectedly last time")
+                .setMessage("A crash report was saved. Sharing it helps get the problem fixed.")
+                .setPositiveButton("Share report", (d, w) -> {
+                    Intent send = new Intent(Intent.ACTION_SEND);
+                    send.setType("text/plain");
+                    send.putExtra(Intent.EXTRA_SUBJECT, "Tonton Player crash report");
+                    send.putExtra(Intent.EXTRA_TEXT, text);
+                    try {
+                        startActivity(Intent.createChooser(send, "Share crash report"));
+                    } catch (Exception ignored) {
+                    }
+                    f.delete();
+                })
+                .setNeutralButton("Show", (d, w) -> {
+                    new AlertDialog.Builder(this).setTitle("Crash report").setMessage(text)
+                            .setPositiveButton("Close", null).show();
+                    f.delete();
+                })
+                .setNegativeButton("Dismiss", (d, w) -> f.delete())
+                .show();
+    }
+
     private void showPlaylists() {
         final List<Source> list = Store.sources(this);
         String[] items = new String[list.size() + 2];
@@ -826,6 +939,7 @@ public class MainActivity extends Activity {
 
     private void showSettings() {
         final boolean sweep = Store.sweepEnabled(this);
+        final boolean resume = Store.resumeLast(this);
         final boolean afr = Store.matchFrameRate(this);
         final boolean level = Store.levelVolume(this);
         final boolean cc = Store.captionsOn(this);
@@ -839,7 +953,9 @@ public class MainActivity extends Activity {
                 (dup ? "✓ " : "✗ ") + "Merge duplicate channels (one row per channel)",
                 "Undo all \"don't merge\" choices (" + Store.neverMerge(this).size() + ")",
                 (sweep ? "✓ " : "✗ ") + "Check all channels in the background",
-                "Re-check all channels (forget saved \"online\" results)"};
+                "Re-check all channels (forget saved \"online\" results)",
+                "Hidden playlists, lists & groups (" + Store.hidden(this).size() + ")…",
+                (resume ? "✓ " : "✗ ") + "Open the last channel when the app starts"};
         new AlertDialog.Builder(this)
                 .setTitle("Settings")
                 .setItems(items, (d, which) -> {
@@ -861,6 +977,12 @@ public class MainActivity extends Activity {
                             Store.setSweepEnabled(this, !sweep);
                             if (sweep) stopSweep();
                             else startSweep();
+                            break;
+                        case 9:
+                            showHiddenManager();
+                            return;
+                        case 10:
+                            Store.setResumeLast(this, !resume);
                             break;
                         default: {
                             final android.content.Context app = getApplicationContext();

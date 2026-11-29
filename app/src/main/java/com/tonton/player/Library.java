@@ -20,6 +20,7 @@ public final class Library {
     public static final String KEY_ALL = "all";
     public static final String KEY_OFF = "off";
     public static final String KEY_QF = "qf";
+    public static final String KEY_RECENT = "recent";
     public static final String Q_PREFIX = "q:";
     public static final String P_PREFIX = "p:";
     public static final String F_PREFIX = "f:";
@@ -38,6 +39,10 @@ public final class Library {
         public Map<String, Integer> online = new HashMap<>();
         public boolean sortAz;
         public boolean hideDuplicates = true;
+        /** Sidebar keys (playlist / list / group) the user hid: their channels are left out entirely. */
+        public Set<String> hidden = new HashSet<>();
+        /** Recently watched channel keys, newest first. */
+        public List<String> recent = new ArrayList<>();
     }
 
     public final List<Channel> all = new ArrayList<>();
@@ -61,6 +66,8 @@ public final class Library {
     public List<Channel> allUnique;
     public Map<Channel, List<Channel>> allUniqueCopies = new IdentityHashMap<>();
     public int favCount;
+    public final List<Channel> recentList = new ArrayList<>();
+    public int hiddenCount;
     public int uniqueAllCount;
 
     private Library(Set<String> favs) {
@@ -74,14 +81,36 @@ public final class Library {
     public static Library build(Inputs in) {
         Library lib = new Library(in.favs);
         lib.offlineTimes = in.offline;
+        Map<String, List<Channel>> visible = new HashMap<>();
         for (String sid : in.sourceIds) {
             List<Channel> l = in.channels.get(sid);
             if (l == null) continue;
+            if (in.hidden.contains(P_PREFIX + sid)) {
+                lib.hiddenCount += l.size();
+                continue;
+            }
+            List<Channel> keep = new ArrayList<>(l.size());
             for (Channel c : l) {
+                if (isHidden(sid, c.group, in.hidden)) {
+                    lib.hiddenCount++;
+                    continue;
+                }
                 if (c.key == null) c.key = sid + "|" + c.name;
                 c.warmUp();
                 lib.all.add(c);
+                keep.add(c);
                 lib.sourceIdOf.put(c, sid);
+            }
+            visible.put(sid, keep);
+        }
+        in.channels = visible; // the tree is built from what's left
+
+        if (!in.recent.isEmpty()) {
+            Map<String, Channel> byKey = new HashMap<>();
+            for (Channel c : lib.all) if (!byKey.containsKey(c.key)) byKey.put(c.key, c);
+            for (String k : in.recent) {
+                Channel c = byKey.get(k);
+                if (c != null) lib.recentList.add(c);
             }
         }
 
@@ -182,6 +211,15 @@ public final class Library {
         }
     }
 
+    /** Is this group hidden, directly or because its list (folder) is? */
+    static boolean isHidden(String sid, String group, Set<String> hidden) {
+        if (hidden.isEmpty() || group == null) return false;
+        if (hidden.contains(G_PREFIX + sid + "|" + group)) return true;
+        int i = group.indexOf(SEP);
+        String folder = i > 0 ? group.substring(0, i) : group;
+        return hidden.contains(F_PREFIX + sid + "|" + folder);
+    }
+
     static String folderOf(String group, Set<String> folderNames) {
         int i = group.indexOf(SEP);
         if (i > 0) return group.substring(0, i);
@@ -208,6 +246,7 @@ public final class Library {
         View v = new View();
         String q = query == null ? "" : query.trim();
         boolean combined = !q.isEmpty() || KEY_ALL.equals(selectedKey) || KEY_FAV.equals(selectedKey)
+                || KEY_RECENT.equals(selectedKey)
                 || KEY_QF.equals(selectedKey) || selectedKey.startsWith(Q_PREFIX);
         List<Channel> list;
         boolean alreadyUnique = false;
@@ -225,7 +264,7 @@ public final class Library {
         if (hideDuplicates && !alreadyUnique && !KEY_OFF.equals(selectedKey)) {
             list = Dedupe.collapse(list, combined, offlineSet, v.copies);
         }
-        if (sortAz) {
+        if (sortAz && !(q.isEmpty() && KEY_RECENT.equals(selectedKey))) {
             list = ChannelSort.sortAz(list, null);
             ChannelSort.buildSections(list, null, v.letters, v.starts);
         }
@@ -236,6 +275,7 @@ public final class Library {
     /** Roughly how many channels a sidebar row holds (decides instant vs background filtering). */
     public int baseListSizeHint(String key) {
         if (KEY_ALL.equals(key)) return all.size();
+        if (KEY_RECENT.equals(key)) return recentList.size();
         if (KEY_FAV.equals(key)) return favCount;
         if (KEY_OFF.equals(key)) return offlineList.size();
         if (KEY_QF.equals(key)) return tierOf.size();
@@ -246,6 +286,7 @@ public final class Library {
 
     public List<Channel> baseList(String key) {
         if (KEY_ALL.equals(key)) return all;
+        if (KEY_RECENT.equals(key)) return recentList;
         if (KEY_OFF.equals(key)) return new ArrayList<>(offlineList);
         if (KEY_FAV.equals(key)) {
             List<Channel> out = new ArrayList<>();

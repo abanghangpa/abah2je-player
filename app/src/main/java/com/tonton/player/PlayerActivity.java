@@ -37,7 +37,7 @@ import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultDataSource;
-import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -82,6 +82,23 @@ public class PlayerActivity extends Activity {
             AspectRatioFrameLayout.RESIZE_MODE_ZOOM};
     private static final String[] RESIZE_NAMES = {"Fit", "Stretch", "Zoom"};
 
+    /** One shared connection pool for all channels: reused connections = faster starts and switches. */
+    private static okhttp3.OkHttpClient httpClient;
+
+    private static synchronized okhttp3.OkHttpClient httpClient() {
+        if (httpClient == null) {
+            httpClient = new okhttp3.OkHttpClient.Builder()
+                    .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                    .followRedirects(true)
+                    .followSslRedirects(true)
+                    .retryOnConnectionFailure(true)
+                    .connectionPool(new okhttp3.ConnectionPool(10, 5, java.util.concurrent.TimeUnit.MINUTES))
+                    .build();
+        }
+        return httpClient;
+    }
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private PlayerView playerView;
     private TextView info, error;
@@ -121,6 +138,13 @@ public class PlayerActivity extends Activity {
     /** Links already tried for the current channel (other copies of the same channel). */
     private final java.util.Set<String> triedLinks = new java.util.HashSet<>();
     private boolean keepTried;
+    /** When a channel was swapped for another copy: copy -> the channel you originally picked. */
+    private final Map<Channel, Channel> originals = new java.util.IdentityHashMap<>();
+
+    private Channel originalOf(Channel c) {
+        Channel o = originals.get(c);
+        return o != null ? o : c;
+    }
 
     // device connection
     private final ExecutorService netExec = Executors.newSingleThreadExecutor();
@@ -257,7 +281,10 @@ public class PlayerActivity extends Activity {
 
         // #3 Backup decoder: if the preferred video decoder can't start, try the next one;
         // after a decoder error we rebuild with software decoders first.
-        DefaultRenderersFactory renderers = new DefaultRenderersFactory(this).setEnableDecoderFallback(true);
+        DefaultRenderersFactory renderers = new DefaultRenderersFactory(this)
+                .setEnableDecoderFallback(true)
+                // FFmpeg audio (Dolby AC3/E-AC3, DTS…) is used only when the box can't play it itself
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
         if (softwareDecoders) renderers.setMediaCodecSelector(SOFTWARE_FIRST);
 
         player = new ExoPlayer.Builder(this, renderers)
@@ -321,7 +348,12 @@ public class PlayerActivity extends Activity {
                 retries = 0;
                 hasBeenReady = true;
                 error.setVisibility(View.GONE);
-                StatusStore.get(PlayerActivity.this).setOnline(list.get(index));
+                Channel playing = list.get(index);
+                StatusStore.get(PlayerActivity.this).setOnline(playing);
+                Channel orig = originalOf(playing);
+                Store.addRecent(PlayerActivity.this, keyOf(orig));
+                // remember which link worked, so next time we start with it
+                Store.rememberCopy(PlayerActivity.this, keyOf(orig), playing == orig ? null : playing.url);
                 warmUpNeighbours();
             } else if (state == Player.STATE_BUFFERING && hasBeenReady) {
                 onRebuffer();
@@ -369,24 +401,44 @@ public class PlayerActivity extends Activity {
     private void startChannel(boolean asHls) {
         if (player == null) return;
         Channel c = list.get(index);
+        if (!originals.containsKey(c)) {
+            // this channel's own link failed before and another copy worked: start with that one
+            String workedUrl = Store.rememberedCopy(this, keyOf(c));
+            if (workedUrl != null && !workedUrl.equals(c.url)) {
+                for (Channel x : Dedupe.copiesOf(c, PlaybackQueue.copiesIndex, PlaybackQueue.allChannels)) {
+                    if (x.url.equals(workedUrl)) {
+                        originals.put(x, c);
+                        list.set(index, x);
+                        c = x;
+                        break;
+                    }
+                }
+            }
+        }
         usingHls = asHls;
         fpsEstimator = new FrameRate.Estimator();
         measuredFps = 0;
         dropEvents.clear();
         dropWarned = false;
         // each channel starts from the user's chosen quality cap again
-        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
-                .setMaxVideoSize(Integer.MAX_VALUE, QualityCap.maxHeight(qualityCap)).build());
+        String memKey = keyOf(originalOf(c));
+        String lang = Store.rememberedAudio(this, memKey);
+        if (lang == null) lang = Store.audioLanguage(this);
+        androidx.media3.common.TrackSelectionParameters.Builder tsp = player.getTrackSelectionParameters().buildUpon()
+                .setMaxVideoSize(Integer.MAX_VALUE, QualityCap.maxHeight(qualityCap))
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO);
+        if (lang != null) tsp.setPreferredAudioLanguages(lang);
+        player.setTrackSelectionParameters(tsp.build());
+        // picture size remembered for this channel (e.g. one that needs Zoom)
+        int rememberedResize = Store.rememberedResize(this, memKey);
+        resizeIdx = rememberedResize >= 0 && rememberedResize < RESIZE_MODES.length ? rememberedResize : 0;
+        playerView.setResizeMode(RESIZE_MODES[resizeIdx]);
 
         // Every request (playlist, segments, keys) carries the stream's headers, like a browser would
         Map<String, String> headers = new HashMap<>(
                 StreamHeaders.forChannel(c, sourceUa(c)));
         String ua = headers.remove(Channel.UA);
-        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
-                .setUserAgent(ua)
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(15000)
-                .setReadTimeoutMs(20000);
+        OkHttpDataSource.Factory http = new OkHttpDataSource.Factory(httpClient()).setUserAgent(ua);
         if (!headers.isEmpty()) http.setDefaultRequestProperties(headers);
         DataSource.Factory dataSource = new DefaultDataSource.Factory(this, http);
 
@@ -671,6 +723,7 @@ public class PlayerActivity extends Activity {
             Source s = PlaybackQueue.sourceFor(copy);
             Toast.makeText(this, "This link isn't working, trying another copy"
                     + (s != null && !s.name.isEmpty() ? " from " + s.name : "") + "…", Toast.LENGTH_SHORT).show();
+            originals.put(copy, originalOf(cur));
             list.set(index, copy);
             keepTried = true;
             playNow(index);
@@ -833,7 +886,8 @@ public class PlayerActivity extends Activity {
                     player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                             .setOverrideForType(choice).build());
                     if (f.language != null && !"und".equals(f.language)) {
-                        Store.setAudioLanguage(this, f.language); // remembered for other channels
+                        Store.setAudioLanguage(this, f.language); // default for other channels
+                        Store.rememberAudio(this, keyOf(originalOf(list.get(index))), f.language);
                     }
                 });
             }
@@ -1099,7 +1153,8 @@ public class PlayerActivity extends Activity {
     private void cycleResize() {
         resizeIdx = (resizeIdx + 1) % RESIZE_MODES.length;
         playerView.setResizeMode(RESIZE_MODES[resizeIdx]);
-        Toast.makeText(this, RESIZE_NAMES[resizeIdx], Toast.LENGTH_SHORT).show();
+        Store.rememberResize(this, keyOf(originalOf(list.get(index))), resizeIdx);
+        Toast.makeText(this, RESIZE_NAMES[resizeIdx] + " (remembered for this channel)", Toast.LENGTH_SHORT).show();
     }
 
     private void showPlayerMenu() {
