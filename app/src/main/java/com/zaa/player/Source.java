@@ -31,6 +31,9 @@ public final class Source {
     public List<String[]> parts = new ArrayList<>(); // {label, rawUrl, path}
     /** Every list path the repo had at the last scan, so truly new lists can be spotted. */
     public List<String> knownPaths = new ArrayList<>();
+    /** Optional DRM licence server your provider gave you for this playlist (widevine/playready/clearkey). */
+    public String drmType = "widevine";
+    public String drmLicenseUrl = "";
 
     JSONObject toJson() throws JSONException {
         JSONObject o = new JSONObject();
@@ -51,6 +54,8 @@ public final class Source {
         JSONArray known = new JSONArray();
         for (String k : knownPaths) known.put(k);
         o.put("knownPaths", known);
+        o.put("drmType", drmType);
+        o.put("drmLicenseUrl", drmLicenseUrl);
         return o;
     }
 
@@ -76,6 +81,8 @@ public final class Source {
                 }
             }
         }
+        s.drmType = o.optString("drmType", "widevine");
+        s.drmLicenseUrl = o.optString("drmLicenseUrl", "");
         JSONArray known = o.optJSONArray("knownPaths");
         if (known != null) for (int i = 0; i < known.length(); i++) s.knownPaths.add(known.optString(i));
         return s;

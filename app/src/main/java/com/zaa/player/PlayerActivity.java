@@ -565,7 +565,14 @@ public class PlayerActivity extends Activity {
             item.setLiveConfiguration(new MediaItem.LiveConfiguration.Builder()
                     .setTargetOffsetMs(liveOffset).build());
         }
+        // Licensed DRM: the provider's licence server issues the keys (as in their own apps)
+        androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider drmProvider =
+                new androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider();
+        drmProvider.setDrmHttpDataSourceFactory(http);
+        MediaItem.DrmConfiguration drmConfig = drmConfigFor(c);
+        if (drmConfig != null) item.setDrmConfiguration(drmConfig);
         MediaSource media = new DefaultMediaSourceFactory(dataSource)
+                .setDrmSessionManagerProvider(drmProvider)
                 .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(BufferMode.segmentRetries(bufferMode)))
                 .createMediaSource(item.build());
 
@@ -580,6 +587,7 @@ public class PlayerActivity extends Activity {
     }
 
     private boolean isKnownProtected(Channel c) {
+        if (MainActivity.hasLicence(c, PlaybackQueue.sourceFor(c))) return false; // licensed: play it
         if (c.drm) return true;
         StatusStore.Entry e = c.key == null ? null : StatusStore.get(this).entry(c.key);
         return e != null && e.state == StatusStore.PROTECTED && e.urlHash == c.url.hashCode();
@@ -661,6 +669,24 @@ public class PlayerActivity extends Activity {
         offerBackup("is encrypted", false); // maybe another version isn't
     }
 
+    /** Licence settings for a channel: from the playlist line, else from the playlist's settings. */
+    private MediaItem.DrmConfiguration drmConfigFor(Channel c) {
+        String server = c.licenseServer();
+        String type = c.drmType;
+        Map<String, String> headers = c.licenseHeaders();
+        if (server == null) {
+            Source s = PlaybackQueue.sourceFor(c);
+            if (s == null || s.drmLicenseUrl == null || !s.drmLicenseUrl.trim().startsWith("http")) return null;
+            server = s.drmLicenseUrl.trim();
+            type = s.drmType;
+        }
+        java.util.UUID scheme = "playready".equals(type) ? C.PLAYREADY_UUID
+                : "clearkey".equals(type) ? C.CLEARKEY_UUID : C.WIDEVINE_UUID;
+        MediaItem.DrmConfiguration.Builder b = new MediaItem.DrmConfiguration.Builder(scheme).setLicenseUri(server);
+        if (!headers.isEmpty()) b.setLicenseRequestHeaders(headers);
+        return b.build();
+    }
+
     private static boolean isDrmError(PlaybackException e) {
         return e.errorCode >= 6000 && e.errorCode < 7000; // ERROR_CODE_DRM_*
     }
@@ -684,6 +710,12 @@ public class PlayerActivity extends Activity {
         if (waitingForNetwork) return;
         if (isDrmError(e)) {
             Channel c = list.get(index);
+            if (MainActivity.hasLicence(c, PlaybackQueue.sourceFor(c))) {
+                showError("🔒 The licence server refused this channel\n" + e.getErrorCodeName()
+                        + "\n\nCheck the licence details from your provider (playlist settings), "
+                        + "or that your subscription covers this channel.\n\nPress ▲/▼ to change channel");
+                return;
+            }
             StatusStore.get(this).setProtected(c);
             showDrmMessage(c);
             return;
@@ -735,6 +767,11 @@ public class PlayerActivity extends Activity {
                     return;
                 }
                 if (probe == StreamProbe.PROTECTED) {
+                    if (MainActivity.hasLicence(failing, PlaybackQueue.sourceFor(failing))) {
+                        showError("🔒 Couldn't get a licence for this channel\n\nCheck the licence details "
+                                + "from your provider, or that your subscription covers it.\n\nPress ▲/▼ to change channel");
+                        return;
+                    }
                     StatusStore.get(this).setProtected(failing);
                     showDrmMessage(failing);
                     return;

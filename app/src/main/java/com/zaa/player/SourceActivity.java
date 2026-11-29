@@ -46,6 +46,10 @@ public class SourceActivity extends Activity {
     private String foundFor;             // repo link the found lists belong to
     private TextView fileLabel;
     private Spinner refresh;
+    private Spinner drmType;
+    private EditText drmLicense;
+    private static final String[] DRM_TYPES = {"widevine", "playready", "clearkey"};
+    private static final String[] DRM_LABELS = {"Widevine", "PlayReady", "ClearKey (licence server)"};
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -73,11 +77,19 @@ public class SourceActivity extends Activity {
                 android.R.layout.simple_spinner_item, REFRESH_LABELS);
         refreshAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         refresh.setAdapter(refreshAdapter);
+        drmType = findViewById(R.id.drmType);
+        drmLicense = findViewById(R.id.drmLicense);
+        ArrayAdapter<String> drmAdapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, DRM_LABELS);
+        drmAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        drmType.setAdapter(drmAdapter);
+
 
         String id = getIntent().getStringExtra(EXTRA_ID);
         source = id != null ? Store.source(this, id) : null;
         editing = source != null;
         if (!editing) source = new Source();
+        for (int i = 0; i < DRM_TYPES.length; i++) if (DRM_TYPES[i].equals(source.drmType)) drmType.setSelection(i);
+        drmLicense.setText(source.drmLicenseUrl);
 
         if (editing) {
             ((TextView) findViewById(R.id.title)).setText("Edit playlist");
@@ -170,6 +182,13 @@ public class SourceActivity extends Activity {
         source.name = text(name);
         source.userAgent = text(userAgent);
         source.refreshHours = REFRESH_VALUES[Math.max(0, refresh.getSelectedItemPosition())];
+        String lic = text(drmLicense);
+        if (!lic.isEmpty() && !lic.startsWith("https://") && !lic.startsWith("http://")) {
+            toast("The DRM licence must be a licence server address (https://…)");
+            return;
+        }
+        source.drmLicenseUrl = lic;
+        source.drmType = DRM_TYPES[Math.max(0, drmType.getSelectedItemPosition())];
 
         if (t == R.id.typeXtream) {
             if (text(server).isEmpty() || text(username).isEmpty() || text(password).isEmpty()) {

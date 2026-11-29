@@ -545,6 +545,9 @@ public class MainActivity extends Activity {
         in.measured = new HashMap<>(measured);
         in.sortAz = sortAz;
         in.hidden = Store.hidden(this);
+        for (Source s : sources) {
+            if (s.drmLicenseUrl != null && s.drmLicenseUrl.trim().startsWith("http")) in.licensedSources.add(s.id);
+        }
         in.locked = Store.locked(this);
         in.unlocked = unlocked;
         in.recent = Store.recent(this);
@@ -816,6 +819,7 @@ public class MainActivity extends Activity {
                     lane.execute(() -> {
                         try {
                             int r = StreamProbe.check(c.url, StreamHeaders.forChannel(c, s != null ? s.userAgent : null));
+                            if (r == StreamProbe.PROTECTED && hasLicence(c, s)) r = StreamProbe.ONLINE;
                             st.setResult(c, r); // offline again just records when we checked
                             if (r == StreamProbe.ONLINE) backOnline.incrementAndGet();
                         } finally {
@@ -876,6 +880,12 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** A licence server was provided (in the playlist or the playlist settings): its DRM can play. */
+    static boolean hasLicence(Channel c, Source s) {
+        return c.licenseServer() != null
+                || (s != null && s.drmLicenseUrl != null && s.drmLicenseUrl.trim().startsWith("http"));
+    }
+
     private void stopSweep() {
         sweeping.set(false);
         sweepGen.incrementAndGet();
@@ -892,6 +902,7 @@ public class MainActivity extends Activity {
                 long start = System.currentTimeMillis();
                 Source s = sourcesById.get(lib.sourceIdOf.get(c));
                 int r = StreamProbe.check(c.url, StreamHeaders.forChannel(c, s != null ? s.userAgent : null));
+                if (r == StreamProbe.PROTECTED && hasLicence(c, s)) r = StreamProbe.ONLINE; // licensed DRM plays
                 if (r != StreamProbe.OFFLINE) {
                     fails = 0;
                     st.setResult(c, r); // online, or encrypted (DRM)

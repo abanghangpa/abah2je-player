@@ -24,8 +24,12 @@ public final class Channel {
     public final String tvgId;
     /** Extra HTTP headers the stream needs (User-Agent, Referer, Origin, Cookie, ...). Never null. */
     public final Map<String, String> headers;
-    /** The playlist says this stream needs a DRM licence (it can't be played here). */
+    /** The playlist says this stream needs a DRM licence. */
     public final boolean drm;
+    /** DRM system from the playlist ("widevine", "playready", "clearkey") or null. */
+    public final String drmType;
+    /** Licence info from the playlist: a licence-server address (optionally "|headers"), or null. */
+    public final String drmLicense;
 
     /** "sourceId|name": identifies the channel for favourites, offline status and quality. Set on load. */
     public String key;
@@ -46,7 +50,14 @@ public final class Channel {
 
     public Channel(String name, String url, String group, String logo, String tvgId,
                    Map<String, String> headers, boolean drm) {
+        this(name, url, group, logo, tvgId, headers, drm, null, null);
+    }
+
+    public Channel(String name, String url, String group, String logo, String tvgId,
+                   Map<String, String> headers, boolean drm, String drmType, String drmLicense) {
         this.drm = drm;
+        this.drmType = drmType;
+        this.drmLicense = drmLicense;
         this.name = name;
         this.url = url;
         this.group = pool(group);
@@ -71,6 +82,37 @@ public final class Channel {
             }
             return shared;
         }
+    }
+
+    /**
+     * Licence-server address the provider gave for this stream, or null. Keys written straight into
+     * a playlist (instead of a licence server) are not used.
+     */
+    public String licenseServer() {
+        if (drmLicense == null) return null;
+        String u = drmLicense.trim();
+        int bar = u.indexOf('|');
+        if (bar >= 0) u = u.substring(0, bar).trim();
+        return u.startsWith("https://") || u.startsWith("http://") ? u : null;
+    }
+
+    /** Extra headers for licence requests ("url|Header=v&Header2=v" Kodi style). */
+    public Map<String, String> licenseHeaders() {
+        Map<String, String> h = new LinkedHashMap<>();
+        if (drmLicense == null) return h;
+        String[] parts = drmLicense.split("\\|", -1);
+        if (parts.length < 2 || parts[1].trim().isEmpty()) return h;
+        for (String kv : parts[1].split("&")) {
+            int eq = kv.indexOf('=');
+            if (eq <= 0) continue;
+            String v = kv.substring(eq + 1).trim();
+            try {
+                v = java.net.URLDecoder.decode(v.replace("+", "%2B"), "UTF-8");
+            } catch (Exception ignored) {
+            }
+            h.put(kv.substring(0, eq).trim(), v);
+        }
+        return h;
     }
 
     public String header(String name) {

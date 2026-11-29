@@ -41,6 +41,7 @@ public final class M3uParser {
         String name = null, group = null, logo = null, tvgId = null, extGrp = null;
         Map<String, String> headers = new LinkedHashMap<>();
         boolean drm = false;
+        String drmType = null, drmLicense = null;
         boolean first = true;
         String line;
         while ((line = br.readLine()) != null) {
@@ -104,9 +105,19 @@ public final class M3uParser {
                         if (key.endsWith(".stream_headers") || key.endsWith(".manifest_headers")
                                 || key.endsWith(".common_headers")) {
                             parseQueryHeaders(prop.substring(eq + 1), headers);
-                        } else if (key.endsWith(".license_type") || key.endsWith(".license_key")
-                                || key.endsWith(".drm") || key.endsWith(".drm_legacy")) {
+                        } else if (key.endsWith(".license_type")) {
                             drm = true; // needs a DRM licence
+                            drmType = normalizeDrm(prop.substring(eq + 1));
+                        } else if (key.endsWith(".license_key")) {
+                            drm = true;
+                            drmLicense = prop.substring(eq + 1).trim();
+                        } else if (key.endsWith(".drm_legacy") || key.endsWith(".drm")) {
+                            drm = true;
+                            // "com.widevine.alpha|https://licence.server/..."
+                            String v = prop.substring(eq + 1).trim();
+                            int bar = v.indexOf('|');
+                            drmType = normalizeDrm(bar > 0 ? v.substring(0, bar) : v);
+                            if (bar > 0) drmLicense = v.substring(bar + 1).trim();
                         }
                     }
                 }
@@ -124,13 +135,23 @@ public final class M3uParser {
 
             String g = notEmpty(group) ? group : (notEmpty(extGrp) ? extGrp : NO_GROUP);
             String n = notEmpty(name) ? name : url;
-            out.add(new Channel(n, url, g, emptyToNull(logo), emptyToNull(tvgId), headers, drm));
+            out.add(new Channel(n, url, g, emptyToNull(logo), emptyToNull(tvgId), headers, drm,
+                    drmType, emptyToNull(drmLicense)));
 
             name = group = logo = tvgId = extGrp = null;
             headers = new LinkedHashMap<>();
             drm = false;
+            drmType = drmLicense = null;
         }
         return out;
+    }
+
+    static String normalizeDrm(String v) {
+        String l = v == null ? "" : v.trim().toLowerCase(Locale.ROOT);
+        if (l.contains("widevine")) return "widevine";
+        if (l.contains("playready")) return "playready";
+        if (l.contains("clearkey") || l.contains("org.w3.clearkey")) return "clearkey";
+        return l.isEmpty() ? null : l;
     }
 
     private static void putHeader(Map<String, String> headers, String rawKey, String value) {

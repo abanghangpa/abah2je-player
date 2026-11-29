@@ -47,6 +47,8 @@ public final class Library {
         public Map<String, Integer> online = new HashMap<>();
         /** key -> link hash of channels found to be DRM-protected. */
         public Map<String, Integer> protectedOnes = new HashMap<>();
+        /** Playlists that have a DRM licence server set up (their encrypted channels can play). */
+        public Set<String> licensedSources = new HashSet<>();
         public boolean sortAz;
         public boolean hideDuplicates = true;
         /** Sidebar keys (playlist / list / group) the user hid: their channels are left out entirely. */
@@ -163,7 +165,8 @@ public final class Library {
             } else {
                 Integer p0 = in.protectedOnes.get(k);
                 Integer h0 = in.online.get(k);
-                if (c.drm || (p0 != null && p0 == c.url.hashCode())) {
+                boolean licensed = c.licenseServer() != null || in.licensedSources.contains(lib.sourceIdOf.get(c));
+                if (!licensed && (c.drm || (p0 != null && p0 == c.url.hashCode()))) {
                     lib.protectedSet.add(c);
                     lib.checkedCount++;
                 } else if (h0 != null && h0 == c.url.hashCode()) {
