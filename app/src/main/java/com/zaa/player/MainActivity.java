@@ -506,6 +506,8 @@ public class MainActivity extends Activity {
             for (Source s : sources) if (loadErrors.containsKey(s.id)) bad.add(nameOf(s));
             b.append(" · couldn't load ").append(android.text.TextUtils.join(", ", bad));
             if (bad.size() == 1) b.append(" (").append(loadErrors.values().iterator().next()).append(')');
+        } else if (lib.endedCount > 0 && (lib.checkedCount >= lib.all.size() || !Store.sweepEnabled(this))) {
+            b.append(String.format(Locale.US, " · %,d ended live events hidden", lib.endedCount));
         } else if (lib.all.size() > 0 && lib.checkedCount < lib.all.size() && Store.sweepEnabled(this)) {
             int done = Math.min(lib.all.size(), lib.checkedCount + sweptNow.get());
             b.append(String.format(Locale.US, " · %s %,d / %,d links", sweeping.get() ? "checking" : "checked",
@@ -544,6 +546,10 @@ public class MainActivity extends Activity {
         modelExec.execute(() -> {
             StatusStore st = StatusStore.get(app); // loads the status file the first time
             in.offline = st.offline();
+            for (Map.Entry<String, StatusStore.Entry> e : st.offlineEntries().entrySet()) {
+                StatusStore.Entry v = e.getValue();
+                in.offlineInfo.put(e.getKey(), new long[]{v.since, v.time, v.fails, v.wasOnline ? 1 : 0, v.urlHash});
+            }
             in.online = st.online();
             in.protectedOnes = st.protectedOnes();
             final int ver = StatusStore.versionIfLoaded();
@@ -765,8 +771,16 @@ public class MainActivity extends Activity {
         long now = System.currentTimeMillis();
         List<Channel> due = new ArrayList<>();
         for (Channel c : lib.offlineList) {
-            Long last = lib.offlineTimes.get(c.key);
-            if (force || first || last == null || now - last >= OFFLINE_RECHECK_MS) due.add(c);
+            long[] off = lib.offlineInfo.get(c.key);
+            if (off == null) {
+                due.add(c);
+                continue;
+            }
+            boolean event = Rechecks.isEvent(c);
+            if (Rechecks.isGivenUp(event, off[0], now)
+                    || Rechecks.isEnded(event, off[0], (int) off[2], off[3] == 1, now)) continue; // not worth it
+            // events and channels that just failed: hourly; others back off (1h, 2h, 4h … daily)
+            if (force || first || Rechecks.isDue(event, off[0], off[1], (int) off[2], off[3] == 1, now)) due.add(c);
         }
         if (due.isEmpty()) return;
         java.util.Collections.sort(due, (a, b) -> Boolean.compare(favs.contains(b.key), favs.contains(a.key)));
@@ -1666,7 +1680,7 @@ public class MainActivity extends Activity {
                 h.quality.setTextColor(0xFFFFB347);
             } else if (off) {
                 h.quality.setVisibility(View.VISIBLE);
-                h.quality.setText("OFFLINE");
+                h.quality.setText(lib.givenUpSet.contains(c) ? "DEAD" : "OFFLINE");
                 h.quality.setBackgroundResource(R.drawable.badge_offline);
                 h.quality.setTextColor(0xFFFF6B6B);
             } else if (tier == null) {

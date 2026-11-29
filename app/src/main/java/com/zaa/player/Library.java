@@ -40,6 +40,9 @@ public final class Library {
         public Set<String> favs = new HashSet<>();
         public Map<String, Integer> measured = new HashMap<>();
         public Map<String, Long> offline = new HashMap<>();
+        /** key -> {since, lastCheck, fails, wasOnline(0/1), urlHash} for offline channels. */
+        public Map<String, long[]> offlineInfo = new HashMap<>();
+        public long now = System.currentTimeMillis();
         /** key -> link hash of channels confirmed working. */
         public Map<String, Integer> online = new HashMap<>();
         /** key -> link hash of channels found to be DRM-protected. */
@@ -84,6 +87,10 @@ public final class Library {
     public final Map<String, List<Channel>> byLetter = new HashMap<>();
     public final List<Channel> recentList = new ArrayList<>();
     public int lockedCount;
+    /** Live events that are over (hidden), and normal channels no longer re-checked. */
+    public int endedCount;
+    public final Set<Channel> givenUpSet = Collections.newSetFromMap(new IdentityHashMap<>());
+    public Map<String, long[]> offlineInfo = new HashMap<>();
     public int hiddenCount;
     public int uniqueAllCount;
 
@@ -98,6 +105,7 @@ public final class Library {
     public static Library build(Inputs in) {
         Library lib = new Library(in.favs);
         lib.offlineTimes = in.offline;
+        lib.offlineInfo = in.offlineInfo;
         Map<String, List<Channel>> visible = new HashMap<>();
         for (String sid : in.sourceIds) {
             List<Channel> l = in.channels.get(sid);
@@ -114,6 +122,12 @@ public final class Library {
                     continue;
                 }
                 if (c.key == null) c.key = sid + "|" + c.name;
+                long[] off = in.offlineInfo.get(c.key);
+                if (off != null && off[4] == c.url.hashCode()
+                        && Rechecks.isEnded(Rechecks.isEvent(c), off[0], (int) off[2], off[3] == 1, in.now)) {
+                    lib.endedCount++; // a live event that's over: leave it out
+                    continue;
+                }
                 if (playlistLocked || (!in.unlocked && isHidden(sid, c.group, in.locked))) {
                     keep.add(c); // stays in its (locked) folder, but nowhere else
                     lib.lockedCount++;
@@ -140,10 +154,12 @@ public final class Library {
         for (Channel c : lib.all) {
             String k = c.key;
             if (in.favs.contains(k)) lib.favCount++;
-            if (in.offline.containsKey(k)) {
+            long[] off = in.offlineInfo.get(k);
+            if (off != null || in.offline.containsKey(k)) {
                 lib.offlineList.add(c);
                 lib.offlineSet.add(c);
                 lib.checkedCount++;
+                if (off != null && Rechecks.isGivenUp(Rechecks.isEvent(c), off[0], in.now)) lib.givenUpSet.add(c);
             } else {
                 Integer p0 = in.protectedOnes.get(k);
                 Integer h0 = in.online.get(k);

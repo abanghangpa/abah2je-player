@@ -25,16 +25,29 @@ public final class StatusStore {
     /** Encrypted (DRM): answers fine but can only play in the broadcaster's own app. */
     public static final byte PROTECTED = 3;
 
-    /** status, the link it was checked with (hash) and when. */
+    /** status, the link it was checked with (hash), when, and for offline ones: since when and how often. */
     public static final class Entry {
         public final byte state;
         public final int urlHash;
         public final long time;
+        /** When it went offline (offline only). */
+        public final long since;
+        /** Checks in a row that found it offline. */
+        public final int fails;
+        /** It had been seen working before it went offline. */
+        public final boolean wasOnline;
 
         Entry(byte state, int urlHash, long time) {
+            this(state, urlHash, time, time, state == OFFLINE ? 1 : 0, false);
+        }
+
+        Entry(byte state, int urlHash, long time, long since, int fails, boolean wasOnline) {
             this.state = state;
             this.urlHash = urlHash;
             this.time = time;
+            this.since = since;
+            this.fails = fails;
+            this.wasOnline = wasOnline;
         }
     }
 
@@ -70,7 +83,13 @@ public final class StatusStore {
                 String[] f = line.split("\t", -1);
                 if (f.length < 4) continue;
                 try {
-                    map.put(f[0], new Entry(Byte.parseByte(f[1]), Integer.parseInt(f[2]), Long.parseLong(f[3])));
+                    long t = Long.parseLong(f[3]);
+                    if (f.length >= 7) {
+                        map.put(f[0], new Entry(Byte.parseByte(f[1]), Integer.parseInt(f[2]), t,
+                                Long.parseLong(f[4]), Integer.parseInt(f[5]), "1".equals(f[6])));
+                    } else {
+                        map.put(f[0], new Entry(Byte.parseByte(f[1]), Integer.parseInt(f[2]), t));
+                    }
                 } catch (NumberFormatException ignored) {
                 }
             }
@@ -129,7 +148,17 @@ public final class StatusStore {
 
     public synchronized void setOffline(Channel c) {
         if (c.key == null) return;
-        map.put(c.key, new Entry(OFFLINE, c.url.hashCode(), System.currentTimeMillis()));
+        long now = System.currentTimeMillis();
+        int h = c.url.hashCode();
+        Entry prev = map.get(c.key);
+        Entry e;
+        if (prev != null && prev.state == OFFLINE && prev.urlHash == h) {
+            e = new Entry(OFFLINE, h, now, prev.since, prev.fails + 1, prev.wasOnline); // still down
+        } else {
+            boolean played = prev != null && prev.state == ONLINE && prev.urlHash == h;
+            e = new Entry(OFFLINE, h, now, now, 1, played);                           // just went down
+        }
+        map.put(c.key, e);
         dirty = true;
         version++;
     }
@@ -169,6 +198,15 @@ public final class StatusStore {
         map.put(key, new Entry(ONLINE, url.hashCode(), System.currentTimeMillis()));
         dirty = true;
         version++;
+    }
+
+    /** key -> entry, for channels currently offline. */
+    public synchronized Map<String, Entry> offlineEntries() {
+        Map<String, Entry> out = new HashMap<>();
+        for (Map.Entry<String, Entry> e : map.entrySet()) {
+            if (e.getValue().state == OFFLINE) out.put(e.getKey(), e.getValue());
+        }
+        return out;
     }
 
     /** key -> last checked time, for channels currently offline. */
@@ -218,6 +256,12 @@ public final class StatusStore {
                 w.write(Integer.toString(v.urlHash));
                 w.write('\t');
                 w.write(Long.toString(v.time));
+                w.write('\t');
+                w.write(Long.toString(v.since));
+                w.write('\t');
+                w.write(Integer.toString(v.fails));
+                w.write('\t');
+                w.write(v.wasOnline ? "1" : "0");
                 w.write('\n');
             }
         } catch (Exception e) {
