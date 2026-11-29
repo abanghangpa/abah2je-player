@@ -493,6 +493,7 @@ public class PlayerActivity extends Activity {
     }
 
     private static String keyOf(Channel c) {
+        if (c.key != null) return c.key;
         Source s = PlaybackQueue.sourceFor(c);
         return s == null ? null : Store.channelKey(s.id, c);
     }
@@ -638,8 +639,10 @@ public class PlayerActivity extends Activity {
         if (!fromMenu && backupOffered) return;
         backupOffered = true;
         final Channel cur = list.get(index);
-        final List<Channel> alts = ChannelMatch.alternatives(cur,
-                PlaybackQueue.allChannels != null ? PlaybackQueue.allChannels : list);
+        List<Channel> pool = PlaybackQueue.versionsIndex != null
+                ? PlaybackQueue.versionsIndex.get(cur.baseName())
+                : (PlaybackQueue.allChannels != null ? PlaybackQueue.allChannels : list);
+        final List<Channel> alts = ChannelMatch.alternatives(cur, pool);
         if (alts.isEmpty()) {
             if (fromMenu) Toast.makeText(this, "No other version of this channel found", Toast.LENGTH_SHORT).show();
             return;
@@ -661,7 +664,7 @@ public class PlayerActivity extends Activity {
     private boolean tryAnotherCopy() {
         Channel cur = list.get(index);
         triedLinks.add(Dedupe.urlKey(cur));
-        for (Channel copy : Dedupe.copiesOf(cur,
+        for (Channel copy : Dedupe.copiesOf(cur, PlaybackQueue.copiesIndex,
                 PlaybackQueue.allChannels != null ? PlaybackQueue.allChannels : list)) {
             if (triedLinks.contains(Dedupe.urlKey(copy))) continue;
             triedLinks.add(Dedupe.urlKey(copy));
@@ -1118,7 +1121,7 @@ public class PlayerActivity extends Activity {
         labels.add("🔁 Other versions of this channel…");
         actions.add(() -> offerBackup("", true));
         final Channel cur = list.get(index);
-        final List<Channel> copies = Dedupe.copiesOf(cur, PlaybackQueue.allChannels);
+        final List<Channel> copies = Dedupe.copiesOf(cur, PlaybackQueue.copiesIndex, PlaybackQueue.allChannels);
         if (!copies.isEmpty()) {
             labels.add("✂ These \"" + cur.name + "\" copies aren't the same channel");
             actions.add(() -> {

@@ -27,22 +27,38 @@ public final class ChannelMatch {
         return n.replaceAll("\\s+", " ").trim();
     }
 
+    /** Index of baseName -> channels, built once so finding other versions is instant. */
+    public static java.util.Map<String, List<Channel>> buildIndex(List<Channel> all) {
+        java.util.Map<String, List<Channel>> idx = new java.util.HashMap<>();
+        for (Channel c : all) {
+            String b = c.baseName();
+            if (b.length() < 2) continue;
+            List<Channel> l = idx.get(b);
+            if (l == null) {
+                l = new ArrayList<>(2);
+                idx.put(b, l);
+            }
+            l.add(c);
+        }
+        return idx;
+    }
+
     /** Other versions of this channel, lowest quality first (best for a struggling connection). */
     public static List<Channel> alternatives(Channel current, List<Channel> all) {
         List<Channel> out = new ArrayList<>();
         if (all == null) return out;
-        String base = baseName(current.name);
+        String base = current.baseName();
         if (base.length() < 2) return out;
         for (Channel c : all) {
             if (c == current || c.url.equals(current.url)) continue;
-            if (base.equals(baseName(c.name))) out.add(c);
+            if (base.equals(c.baseName())) out.add(c);
         }
         Collections.sort(out, (a, b) -> rank(a) - rank(b));
         return out.size() > 8 ? new ArrayList<>(out.subList(0, 8)) : out;
     }
 
     private static int rank(Channel c) {
-        String t = Quality.fromName(c.name);
+        String t = c.nameTier();
         if (t == null) return 2;
         switch (t) {
             case Quality.SD: return 0;

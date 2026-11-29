@@ -44,13 +44,9 @@ public final class ChannelSort {
         return out;
     }
 
+    /** Cached on the channel itself; the map argument is kept for older callers. */
     public static String key(Channel c, Map<Channel, String> keys) {
-        String k = keys.get(c);
-        if (k == null) {
-            k = sortKey(c.name);
-            keys.put(c, k);
-        }
-        return k;
+        return c.sortKey();
     }
 
     /**
@@ -58,8 +54,8 @@ public final class ChannelSort {
      * "sport hd" finds "Sky Sports HD" and "HD Sports 1".
      */
     public static boolean matches(Channel c, String[] words, Map<Channel, String> keys) {
-        String name = key(c, keys);
-        String group = c.group == null ? "" : sortKey(c.group);
+        String name = c.sortKey();
+        String group = c.groupSortKey();
         for (String w : words) {
             if (w.isEmpty()) continue;
             if (!name.contains(w) && !group.contains(w)) return false;

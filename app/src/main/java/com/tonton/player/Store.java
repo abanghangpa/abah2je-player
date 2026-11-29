@@ -220,6 +220,15 @@ public final class Store {
         offlinePrefs(c).edit().putLong(key, System.currentTimeMillis()).apply();
     }
 
+    /** Saves a whole round of offline re-checks at once (one write instead of hundreds). */
+    public static void applyOfflineResults(Context c, Set<String> backOnline, Set<String> stillDown) {
+        SharedPreferences.Editor e = offlinePrefs(c).edit();
+        for (String k : backOnline) e.remove(k);
+        long now = System.currentTimeMillis();
+        for (String k : stillDown) e.putLong(k, now);
+        e.apply();
+    }
+
     public static void markOnline(Context c, String key) {
         SharedPreferences p = offlinePrefs(c);
         if (p.contains(key)) p.edit().remove(key).apply();

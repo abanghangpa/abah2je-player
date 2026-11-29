@@ -58,19 +58,32 @@ public final class ChannelLoader {
     private static List<Channel> loadRepoParts(Context ctx, Source s) throws Exception {
         syncWithRepo(ctx, s);
         if (s.parts.isEmpty()) throw new IOException("No lists picked. Edit the playlist and choose some.");
+        // download up to 4 lists at once, keep their order in the result
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+        List<java.util.concurrent.Future<List<Channel>>> jobs = new ArrayList<>();
+        for (final String[] part : s.parts) {
+            jobs.add(pool.submit(() -> {
+                String label = part[0];
+                List<Channel> got = new ArrayList<>();
+                try (InputStream in = Http.open(ctx, part[1], s.userAgent)) {
+                    for (Channel c : M3uParser.parse(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+                        String g = M3uParser.NO_GROUP.equals(c.group) ? label : label + " · " + c.group;
+                        got.add(new Channel(c.name, c.url, g, c.logo, c.tvgId, c.headers));
+                    }
+                }
+                return got;
+            }));
+        }
         List<Channel> out = new ArrayList<>();
         int failed = 0;
-        for (String[] part : s.parts) {
-            String label = part[0];
-            try (InputStream in = Http.open(ctx, part[1], s.userAgent)) {
-                for (Channel c : M3uParser.parse(new InputStreamReader(in, StandardCharsets.UTF_8))) {
-                    String g = M3uParser.NO_GROUP.equals(c.group) ? label : label + " · " + c.group;
-                    out.add(new Channel(c.name, c.url, g, c.logo, c.tvgId, c.headers));
-                }
+        for (java.util.concurrent.Future<List<Channel>> f : jobs) {
+            try {
+                out.addAll(f.get());
             } catch (Exception e) {
                 failed++; // one broken list shouldn't stop the others
             }
         }
+        pool.shutdown();
         if (out.isEmpty() && failed > 0) throw new IOException("Couldn't download the picked lists");
         return out;
     }

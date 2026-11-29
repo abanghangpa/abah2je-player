@@ -7,14 +7,20 @@ import java.util.Map;
 public final class PlaybackQueue {
     public static List<Channel> list;
     public static int index;
-    /** Which playlist each channel came from (for its headers, favourites and offline status). */
-    public static Map<Channel, Source> sourceOf;
-
-    public static Source sourceFor(Channel c) {
-        return sourceOf != null ? sourceOf.get(c) : null;
-    }
-    /** Every channel of the playlist, for finding other versions of a channel. */
+    /** Every channel of every playlist, for finding copies/other versions. */
     public static List<Channel> allChannels;
+    /** Which playlist each channel came from (shared with the main screen, not copied). */
+    public static Map<Channel, String> sourceIdOf;
+    public static Map<String, Source> sourcesById;
+    /** Ready-made lookups so the player finds copies and versions instantly. */
+    public static Map<String, List<Channel>> copiesIndex;
+    public static Map<String, List<Channel>> versionsIndex;
 
     private PlaybackQueue() {}
+
+    public static Source sourceFor(Channel c) {
+        if (sourceIdOf == null || sourcesById == null) return null;
+        String id = sourceIdOf.get(c);
+        return id != null ? sourcesById.get(id) : null;
+    }
 }

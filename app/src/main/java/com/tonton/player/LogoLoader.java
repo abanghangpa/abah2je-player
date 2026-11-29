@@ -25,7 +25,15 @@ public final class LogoLoader {
     };
     private static final Set<String> FAILED = new HashSet<>();   // main thread only
     private static final Set<String> LOADING = new HashSet<>();  // main thread only
-    private static final ExecutorService POOL = Executors.newFixedThreadPool(4);
+    /** Newest request first: when scrolling fast, rows on screen now load before ones scrolled past. */
+    private static final ExecutorService POOL = new java.util.concurrent.ThreadPoolExecutor(4, 4,
+            30, java.util.concurrent.TimeUnit.SECONDS,
+            new java.util.concurrent.LinkedBlockingDeque<Runnable>() {
+                @Override
+                public boolean offer(Runnable r) {
+                    return offerFirst(r);
+                }
+            });
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private LogoLoader() {}
@@ -53,6 +61,11 @@ public final class LogoLoader {
             return;
         }
         POOL.execute(() -> {
+            if (!url.equals(view.getTag())) {
+                // the row scrolled away before we got to it: skip the download
+                MAIN.post(() -> LOADING.remove(url));
+                return;
+            }
             final Bitmap bmp = fetch(url);
             MAIN.post(() -> {
                 LOADING.remove(url);

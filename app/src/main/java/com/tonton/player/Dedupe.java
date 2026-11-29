@@ -20,10 +20,18 @@ public final class Dedupe {
      * channel ID (when the playlist gives one). Anything unclear keeps them apart.
      */
     public static String mergeKey(Channel c) {
+        String base = c.mergeKeyBase();
+        if (base.isEmpty()) return null;
+        Set<String> nm = neverMerge;
+        if (!nm.isEmpty() && nm.contains(base.substring(0, base.indexOf('|')))) return null;
+        return base;
+    }
+
+    /** Uncached merge key (used once per channel by {@link Channel#mergeKeyBase()}). */
+    static String computeMergeKey(Channel c) {
         String n = nameKey(c);
-        if (n.isEmpty() || neverMerge.contains(n)) return null;
-        String id = normId(c.tvgId);
-        return n + "|" + region(c) + "|" + id;
+        if (n.isEmpty()) return "";
+        return n + "|" + region(c) + "|" + normId(c.tvgId);
     }
 
     /** "CNN.us" -> "cnn.us"; "A.and.E.HD.East.us2@SD" -> "a.and.e.hd.east.us2"; null -> "". */
@@ -55,11 +63,13 @@ public final class Dedupe {
 
     /** Same channel name, ignoring case/accents/spacing/leading symbols ("CNN", " cnn ", "[CNN]"). */
     public static String nameKey(Channel c) {
-        return ChannelSort.sortKey(c.name).replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
+        return NON_ALNUM.matcher(c.sortKey()).replaceAll(" ").trim();
     }
 
+    private static final java.util.regex.Pattern NON_ALNUM = java.util.regex.Pattern.compile("[^\\p{L}\\p{N}]+");
+
     public static String urlKey(Channel c) {
-        return c.url.trim();
+        return c.url;
     }
 
     /**
@@ -104,6 +114,36 @@ public final class Dedupe {
             out.add(pick);
             if (copiesOut != null && l.size() > 1) copiesOut.put(pick, l);
         }
+        return out;
+    }
+
+    /** Index of mergeKey -> channels, built once so finding copies is instant. */
+    public static Map<String, List<Channel>> buildIndex(List<Channel> all) {
+        Map<String, List<Channel>> idx = new java.util.HashMap<>();
+        for (Channel c : all) {
+            String k = c.mergeKeyBase();
+            if (k.isEmpty()) continue;
+            List<Channel> l = idx.get(k);
+            if (l == null) {
+                l = new ArrayList<>(2);
+                idx.put(k, l);
+            }
+            l.add(c);
+        }
+        return idx;
+    }
+
+    /** Other links for the same channel, using the index when there is one. */
+    public static List<Channel> copiesOf(Channel c, Map<String, List<Channel>> index, List<Channel> all) {
+        if (index == null) return copiesOf(c, all);
+        List<Channel> out = new ArrayList<>();
+        String k = mergeKey(c);
+        if (k == null) return out;
+        List<Channel> same = index.get(k);
+        if (same == null) return out;
+        Set<String> seen = new java.util.HashSet<>();
+        seen.add(urlKey(c));
+        for (Channel x : same) if (x != c && seen.add(urlKey(x))) out.add(x);
         return out;
     }
 

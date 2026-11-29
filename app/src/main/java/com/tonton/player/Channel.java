@@ -1,11 +1,16 @@
 package com.tonton.player;
 
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
-/** One playable channel. Immutable. */
+/**
+ * One playable channel. The playlist data is immutable; derived details (search text, merge key…)
+ * are worked out once on first use and remembered, so large lists stay fast.
+ */
 public final class Channel {
     public static final String UA = "User-Agent";
     public static final String REFERER = "Referer";
@@ -20,20 +25,98 @@ public final class Channel {
     /** Extra HTTP headers the stream needs (User-Agent, Referer, Origin, Cookie, ...). Never null. */
     public final Map<String, String> headers;
 
+    /** "sourceId|name": identifies the channel for favourites, offline status and quality. Set on load. */
+    public String key;
+
+    // ----- cached derived details (computing twice is harmless, so no locking) -----
+    private String sortKey, mergeKey, baseName, nameTier;
+    private boolean tierDone;
+
+    // Thousands of channels share the same group names and header sets: keep one copy of each.
+    private static final Map<String, String> GROUP_POOL = new ConcurrentHashMap<>();
+    private static final Map<String, String> GROUP_SORT_POOL = new ConcurrentHashMap<>();
+    private static final Map<Map<String, String>, Map<String, String>> HEADER_POOL = new HashMap<>();
+
     public Channel(String name, String url, String group, String logo, String tvgId,
                    Map<String, String> headers) {
         this.name = name;
         this.url = url;
-        this.group = group;
+        this.group = pool(group);
         this.logo = logo;
         this.tvgId = tvgId;
-        this.headers = headers == null || headers.isEmpty()
-                ? Collections.<String, String>emptyMap()
-                : Collections.unmodifiableMap(new LinkedHashMap<>(headers));
+        this.headers = sharedHeaders(headers);
+    }
+
+    private static String pool(String s) {
+        if (s == null) return null;
+        String p = GROUP_POOL.putIfAbsent(s, s);
+        return p != null ? p : s;
+    }
+
+    private static Map<String, String> sharedHeaders(Map<String, String> h) {
+        if (h == null || h.isEmpty()) return Collections.emptyMap();
+        synchronized (HEADER_POOL) {
+            Map<String, String> shared = HEADER_POOL.get(h);
+            if (shared == null) {
+                shared = Collections.unmodifiableMap(new LinkedHashMap<>(h));
+                HEADER_POOL.put(shared, shared);
+            }
+            return shared;
+        }
     }
 
     public String header(String name) {
         return headers.get(name);
+    }
+
+    /** Lower-case, accent-free name for A–Z sorting and search. */
+    public String sortKey() {
+        String s = sortKey;
+        if (s == null) sortKey = s = ChannelSort.sortKey(name);
+        return s;
+    }
+
+    /** Group name in search form; shared by every channel of the group. */
+    public String groupSortKey() {
+        if (group == null) return "";
+        String g = GROUP_SORT_POOL.get(group);
+        if (g == null) {
+            g = ChannelSort.sortKey(group);
+            GROUP_SORT_POOL.put(group, g);
+        }
+        return g;
+    }
+
+    /** "name|country|id", or "" when the channel can't be matched with others. */
+    public String mergeKeyBase() {
+        String s = mergeKey;
+        if (s == null) mergeKey = s = Dedupe.computeMergeKey(this);
+        return s;
+    }
+
+    /** Name without quality tags, for finding other versions ("TV3 HD" -> "tv3"). */
+    public String baseName() {
+        String s = baseName;
+        if (s == null) baseName = s = ChannelMatch.baseName(name);
+        return s;
+    }
+
+    /** Quality guessed from the name ("CNN HD" -> HD), or null. */
+    public String nameTier() {
+        if (!tierDone) {
+            nameTier = Quality.fromName(name);
+            tierDone = true;
+        }
+        return nameTier;
+    }
+
+    /** Works out every cached detail now (call from a background thread). */
+    public void warmUp() {
+        sortKey();
+        groupSortKey();
+        mergeKeyBase();
+        baseName();
+        nameTier();
     }
 
     /** Normalises header names so "user-agent", "http-user-agent", "referrer" etc. all match. */
