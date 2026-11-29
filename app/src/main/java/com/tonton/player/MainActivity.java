@@ -435,7 +435,6 @@ public class MainActivity extends Activity {
         final String q = search.getText().toString();
         final boolean az = sortAz;
         final boolean dup = Store.hideDuplicates(this);
-        final boolean sweep = Store.sweepEnabled(this);
         final Library l = lib;
         final int token = ++filterToken;
         final int keepPos = keepPosition ? channelList.getFirstVisiblePosition() : 0;
@@ -826,6 +825,7 @@ public class MainActivity extends Activity {
     }
 
     private void showSettings() {
+        final boolean sweep = Store.sweepEnabled(this);
         final boolean afr = Store.matchFrameRate(this);
         final boolean level = Store.levelVolume(this);
         final boolean cc = Store.captionsOn(this);
