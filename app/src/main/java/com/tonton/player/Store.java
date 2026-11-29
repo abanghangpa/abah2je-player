@@ -104,6 +104,33 @@ public final class Store {
         prefs(c).edit().putBoolean("captionsOn", on).apply();
     }
 
+    /** Switch the TV's refresh rate to match the channel (smooth motion). */
+    public static boolean matchFrameRate(Context c) {
+        return prefs(c).getBoolean("matchFrameRate", true);
+    }
+
+    public static void setMatchFrameRate(Context c, boolean on) {
+        prefs(c).edit().putBoolean("matchFrameRate", on).apply();
+    }
+
+    /** Even out loudness between channels. */
+    public static boolean levelVolume(Context c) {
+        return prefs(c).getBoolean("levelVolume", true);
+    }
+
+    public static void setLevelVolume(Context c, boolean on) {
+        prefs(c).edit().putBoolean("levelVolume", on).apply();
+    }
+
+    /** Last audio language picked by the user (ISO code), or null. */
+    public static String audioLanguage(Context c) {
+        return prefs(c).getString("audioLanguage", null);
+    }
+
+    public static void setAudioLanguage(Context c, String lang) {
+        prefs(c).edit().putString("audioLanguage", lang).apply();
+    }
+
     public static boolean sortAz(Context c) {
         return prefs(c).getBoolean("sortAz", false);
     }

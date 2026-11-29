@@ -505,6 +505,7 @@ public class MainActivity extends Activity {
         PlaybackQueue.index = pos;
         PlaybackQueue.sourceUserAgent = source != null ? source.userAgent : null;
         PlaybackQueue.sourceId = source != null ? source.id : null;
+        PlaybackQueue.allChannels = all;
         lastQueue = shown;
         startActivity(new Intent(this, PlayerActivity.class));
     }
@@ -539,24 +540,21 @@ public class MainActivity extends Activity {
 
     private void showPlaylists() {
         final List<Source> list = Store.sources(this);
-        String[] items = new String[list.size() + 3];
+        String[] items = new String[list.size() + 2];
         for (int i = 0; i < list.size(); i++) {
             Source s = list.get(i);
             String mark = source != null && s.id.equals(source.id) ? "● " : "   ";
             items[i] = mark + (s.name.isEmpty() ? "Playlist " + (i + 1) : s.name);
         }
         items[list.size()] = "+ Add playlist";
-        items[list.size() + 1] = "⚙ Buffer: " + BufferMode.NAMES[Store.bufferMode(this)];
-        items[list.size() + 2] = "⚙ Quality: " + QualityCap.NAMES[Store.qualityCap(this)];
+        items[list.size() + 1] = "⚙ Settings";
         AlertDialog.Builder b = new AlertDialog.Builder(this)
                 .setTitle("Playlists")
                 .setItems(items, (d, which) -> {
                     if (which == list.size()) {
                         openSourceEditor(null);
                     } else if (which == list.size() + 1) {
-                        showBufferModes();
-                    } else if (which == list.size() + 2) {
-                        showQualityCaps();
+                        showSettings();
                     } else {
                         source = list.get(which);
                         Store.setCurrent(this, source.id);
@@ -567,6 +565,32 @@ public class MainActivity extends Activity {
             b.setNeutralButton("Edit current", (d, w) -> openSourceEditor(source.id));
         }
         b.setNegativeButton("Close", null).show();
+    }
+
+    private void showSettings() {
+        final boolean afr = Store.matchFrameRate(this);
+        final boolean level = Store.levelVolume(this);
+        final boolean cc = Store.captionsOn(this);
+        String[] items = {
+                "Quality: " + QualityCap.NAMES[Store.qualityCap(this)],
+                "Buffer: " + BufferMode.NAMES[Store.bufferMode(this)],
+                (afr ? "✓ " : "✗ ") + "Match TV refresh rate (smooth motion)",
+                (level ? "✓ " : "✗ ") + "Even out volume between channels",
+                (cc ? "✓ " : "✗ ") + "Show captions when available"};
+        new AlertDialog.Builder(this)
+                .setTitle("Settings")
+                .setItems(items, (d, which) -> {
+                    switch (which) {
+                        case 0: showQualityCaps(); return;
+                        case 1: showBufferModes(); return;
+                        case 2: Store.setMatchFrameRate(this, !afr); break;
+                        case 3: Store.setLevelVolume(this, !level); break;
+                        default: Store.setCaptionsOn(this, !cc); break;
+                    }
+                    showSettings(); // reopen to show the new value
+                })
+                .setNegativeButton("Close", null)
+                .show();
     }
 
     private void showBufferModes() {

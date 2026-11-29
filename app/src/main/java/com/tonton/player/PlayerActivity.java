@@ -2,17 +2,22 @@ package com.tonton.player;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.Intent;
-import android.os.Build;
-import android.provider.Settings;
 import android.content.Context;
+import android.content.Intent;
+import android.media.AudioManager;
+import android.media.MediaFormat;
+import android.media.audiofx.DynamicsProcessing;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
+import android.view.Display;
 import android.view.GestureDetector;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -21,33 +26,37 @@ import android.view.WindowManager;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.media3.common.Format;
 import androidx.media3.common.C;
+import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.TrackSelectionOverride;
-import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo;
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter;
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
-import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 import androidx.media3.ui.SubtitleView;
 
+import java.net.InetAddress;
 import java.util.ArrayList;
-
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -55,10 +64,18 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Full-screen live player. Up/Down (or swipe) changes channel. */
+/**
+ * Full-screen live player.
+ * Phone: swipe up/down = channel, tap = info, double-tap left/right = -10s/+10s, double-tap middle = aspect,
+ *        hold = player menu.
+ * Remote: ▲/▼ = channel, OK = info (OK again = pause), ◀/▶ = rewind/forward (or menu/aspect when the
+ *         channel can't rewind), MENU = player menu, CC = captions.
+ */
 public class PlayerActivity extends Activity {
 
     private static final int MAX_RETRIES = 3;
+    private static final long ZAP_DELAY_MS = 350;      // wait for rapid ▲▲▲ presses to settle
+    private static final long SEEK_STEP_MS = 10_000;
     private static final int[] RESIZE_MODES = {
             AspectRatioFrameLayout.RESIZE_MODE_FIT,
             AspectRatioFrameLayout.RESIZE_MODE_FILL,
@@ -69,10 +86,10 @@ public class PlayerActivity extends Activity {
     private PlayerView playerView;
     private TextView info, error;
 
-    private final Runnable hideInfo = () -> {
-        if (info != null) info.setVisibility(View.GONE);
-    };
     private ExoPlayer player;
+    private final Runnable hideInfo = () -> {
+        if (info != null && (player == null || player.getPlayWhenReady())) info.setVisibility(View.GONE);
+    };
     private List<Channel> list;
     private int index;
     private int retries;
@@ -84,7 +101,25 @@ public class PlayerActivity extends Activity {
     private boolean captionsOn;
     private boolean manualCaption;
 
-    // ----- device connection handling -----
+    // picture
+    private boolean softwareDecoders;          // backup decoder after a decoder failure
+    private volatile FrameRate.Estimator fpsEstimator;
+    private float measuredFps;
+    private int originalModeId = -1;
+    private final List<Long> dropEvents = new ArrayList<>();
+    private boolean dropWarned;
+
+    // sound
+    private DynamicsProcessing leveller;
+    private int audioSessionId = C.AUDIO_SESSION_ID_UNSET;
+
+    // watching
+    private final Runnable startPending = () -> startChannel(false);
+    private final List<Long> rebufferTimes = new ArrayList<>();
+    private boolean hasBeenReady;
+    private boolean backupOffered;
+
+    // device connection
     private final ExecutorService netExec = Executors.newSingleThreadExecutor();
     private boolean waitingForNetwork;
     private int netCheckToken;
@@ -108,11 +143,11 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        list = PlaybackQueue.list;
-        if (list == null || list.isEmpty()) {
+        if (PlaybackQueue.list == null || PlaybackQueue.list.isEmpty()) {
             finish();
             return;
         }
+        list = new ArrayList<>(PlaybackQueue.list); // own copy: backup versions may be inserted
         index = Math.max(0, Math.min(PlaybackQueue.index, list.size() - 1));
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setContentView(R.layout.activity_player);
@@ -134,12 +169,15 @@ public class PlayerActivity extends Activity {
 
             @Override
             public void onLongPress(MotionEvent e) {
-                showCaptionMenu();
+                showPlayerMenu();
             }
 
             @Override
             public boolean onDoubleTap(MotionEvent e) {
-                cycleResize();
+                float third = playerView.getWidth() / 3f;
+                if (e.getX() < third && canSeek()) seekBy(-SEEK_STEP_MS);
+                else if (e.getX() > 2 * third && canSeek()) seekBy(SEEK_STEP_MS);
+                else cycleResize();
                 return true;
             }
 
@@ -162,72 +200,15 @@ public class PlayerActivity extends Activity {
         super.onStart();
         if (list == null) return;
         bufferMode = Store.bufferMode(this);
-        DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(BufferMode.minBufferMs(bufferMode), BufferMode.maxBufferMs(bufferMode),
-                        BufferMode.playbackMs(bufferMode), BufferMode.rebufferMs(bufferMode))
-                .setPrioritizeTimeOverSizeThresholds(true)
-                .build();
-        // Quality switching: how cautiously to step up/down with the connection
         qualityCap = Store.qualityCap(this);
-        AdaptiveTrackSelection.Factory adaptive = new AdaptiveTrackSelection.Factory(
-                BufferMode.minBeforeUpgradeMs(bufferMode),
-                AdaptiveTrackSelection.DEFAULT_MAX_DURATION_FOR_QUALITY_DECREASE_MS,
-                AdaptiveTrackSelection.DEFAULT_MIN_DURATION_TO_RETAIN_AFTER_DISCARD_MS,
-                BufferMode.bandwidthFraction(bufferMode));
-        DefaultTrackSelector selector = new DefaultTrackSelector(this, adaptive);
-        DefaultBandwidthMeter meter = new DefaultBandwidthMeter.Builder(this)
-                .setInitialBitrateEstimate(BufferMode.initialBitrate(bufferMode))
-                .build();
-        player = new ExoPlayer.Builder(this)
-                .setLoadControl(loadControl)
-                .setTrackSelector(selector)
-                .setBandwidthMeter(meter)
-                .build();
-        // Quality cap; if a stream only has higher qualities it still plays (lowest available)
-        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
-                .setMaxVideoSize(Integer.MAX_VALUE, QualityCap.maxHeight(qualityCap))
-                .build());
-        // Captions: follow the phone's caption style (Settings > Accessibility > Caption preferences)
         captionsOn = Store.captionsOn(this);
-        applyCaptionPreference();
         SubtitleView subs = playerView.getSubtitleView();
         if (subs != null) {
-            subs.setUserDefaultStyle();
+            subs.setUserDefaultStyle();       // phone's caption style
             subs.setUserDefaultTextSize();
         }
         registerNetworkCallback();
-        playerView.setPlayer(player);
-        player.addListener(new Player.Listener() {
-            @Override
-            public void onPlaybackStateChanged(int state) {
-                if (state == Player.STATE_READY) {
-                    retries = 0;
-                    error.setVisibility(View.GONE);
-                    String key = currentKey();
-                    if (key != null) Store.markOnline(PlayerActivity.this, key);
-                }
-            }
-
-            @Override
-            public void onPlayerError(PlaybackException e) {
-                handleError(e);
-            }
-
-            @Override
-            public void onTracksChanged(Tracks tracks) {
-                if (info.getVisibility() == View.VISIBLE) updateInfoText();
-            }
-
-            @Override
-            public void onVideoSizeChanged(VideoSize size) {
-                if (size.height <= 0) return;
-                if (PlaybackQueue.sourceId != null) {
-                    Store.saveMeasuredHeight(PlayerActivity.this,
-                            Store.channelKey(PlaybackQueue.sourceId, list.get(index)), size.height);
-                }
-                if (info.getVisibility() == View.VISIBLE) updateInfoText();
-            }
-        });
+        createPlayer();
         startChannel(false);
         showInfo();
     }
@@ -239,10 +220,8 @@ public class PlayerActivity extends Activity {
         unregisterNetworkCallback();
         waitingForNetwork = false;
         netCheckToken++;
-        if (player != null) {
-            player.release();
-            player = null;
-        }
+        releasePlayer();
+        restoreDisplayMode();
     }
 
     @Override
@@ -251,7 +230,726 @@ public class PlayerActivity extends Activity {
         netExec.shutdownNow();
     }
 
-    // ---------- device connection ----------
+    // =====================================================================================
+    // Player setup
+    // =====================================================================================
+
+    private void createPlayer() {
+        DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(BufferMode.minBufferMs(bufferMode), BufferMode.maxBufferMs(bufferMode),
+                        BufferMode.playbackMs(bufferMode), BufferMode.rebufferMs(bufferMode))
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build();
+        AdaptiveTrackSelection.Factory adaptive = new AdaptiveTrackSelection.Factory(
+                BufferMode.minBeforeUpgradeMs(bufferMode),
+                AdaptiveTrackSelection.DEFAULT_MAX_DURATION_FOR_QUALITY_DECREASE_MS,
+                AdaptiveTrackSelection.DEFAULT_MIN_DURATION_TO_RETAIN_AFTER_DISCARD_MS,
+                BufferMode.bandwidthFraction(bufferMode));
+        DefaultTrackSelector selector = new DefaultTrackSelector(this, adaptive);
+        DefaultBandwidthMeter meter = new DefaultBandwidthMeter.Builder(this)
+                .setInitialBitrateEstimate(BufferMode.initialBitrate(bufferMode))
+                .build();
+
+        // #3 Backup decoder: if the preferred video decoder can't start, try the next one;
+        // after a decoder error we rebuild with software decoders first.
+        DefaultRenderersFactory renderers = new DefaultRenderersFactory(this).setEnableDecoderFallback(true);
+        if (softwareDecoders) renderers.setMediaCodecSelector(SOFTWARE_FIRST);
+
+        player = new ExoPlayer.Builder(this, renderers)
+                .setLoadControl(loadControl)
+                .setTrackSelector(selector)
+                .setBandwidthMeter(meter)
+                .build();
+
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                .setMaxVideoSize(Integer.MAX_VALUE, QualityCap.maxHeight(qualityCap))
+                .build());
+        String audioLang = Store.audioLanguage(this);
+        if (audioLang != null) {
+            player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                    .setPreferredAudioLanguages(audioLang).build());
+        }
+        applyCaptionPreference();
+        setupLeveller();
+
+        playerView.setPlayer(player);
+        playerView.setResizeMode(RESIZE_MODES[resizeIdx]);
+        player.addListener(playerListener);
+        player.addAnalyticsListener(analytics);
+        player.setVideoFrameMetadataListener((presentationTimeUs, releaseTimeNs, format, mediaFormat) -> {
+            // #1 measure the real frame rate from the first frames (playback thread)
+            FrameRate.Estimator est = fpsEstimator;
+            if (est != null && est.add(presentationTimeUs)) {
+                fpsEstimator = null;
+                final float fps = est.result();
+                handler.post(() -> onFrameRateMeasured(fps));
+            }
+        });
+    }
+
+    private void releasePlayer() {
+        if (leveller != null) {
+            try {
+                leveller.release();
+            } catch (Exception ignored) {
+            }
+            leveller = null;
+        }
+        if (player != null) {
+            player.release();
+            player = null;
+        }
+    }
+
+    /** Prefer software (CPU) decoders: slower but they play streams some hardware decoders reject. */
+    private static final MediaCodecSelector SOFTWARE_FIRST = (mimeType, secure, tunneling) -> {
+        List<MediaCodecInfo> infos = new ArrayList<>(
+                MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling));
+        Collections.sort(infos, (a, b) -> Boolean.compare(b.softwareOnly, a.softwareOnly));
+        return infos;
+    };
+
+    private final Player.Listener playerListener = new Player.Listener() {
+        @Override
+        public void onPlaybackStateChanged(int state) {
+            if (state == Player.STATE_READY) {
+                retries = 0;
+                hasBeenReady = true;
+                error.setVisibility(View.GONE);
+                String key = currentKey();
+                if (key != null) Store.markOnline(PlayerActivity.this, key);
+                warmUpNeighbours();
+            } else if (state == Player.STATE_BUFFERING && hasBeenReady) {
+                onRebuffer();
+            }
+        }
+
+        @Override
+        public void onIsPlayingChanged(boolean isPlaying) {
+            if (info.getVisibility() == View.VISIBLE) updateInfoText();
+        }
+
+        @Override
+        public void onPlayerError(PlaybackException e) {
+            handleError(e);
+        }
+
+        @Override
+        public void onTracksChanged(Tracks tracks) {
+            if (info.getVisibility() == View.VISIBLE) updateInfoText();
+        }
+
+        @Override
+        public void onVideoSizeChanged(VideoSize size) {
+            if (size.height <= 0) return;
+            if (PlaybackQueue.sourceId != null) {
+                Store.saveMeasuredHeight(PlayerActivity.this,
+                        Store.channelKey(PlaybackQueue.sourceId, list.get(index)), size.height);
+            }
+            if (info.getVisibility() == View.VISIBLE) updateInfoText();
+        }
+    };
+
+    // #2 The device itself can't keep up (dropped frames): step quality down.
+    private final AnalyticsListener analytics = new AnalyticsListener() {
+        @Override
+        public void onDroppedVideoFrames(AnalyticsListener.EventTime eventTime, int droppedFrames, long elapsedMs) {
+            if (droppedFrames < 25 || elapsedMs > 20_000) return;
+            final long now = System.currentTimeMillis();
+            handler.post(() -> onHeavyFrameDrops(now));
+        }
+    };
+
+    // =====================================================================================
+    // Playback
+    // =====================================================================================
+
+    private void startChannel(boolean asHls) {
+        if (player == null) return;
+        Channel c = list.get(index);
+        usingHls = asHls;
+        fpsEstimator = new FrameRate.Estimator();
+        measuredFps = 0;
+        dropEvents.clear();
+        dropWarned = false;
+        // each channel starts from the user's chosen quality cap again
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                .setMaxVideoSize(Integer.MAX_VALUE, QualityCap.maxHeight(qualityCap)).build());
+
+        // Every request (playlist, segments, keys) carries the stream's headers, like a browser would
+        Map<String, String> headers = new HashMap<>(
+                StreamHeaders.forChannel(c, PlaybackQueue.sourceUserAgent));
+        String ua = headers.remove(Channel.UA);
+        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
+                .setUserAgent(ua)
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(15000)
+                .setReadTimeoutMs(20000);
+        if (!headers.isEmpty()) http.setDefaultRequestProperties(headers);
+        DataSource.Factory dataSource = new DefaultDataSource.Factory(this, http);
+
+        MediaItem.Builder item = new MediaItem.Builder().setUri(c.url);
+        if (asHls) item.setMimeType(MimeTypes.APPLICATION_M3U8);
+        int liveOffset = BufferMode.liveOffsetMs(bufferMode);
+        if (liveOffset > 0) {
+            item.setLiveConfiguration(new MediaItem.LiveConfiguration.Builder()
+                    .setTargetOffsetMs(liveOffset).build());
+        }
+        MediaSource media = new DefaultMediaSourceFactory(dataSource)
+                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(BufferMode.segmentRetries(bufferMode)))
+                .createMediaSource(item.build());
+
+        player.setMediaSource(media);
+        player.prepare();
+        player.setPlayWhenReady(true);
+    }
+
+    private static boolean looksHls(String url) {
+        String u = url.toLowerCase(Locale.ROOT);
+        return u.contains(".m3u8") || u.contains("output=hls") || u.contains("/hls/");
+    }
+
+    private static boolean isDecoderError(PlaybackException e) {
+        int code = e.errorCode;
+        return code == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+                || code == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED
+                || code == PlaybackException.ERROR_CODE_DECODING_FAILED
+                || code == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES
+                || code == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED;
+    }
+
+    private void handleError(PlaybackException e) {
+        if (player == null) return;
+        if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+            player.seekToDefaultPosition();
+            player.prepare();
+            return;
+        }
+        if (waitingForNetwork) return;
+        if (isNetworkError(e) && !NetCheck.hasNetwork(this)) {
+            waitForNetwork();
+            return;
+        }
+        // #3 decoder trouble: rebuild the player with software decoders and try again
+        if (isDecoderError(e) && !softwareDecoders) {
+            softwareDecoders = true;
+            Toast.makeText(this, "Switching to backup video decoder…", Toast.LENGTH_SHORT).show();
+            releasePlayer();
+            createPlayer();
+            startChannel(usingHls);
+            return;
+        }
+        Channel c = list.get(index);
+        if (!triedHls && !usingHls && !looksHls(c.url)
+                && e.errorCode != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
+            triedHls = true;
+            startChannel(true);
+            return;
+        }
+        if (retries < MAX_RETRIES) {
+            retries++;
+            showError("Reconnecting… (" + retries + "/" + MAX_RETRIES + ")");
+            final boolean hls = usingHls;
+            final int forIndex = index;
+            handler.postDelayed(() -> {
+                if (forIndex == index) startChannel(hls);
+            }, 2000L * retries);
+            return;
+        }
+        showError("Checking your connection…");
+        final int forIndex = index;
+        final int token = ++netCheckToken;
+        final String codeName = e.getErrorCodeName();
+        netExec.execute(() -> {
+            final boolean online = NetCheck.hasInternet(getApplicationContext());
+            handler.post(() -> {
+                if (player == null || token != netCheckToken || forIndex != index) return;
+                if (!online) {
+                    waitForNetwork();
+                    return;
+                }
+                String key = currentKey();
+                if (key != null) Store.markOffline(this, key);
+                showError("Can't play this channel (moved to Offline)\n" + codeName
+                        + "\nYour internet is working, so the problem is on the channel's side."
+                        + "\n\nPress ▲/▼ or swipe to change channel");
+                offerBackup("isn't working", false); // #9
+            });
+        });
+    }
+
+    private static boolean isNetworkError(PlaybackException e) {
+        int code = e.errorCode;
+        return code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+                || code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+                || code == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+                || code == PlaybackException.ERROR_CODE_TIMEOUT;
+    }
+
+    private String currentKey() {
+        return PlaybackQueue.sourceId == null ? null
+                : Store.channelKey(PlaybackQueue.sourceId, list.get(index));
+    }
+
+    private void showError(String msg) {
+        error.setText(msg);
+        error.setVisibility(View.VISIBLE);
+    }
+
+    // =====================================================================================
+    // #7 Faster channel switching
+    // =====================================================================================
+
+    private void switchChannel(int delta) {
+        int size = list.size();
+        index = ((index + delta) % size + size) % size;
+        resetForNewChannel();
+        showInfo(); // name appears instantly...
+        handler.removeCallbacks(startPending);
+        handler.postDelayed(startPending, ZAP_DELAY_MS); // ...stream starts once you stop pressing
+    }
+
+    private void playNow(int newIndex) {
+        index = newIndex;
+        resetForNewChannel();
+        handler.removeCallbacks(startPending);
+        startChannel(false);
+        showInfo();
+    }
+
+    private void resetForNewChannel() {
+        PlaybackQueue.index = index;
+        retries = 0;
+        triedHls = false;
+        waitingForNetwork = false;
+        hasBeenReady = false;
+        backupOffered = false;
+        rebufferTimes.clear();
+        netCheckToken++;
+        error.setVisibility(View.GONE);
+        handler.removeCallbacks(networkPoll);
+        if (softwareDecoders && player != null) {
+            // new channel: go back to the normal (hardware) decoders
+            softwareDecoders = false;
+            releasePlayer();
+            createPlayer();
+        }
+    }
+
+    /** Looks up the next/previous channels' servers in advance so switching connects faster. */
+    private void warmUpNeighbours() {
+        final List<String> hosts = new ArrayList<>();
+        for (int d : new int[]{1, -1}) {
+            int i = ((index + d) % list.size() + list.size()) % list.size();
+            try {
+                String h = Uri.parse(list.get(i).url).getHost();
+                if (h != null) hosts.add(h);
+            } catch (Exception ignored) {
+            }
+        }
+        netExec.execute(() -> {
+            for (String h : hosts) {
+                try {
+                    InetAddress.getAllByName(h); // fills the DNS cache
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    // =====================================================================================
+    // #8 Pause / rewind live
+    // =====================================================================================
+
+    private boolean canSeek() {
+        return player != null && player.isCurrentMediaItemSeekable() && player.getDuration() != C.TIME_UNSET
+                && player.getDuration() > 30_000;
+    }
+
+    private void togglePause() {
+        if (player == null) return;
+        boolean play = !player.getPlayWhenReady();
+        player.setPlayWhenReady(play);
+        if (play && player.getPlaybackState() == Player.STATE_IDLE) player.prepare();
+        showInfo();
+    }
+
+    private void seekBy(long ms) {
+        if (!canSeek()) {
+            Toast.makeText(this, "This channel can't be rewound", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        long target = Math.max(0, Math.min(player.getDuration(), player.getCurrentPosition() + ms));
+        player.seekTo(target);
+        Toast.makeText(this, ms < 0 ? "⏪ " + (-ms / 1000) + "s" : "⏩ " + (ms / 1000) + "s", Toast.LENGTH_SHORT).show();
+        showInfo();
+    }
+
+    private void goLive() {
+        if (player == null) return;
+        player.seekToDefaultPosition();
+        player.setPlayWhenReady(true);
+        Toast.makeText(this, "🔴 Live", Toast.LENGTH_SHORT).show();
+        showInfo();
+    }
+
+    private String liveLine() {
+        if (player == null) return "";
+        String s = player.getPlayWhenReady() ? "" : "⏸ Paused · ";
+        if (player.isCurrentMediaItemLive()) {
+            long behind = player.getCurrentLiveOffset();
+            int target = BufferMode.liveOffsetMs(bufferMode);
+            if (behind != C.TIME_UNSET && behind > Math.max(target, 0) + 15_000) {
+                long sec = behind / 1000;
+                s += String.format(Locale.US, "⏪ %d:%02d behind live", sec / 60, sec % 60);
+            } else {
+                s += "🔴 Live";
+            }
+            if (canSeek()) s += " · ◀/▶ rewind";
+        }
+        return s;
+    }
+
+    // =====================================================================================
+    // #9 Same channel in another quality
+    // =====================================================================================
+
+    private void onRebuffer() {
+        long now = System.currentTimeMillis();
+        rebufferTimes.add(now);
+        while (!rebufferTimes.isEmpty() && now - rebufferTimes.get(0) > 60_000) rebufferTimes.remove(0);
+        if (rebufferTimes.size() >= 3) offerBackup("keeps stalling", false);
+    }
+
+    private void offerBackup(String reason, boolean fromMenu) {
+        if (!fromMenu && backupOffered) return;
+        backupOffered = true;
+        final Channel cur = list.get(index);
+        final List<Channel> alts = ChannelMatch.alternatives(cur,
+                PlaybackQueue.allChannels != null ? PlaybackQueue.allChannels : list);
+        if (alts.isEmpty()) {
+            if (fromMenu) Toast.makeText(this, "No other version of this channel found", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] labels = new String[alts.size()];
+        for (int i = 0; i < alts.size(); i++) {
+            Channel a = alts.get(i);
+            String tier = Quality.fromName(a.name);
+            labels[i] = a.name + (tier != null ? "  ·  " + tier : "") + "  ·  " + a.group;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(fromMenu ? "Other versions of " + cur.name : cur.name + " " + reason + ". Try another version?")
+                .setItems(labels, (d, which) -> playAlternative(alts.get(which)))
+                .setNegativeButton(fromMenu ? "Close" : "Keep watching", null)
+                .show();
+    }
+
+    private void playAlternative(Channel alt) {
+        int pos = list.indexOf(alt);
+        if (pos < 0) {
+            list.add(index + 1, alt);
+            pos = index + 1;
+        }
+        playNow(pos);
+    }
+
+    // =====================================================================================
+    // #1 Match the TV's refresh rate to the stream
+    // =====================================================================================
+
+    private void onFrameRateMeasured(float fps) {
+        measuredFps = fps;
+        if (info.getVisibility() == View.VISIBLE) updateInfoText();
+        if (!Store.matchFrameRate(this) || Build.VERSION.SDK_INT < 23) return;
+        try {
+            Display display = getWindowManager().getDefaultDisplay();
+            Display.Mode cur = display.getMode();
+            Display.Mode[] supported = display.getSupportedModes();
+            int[][] modes = new int[supported.length][];
+            for (int i = 0; i < supported.length; i++) {
+                Display.Mode m = supported[i];
+                modes[i] = new int[]{m.getModeId(), m.getPhysicalWidth(), m.getPhysicalHeight(),
+                        Math.round(m.getRefreshRate() * 1000)};
+            }
+            int pick = FrameRate.pickMode(fps, modes, cur.getPhysicalWidth(), cur.getPhysicalHeight(),
+                    cur.getRefreshRate());
+            if (pick <= 0 || pick == cur.getModeId()) return;
+            if (originalModeId == -1) originalModeId = cur.getModeId();
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.preferredDisplayModeId = pick;
+            getWindow().setAttributes(lp);
+            for (Display.Mode m : supported) {
+                if (m.getModeId() == pick) {
+                    Toast.makeText(this, String.format(Locale.US, "TV set to %.0fHz for smooth %s fps",
+                            m.getRefreshRate(), fpsText(fps)), Toast.LENGTH_SHORT).show();
+                }
+            }
+        } catch (Exception ignored) {
+            // some boxes refuse mode changes; playback continues normally
+        }
+    }
+
+    private void restoreDisplayMode() {
+        if (originalModeId == -1 || Build.VERSION.SDK_INT < 23) return;
+        try {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.preferredDisplayModeId = 0; // back to the system default
+            getWindow().setAttributes(lp);
+        } catch (Exception ignored) {
+        }
+        originalModeId = -1;
+    }
+
+    private static String fpsText(float fps) {
+        return Math.abs(fps - Math.round(fps)) < 0.01f ? String.valueOf(Math.round(fps))
+                : String.format(Locale.US, "%.2f", fps);
+    }
+
+    // =====================================================================================
+    // #2 Device struggling (dropped frames) -> lower quality
+    // =====================================================================================
+
+    private void onHeavyFrameDrops(long when) {
+        if (player == null) return;
+        dropEvents.add(when);
+        while (!dropEvents.isEmpty() && when - dropEvents.get(0) > 60_000) dropEvents.remove(0);
+        if (dropEvents.size() < 2) return;
+        dropEvents.clear();
+        Format f = player.getVideoFormat();
+        int curH = f != null ? f.height : 0;
+        int lower = 0;
+        for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
+            if (g.getType() != C.TRACK_TYPE_VIDEO) continue;
+            for (int i = 0; i < g.length; i++) {
+                int h = g.getTrackFormat(i).height;
+                if (g.isTrackSupported(i) && h > 0 && h < curH && h > lower) lower = h;
+            }
+        }
+        if (lower > 0) {
+            player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                    .setMaxVideoSize(Integer.MAX_VALUE, lower).build());
+            Toast.makeText(this, "This device is struggling with " + curH + "p, switched to " + lower + "p",
+                    Toast.LENGTH_LONG).show();
+        } else if (!dropWarned) {
+            dropWarned = true;
+            Toast.makeText(this, "This channel is heavy for this device (dropping frames)."
+                    + " Try another version from the menu.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    // =====================================================================================
+    // #4 Even out volume between channels
+    // =====================================================================================
+
+    private void setupLeveller() {
+        if (Build.VERSION.SDK_INT < 28 || !Store.levelVolume(this)) return;
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            audioSessionId = am.generateAudioSessionId();
+            player.setAudioSessionId(audioSessionId);
+            DynamicsProcessing.Config config = new DynamicsProcessing.Config.Builder(
+                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION, 2,
+                    false, 0, false, 0, false, 0, true).build();
+            leveller = new DynamicsProcessing(0, audioSessionId, config);
+            // Lift quiet channels, then hold everything under a common ceiling
+            leveller.setInputGainAllChannelsTo(6f);
+            leveller.setLimiterAllChannelsTo(new DynamicsProcessing.Limiter(
+                    true, true, 0, 5f, 250f, 8f, -14f, 4f));
+            leveller.setEnabled(true);
+        } catch (Exception e) {
+            leveller = null; // not supported on this device: plain audio
+        }
+    }
+
+    // =====================================================================================
+    // #5/#6 Audio tracks
+    // =====================================================================================
+
+    private static String audioLabel(Format f) {
+        String lang = f.language != null && !f.language.isEmpty() && !"und".equals(f.language)
+                ? new Locale(f.language).getDisplayLanguage(Locale.ENGLISH) : null;
+        String name = f.label != null && !f.label.isEmpty() ? f.label : lang != null ? lang : "Audio";
+        String mime = f.sampleMimeType == null ? "" : f.sampleMimeType;
+        String codec = MimeTypes.AUDIO_AC3.equals(mime) ? "Dolby Digital"
+                : MimeTypes.AUDIO_E_AC3.equals(mime) || MimeTypes.AUDIO_E_AC3_JOC.equals(mime) ? "Dolby Digital Plus"
+                : MimeTypes.AUDIO_AC4.equals(mime) ? "Dolby AC-4"
+                : MimeTypes.AUDIO_DTS.equals(mime) ? "DTS" : null;
+        String ch = f.channelCount >= 6 ? "5.1" : f.channelCount == 2 ? "stereo" : f.channelCount == 1 ? "mono" : null;
+        StringBuilder b = new StringBuilder(name);
+        if (codec != null) b.append(" · ").append(codec);
+        if (ch != null) b.append(" · ").append(ch);
+        return b.toString();
+    }
+
+    private void showAudioMenu() {
+        if (player == null) return;
+        final List<String> labels = new ArrayList<>();
+        final List<Runnable> actions = new ArrayList<>();
+        int checked = -1;
+        for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
+            if (g.getType() != C.TRACK_TYPE_AUDIO) continue;
+            for (int i = 0; i < g.length; i++) {
+                if (!g.isTrackSupported(i)) continue;
+                final Format f = g.getTrackFormat(i);
+                final TrackSelectionOverride choice = new TrackSelectionOverride(g.getMediaTrackGroup(), i);
+                labels.add(audioLabel(f));
+                if (g.isTrackSelected(i)) checked = labels.size() - 1;
+                actions.add(() -> {
+                    player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                            .setOverrideForType(choice).build());
+                    if (f.language != null && !"und".equals(f.language)) {
+                        Store.setAudioLanguage(this, f.language); // remembered for other channels
+                    }
+                });
+            }
+        }
+        boolean level = Store.levelVolume(this);
+        labels.add((level ? "✓ " : "") + "Even out volume between channels");
+        actions.add(() -> {
+            Store.setLevelVolume(this, !level);
+            Toast.makeText(this, "Volume levelling " + (!level ? "on" : "off") + " (from next channel)",
+                    Toast.LENGTH_SHORT).show();
+        });
+        labels.add("About lip-sync & surround sound…");
+        actions.add(this::showAudioHelp);
+
+        new AlertDialog.Builder(this)
+                .setTitle(labels.size() > 2 ? "Audio" : "Audio (this channel has one track)")
+                .setSingleChoiceItems(labels.toArray(new String[0]), checked, (d, which) -> {
+                    d.dismiss();
+                    actions.get(which).run();
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void showAudioHelp() {
+        new AlertDialog.Builder(this)
+                .setTitle("Lip-sync & surround")
+                .setMessage("Lip-sync: Tonton uses the delay that your Bluetooth speaker or headphones report to "
+                        + "Android, so sound and picture normally line up by themselves. If they don't, the "
+                        + "headset is reporting the wrong delay. Try reconnecting it, or the developer option "
+                        + "'Disable Bluetooth A2DP hardware offload'.\n\n"
+                        + "Surround: when the box is connected over HDMI to a soundbar or receiver that supports "
+                        + "Dolby, Tonton sends Dolby Digital / Digital Plus to it untouched. Check the TV box's "
+                        + "sound settings: set the audio output to 'Auto' or 'Passthrough'.")
+                .setPositiveButton("OK", null)
+                .show();
+    }
+
+    // =====================================================================================
+    // Captions
+    // =====================================================================================
+
+    private void applyCaptionPreference() {
+        if (player == null) return;
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !captionsOn)
+                .setPreferredTextLanguages("ms", "en")
+                .setSelectUndeterminedTextLanguage(true)
+                .build());
+    }
+
+    private static String trackLabel(Format f) {
+        String lang = f.language != null && !f.language.isEmpty() && !"und".equals(f.language)
+                ? new Locale(f.language).getDisplayLanguage(Locale.ENGLISH) : null;
+        String mime = (f.sampleMimeType + " " + f.codecs).toLowerCase(Locale.ROOT);
+        boolean cc = mime.contains("608") || mime.contains("708");
+        String base = f.label != null && !f.label.isEmpty() ? f.label
+                : lang != null ? lang : cc ? "Closed captions" : "Subtitles";
+        if (cc && !base.toLowerCase(Locale.ROOT).contains("caption")) base += " (CC)";
+        return base;
+    }
+
+    private String captionLine() {
+        String state = null;
+        boolean any = false;
+        for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
+            if (g.getType() != C.TRACK_TYPE_TEXT) continue;
+            for (int i = 0; i < g.length; i++) {
+                if (!g.isTrackSupported(i)) continue;
+                any = true;
+                if (g.isTrackSelected(i)) state = trackLabel(g.getTrackFormat(i));
+            }
+        }
+        if (!any) state = "none in this stream";
+        else if (!captionsOn || state == null) state = "off";
+        return "CC: " + state;
+    }
+
+    private void showCaptionMenu() {
+        if (player == null) return;
+        final List<String> labels = new ArrayList<>();
+        final List<Runnable> actions = new ArrayList<>();
+        int checked = 0;
+        labels.add("Off");
+        actions.add(() -> setCaptions(false, null));
+        labels.add("Auto (show captions when available)");
+        actions.add(() -> setCaptions(true, null));
+        if (captionsOn) checked = 1;
+        boolean any = false;
+        for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
+            if (g.getType() != C.TRACK_TYPE_TEXT) continue;
+            for (int i = 0; i < g.length; i++) {
+                if (!g.isTrackSupported(i)) continue;
+                any = true;
+                final TrackSelectionOverride choice = new TrackSelectionOverride(g.getMediaTrackGroup(), i);
+                labels.add(trackLabel(g.getTrackFormat(i)));
+                actions.add(() -> setCaptions(true, choice));
+                if (captionsOn && manualCaption && g.isTrackSelected(i)) checked = labels.size() - 1;
+            }
+        }
+        if (!any) {
+            labels.add("(This channel has no captions)");
+            actions.add(() -> { });
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            labels.add("📱 Use phone's Live Caption (any channel)…");
+            actions.add(this::openLiveCaptionHelp);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Captions")
+                .setSingleChoiceItems(labels.toArray(new String[0]), checked, (d, which) -> {
+                    d.dismiss();
+                    actions.get(which).run();
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void setCaptions(boolean on, TrackSelectionOverride choice) {
+        captionsOn = on;
+        manualCaption = on && choice != null;
+        Store.setCaptionsOn(this, on);
+        applyCaptionPreference();
+        if (on && choice != null && player != null) {
+            player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                    .setOverrideForType(choice).build());
+        }
+        Toast.makeText(this, on ? "Captions on" : "Captions off", Toast.LENGTH_SHORT).show();
+    }
+
+    private void openLiveCaptionHelp() {
+        new AlertDialog.Builder(this)
+                .setTitle("Phone Live Caption")
+                .setMessage("Android can caption any audio on this phone, including channels with no captions.\n\n"
+                        + "Quick way: press a volume button, then tap the CC icon under the volume slider.\n\n"
+                        + "Or: Settings → Accessibility → Live Caption.\n\n"
+                        + "Available on many Android 10+ phones. Mostly English; not on most TV boxes.")
+                .setPositiveButton("Open settings", (d, w) -> {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                    } catch (Exception ignored) {
+                    }
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    // =====================================================================================
+    // Device connection
+    // =====================================================================================
 
     private void registerNetworkCallback() {
         try {
@@ -260,7 +958,6 @@ public class PlayerActivity extends Activity {
             netCallback = new ConnectivityManager.NetworkCallback() {
                 @Override
                 public void onAvailable(Network network) {
-                    // give the connection a moment to settle before reconnecting
                     handler.postDelayed(() -> {
                         if (waitingForNetwork) handler.post(networkPoll);
                     }, 1500);
@@ -283,7 +980,6 @@ public class PlayerActivity extends Activity {
         netCallback = null;
     }
 
-    /** The device lost its internet: don't blame the channel, wait and resume by itself. */
     private void waitForNetwork() {
         waitingForNetwork = true;
         netCheckToken++;
@@ -317,269 +1013,32 @@ public class PlayerActivity extends Activity {
         }
     }
 
-    // ---------- playback ----------
-
-    private void startChannel(boolean asHls) {
-        if (player == null) return;
-        Channel c = list.get(index);
-        usingHls = asHls;
-
-        // Every request (playlist, segments, keys) carries the stream's headers, like a browser would
-        Map<String, String> headers = new HashMap<>(
-                StreamHeaders.forChannel(c, PlaybackQueue.sourceUserAgent));
-        String ua = headers.remove(Channel.UA);
-        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
-                .setUserAgent(ua)
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(15000)
-                .setReadTimeoutMs(20000);
-        if (!headers.isEmpty()) http.setDefaultRequestProperties(headers);
-        DataSource.Factory dataSource = new DefaultDataSource.Factory(this, http);
-
-        MediaItem.Builder item = new MediaItem.Builder().setUri(c.url);
-        if (asHls) item.setMimeType(MimeTypes.APPLICATION_M3U8);
-        int liveOffset = BufferMode.liveOffsetMs(bufferMode);
-        if (liveOffset > 0) {
-            // sit further behind live so there's always video in reserve
-            item.setLiveConfiguration(new MediaItem.LiveConfiguration.Builder()
-                    .setTargetOffsetMs(liveOffset).build());
-        }
-        MediaSource media = new DefaultMediaSourceFactory(dataSource)
-                // quietly retry each failed piece of video several times before giving up
-                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(BufferMode.segmentRetries(bufferMode)))
-                .createMediaSource(item.build());
-
-        player.setMediaSource(media);
-        player.prepare();
-        player.setPlayWhenReady(true);
-    }
-
-    private static boolean looksHls(String url) {
-        String u = url.toLowerCase(Locale.ROOT);
-        return u.contains(".m3u8") || u.contains("output=hls") || u.contains("/hls/");
-    }
-
-    private void handleError(PlaybackException e) {
-        if (player == null) return;
-        if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
-            player.seekToDefaultPosition();
-            player.prepare();
-            return;
-        }
-        if (waitingForNetwork) return;
-        // Quick check: no network at all -> it's the device, not the channel
-        if (isNetworkError(e) && !NetCheck.hasNetwork(this)) {
-            waitForNetwork();
-            return;
-        }
-        Channel c = list.get(index);
-        // Many streams have no file extension; if it failed as a plain stream, try it as HLS once.
-        if (!triedHls && !usingHls && !looksHls(c.url)
-                && e.errorCode != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
-            triedHls = true;
-            startChannel(true);
-            return;
-        }
-        if (retries < MAX_RETRIES) {
-            retries++;
-            showError("Reconnecting… (" + retries + "/" + MAX_RETRIES + ")");
-            final boolean hls = usingHls;
-            final int forIndex = index;
-            handler.postDelayed(() -> {
-                if (forIndex == index) startChannel(hls);
-            }, 2000L * retries);
-            return;
-        }
-        // Before blaming the channel, make sure this device can reach the internet at all
-        showError("Checking your connection…");
-        final int forIndex = index;
-        final int token = ++netCheckToken;
-        final String codeName = e.getErrorCodeName();
-        netExec.execute(() -> {
-            final boolean online = NetCheck.hasInternet(getApplicationContext());
-            handler.post(() -> {
-                if (player == null || token != netCheckToken || forIndex != index) return;
-                if (!online) {
-                    waitForNetwork();
-                    return;
-                }
-                String key = currentKey();
-                if (key != null) Store.markOffline(this, key);
-                showError("Can't play this channel (moved to Offline)\n" + codeName
-                        + "\nYour internet is working, so the problem is on the channel's side."
-                        + "\n\nPress ▲/▼ or swipe to change channel");
-            });
-        });
-    }
-
-    private static boolean isNetworkError(PlaybackException e) {
-        int code = e.errorCode;
-        return code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
-                || code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
-                || code == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
-                || code == PlaybackException.ERROR_CODE_TIMEOUT;
-    }
-
-    private String currentKey() {
-        return PlaybackQueue.sourceId == null ? null
-                : Store.channelKey(PlaybackQueue.sourceId, list.get(index));
-    }
-
-    private void showError(String msg) {
-        error.setText(msg);
-        error.setVisibility(View.VISIBLE);
-    }
-
-    private void switchChannel(int delta) {
-        int size = list.size();
-        index = ((index + delta) % size + size) % size;
-        PlaybackQueue.index = index;
-        retries = 0;
-        triedHls = false;
-        waitingForNetwork = false;
-        netCheckToken++;
-        error.setVisibility(View.GONE);
-        handler.removeCallbacksAndMessages(null);
-        startChannel(false);
-        showInfo();
-    }
+    // =====================================================================================
+    // Info overlay & menus
+    // =====================================================================================
 
     private void updateInfoText() {
         Channel c = list.get(index);
-        String text = (index + 1) + "   " + c.name + "\n" + c.group;
-        Format f = player != null ? player.getVideoFormat() : null;
-        if (f != null) {
-            String q = Quality.describe(f.width, f.height, f.frameRate, f.bitrate);
-            if (!q.isEmpty()) text += "\n" + q;
-        }
+        StringBuilder t = new StringBuilder().append(index + 1).append("   ").append(c.name).append('\n').append(c.group);
         if (player != null) {
-            text += "\n" + qualityLine(f);
-            text += "\n" + captionLine();
-            text += "\nBuffer " + Math.round(player.getTotalBufferedDuration() / 1000f) + "s · "
-                    + BufferMode.NAMES[bufferMode];
-        }
-        info.setText(text);
-    }
-
-    // ---------- captions ----------
-
-    /** Auto mode: pick the stream's captions by itself, preferring Malay then English. */
-    private void applyCaptionPreference() {
-        if (player == null) return;
-        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
-                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !captionsOn)
-                .setPreferredTextLanguages("ms", "en")
-                .setSelectUndeterminedTextLanguage(true)
-                .build());
-    }
-
-    private static String trackLabel(Format f) {
-        String lang = f.language != null && !f.language.isEmpty() && !"und".equals(f.language)
-                ? new Locale(f.language).getDisplayLanguage(Locale.ENGLISH) : null;
-        String mime = (f.sampleMimeType + " " + f.codecs).toLowerCase(Locale.ROOT);
-        boolean cc = mime.contains("608") || mime.contains("708");
-        String base = f.label != null && !f.label.isEmpty() ? f.label
-                : lang != null ? lang : cc ? "Closed captions" : "Subtitles";
-        if (cc && !base.toLowerCase(Locale.ROOT).contains("caption")) base += " (CC)";
-        return base;
-    }
-
-    /** "CC: English" / "CC: off" / "CC: none in this stream · hold screen or ◀ for options". */
-    private String captionLine() {
-        String state = null;
-        boolean any = false;
-        for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
-            if (g.getType() != C.TRACK_TYPE_TEXT) continue;
-            for (int i = 0; i < g.length; i++) {
-                if (!g.isTrackSupported(i)) continue;
-                any = true;
-                if (g.isTrackSelected(i)) state = trackLabel(g.getTrackFormat(i));
+            Format f = player.getVideoFormat();
+            if (f != null) {
+                float fps = measuredFps > 0 ? measuredFps : f.frameRate;
+                String q = Quality.describe(f.width, f.height, fps, f.bitrate);
+                if (!q.isEmpty()) t.append('\n').append(q);
             }
+            t.append('\n').append(qualityLine(f));
+            t.append('\n').append(captionLine());
+            t.append("\nBuffer ").append(Math.round(player.getTotalBufferedDuration() / 1000f)).append("s · ")
+                    .append(BufferMode.NAMES[bufferMode]);
+            if (softwareDecoders) t.append(" · backup decoder");
+            String live = liveLine();
+            if (!live.isEmpty()) t.append('\n').append(live);
+            t.append("\nHold screen / MENU for options");
         }
-        if (!any) state = "none in this stream";
-        else if (!captionsOn || state == null) state = "off";
-        return "CC: " + state + " · hold screen or ◀ for captions";
+        info.setText(t.toString());
     }
 
-    private void showCaptionMenu() {
-        if (player == null) return;
-        final List<String> labels = new ArrayList<>();
-        final List<Runnable> actions = new ArrayList<>();
-        int checked = 0;
-
-        labels.add("Off");
-        actions.add(() -> setCaptions(false, null));
-        labels.add("Auto (show captions when available)");
-        actions.add(() -> setCaptions(true, null));
-        if (captionsOn) checked = 1;
-
-        boolean any = false;
-        for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
-            if (g.getType() != C.TRACK_TYPE_TEXT) continue;
-            for (int i = 0; i < g.length; i++) {
-                if (!g.isTrackSupported(i)) continue;
-                any = true;
-                final TrackSelectionOverride choice = new TrackSelectionOverride(g.getMediaTrackGroup(), i);
-                labels.add(trackLabel(g.getTrackFormat(i)));
-                actions.add(() -> setCaptions(true, choice));
-                if (captionsOn && manualCaption && g.isTrackSelected(i)) checked = labels.size() - 1;
-            }
-        }
-        if (!any) {
-            labels.add("(This channel has no captions)");
-            actions.add(() -> { });
-        }
-        if (Build.VERSION.SDK_INT >= 29) {
-            labels.add("📱 Use phone's Live Caption (any channel)…");
-            actions.add(this::openLiveCaptionHelp);
-        }
-
-        new AlertDialog.Builder(this)
-                .setTitle("Captions")
-                .setSingleChoiceItems(labels.toArray(new String[0]), checked, (d, which) -> {
-                    d.dismiss();
-                    actions.get(which).run();
-                })
-                .setNegativeButton("Close", null)
-                .show();
-    }
-
-    private void setCaptions(boolean on, TrackSelectionOverride choice) {
-        captionsOn = on;
-        manualCaption = on && choice != null;
-        Store.setCaptionsOn(this, on);
-        applyCaptionPreference();
-        if (on && choice != null && player != null) {
-            TrackSelectionParameters p = player.getTrackSelectionParameters();
-            player.setTrackSelectionParameters(p.buildUpon().setOverrideForType(choice).build());
-        }
-        Toast.makeText(this, on ? "Captions on" : "Captions off", Toast.LENGTH_SHORT).show();
-    }
-
-    private void openLiveCaptionHelp() {
-        new AlertDialog.Builder(this)
-                .setTitle("Phone Live Caption")
-                .setMessage("Android can caption any audio on this phone, including channels with no captions.\n\n"
-                        + "Quick way: press a volume button, then tap the CC icon under the volume slider.\n\n"
-                        + "Or: Settings → Accessibility → Live Caption.\n\n"
-                        + "Available on many Android 10+ phones (e.g. Pixel, Samsung). Mostly English; "
-                        + "not available on most TV boxes.")
-                .setPositiveButton("Open settings", (d, w) -> {
-                    try {
-                        startActivity(new Intent(Settings.ACTION_CAPTIONING_SETTINGS));
-                    } catch (Exception e) {
-                        try {
-                            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-                        } catch (Exception ignored) {
-                        }
-                    }
-                })
-                .setNegativeButton("Close", null)
-                .show();
-    }
-
-    /** "Data saver (480p) · playing 480p (up to 1080p available)". */
     private String qualityLine(Format playing) {
         int maxAvailable = 0, variants = 0;
         for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
@@ -608,7 +1067,36 @@ public class PlayerActivity extends Activity {
         Toast.makeText(this, RESIZE_NAMES[resizeIdx], Toast.LENGTH_SHORT).show();
     }
 
-    // ---------- remote / keyboard ----------
+    private void showPlayerMenu() {
+        if (player == null) return;
+        final List<String> labels = new ArrayList<>();
+        final List<Runnable> actions = new ArrayList<>();
+        labels.add(player.getPlayWhenReady() ? "⏸ Pause" : "▶ Resume");
+        actions.add(this::togglePause);
+        if (canSeek()) {
+            labels.add("⏪ Rewind 30s");
+            actions.add(() -> seekBy(-30_000));
+            labels.add("🔴 Go to live");
+            actions.add(this::goLive);
+        }
+        labels.add("💬 Captions…");
+        actions.add(this::showCaptionMenu);
+        labels.add("🔊 Audio & volume…");
+        actions.add(this::showAudioMenu);
+        labels.add("🔁 Other versions of this channel…");
+        actions.add(() -> offerBackup("", true));
+        labels.add("📺 Picture: " + RESIZE_NAMES[resizeIdx] + " (tap to change)");
+        actions.add(this::cycleResize);
+        new AlertDialog.Builder(this)
+                .setTitle(list.get(index).name)
+                .setItems(labels.toArray(new String[0]), (d, which) -> actions.get(which).run())
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    // =====================================================================================
+    // Remote / keyboard
+    // =====================================================================================
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
@@ -626,16 +1114,42 @@ public class PlayerActivity extends Activity {
                     return true;
                 case KeyEvent.KEYCODE_DPAD_CENTER:
                 case KeyEvent.KEYCODE_ENTER:
+                    if (event.getRepeatCount() > 0) return true;
+                    if (info.getVisibility() == View.VISIBLE) togglePause();
+                    else showInfo();
+                    return true;
                 case KeyEvent.KEYCODE_INFO:
                     showInfo();
                     return true;
+                case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                case KeyEvent.KEYCODE_SPACE:
+                    togglePause();
+                    return true;
+                case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                    if (player != null && player.getPlayWhenReady()) togglePause();
+                    return true;
+                case KeyEvent.KEYCODE_MEDIA_PLAY:
+                    if (player != null && !player.getPlayWhenReady()) togglePause();
+                    return true;
+                case KeyEvent.KEYCODE_MEDIA_REWIND:
+                    seekBy(-SEEK_STEP_MS);
+                    return true;
+                case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                    seekBy(SEEK_STEP_MS);
+                    return true;
                 case KeyEvent.KEYCODE_DPAD_LEFT:
+                    if (canSeek()) seekBy(-SEEK_STEP_MS);
+                    else showPlayerMenu();
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_RIGHT:
+                    if (canSeek()) seekBy(SEEK_STEP_MS);
+                    else cycleResize();
+                    return true;
                 case KeyEvent.KEYCODE_CAPTIONS:
                     showCaptionMenu();
                     return true;
                 case KeyEvent.KEYCODE_MENU:
-                case KeyEvent.KEYCODE_DPAD_RIGHT:
-                    cycleResize();
+                    showPlayerMenu();
                     return true;
                 default:
                     break;

@@ -8,6 +8,8 @@ public final class PlaybackQueue {
     public static int index;
     public static String sourceUserAgent;
     public static String sourceId;
+    /** Every channel of the playlist, for finding other versions of a channel. */
+    public static List<Channel> allChannels;
 
     private PlaybackQueue() {}
 }
