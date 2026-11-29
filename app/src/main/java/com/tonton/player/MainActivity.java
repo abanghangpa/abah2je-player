@@ -44,6 +44,10 @@ public class MainActivity extends Activity {
     private static final long OFFLINE_RECHECK_MS = 60 * 60 * 1000L; // every hour
     private static final String Q_PREFIX = "q:";
     private static final String G_PREFIX = "g:";
+    private static final String F_PREFIX = "f:";      // folder, e.g. one list of a repo playlist
+    private static final String KEY_QF = "qf";        // the Quality folder
+    private static final String SEP = " · ";          // "Malaysia · News" = folder Malaysia, group News
+    private static final String INDENT = "      ";
 
     private ListView groupList, channelList;
     private EditText search;
@@ -75,6 +79,11 @@ public class MainActivity extends Activity {
     /** Sidebar entries: KEY_FAV, KEY_ALL, "q:&lt;tier&gt;", "g:&lt;group name&gt;". */
     private final List<String> groupKeys = new ArrayList<>();
     private String selectedKey = KEY_ALL;
+    private String expandedFolder = "";               // only one folder open at a time
+    private boolean qualityExpanded;
+    private final Map<String, List<Channel>> byFolder = new LinkedHashMap<>();
+    private final Map<String, List<String>> folderSubs = new LinkedHashMap<>();
+    private final List<String> topGroups = new ArrayList<>(); // ordered top-level entries
     private Set<String> favs;
     private Map<String, Integer> measured = new java.util.HashMap<>();
     private final IdentityHashMap<Channel, String> nameTier = new IdentityHashMap<>();
@@ -117,8 +126,14 @@ public class MainActivity extends Activity {
         channelList.setAdapter(channelAdapter);
 
         groupList.setOnItemClickListener((p, v, pos, id) -> {
-            selectGroup(pos);
-            channelList.requestFocus();
+            if (pos < 0 || pos >= groupKeys.size()) return;
+            String key = groupKeys.get(pos);
+            if (key.startsWith(F_PREFIX) || KEY_QF.equals(key)) {
+                toggleFolder(key); // OK / tap on a folder opens or closes it
+            } else {
+                selectGroup(pos);
+                channelList.requestFocus();
+            }
         });
         groupList.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
@@ -298,6 +313,8 @@ public class MainActivity extends Activity {
         }
         if (newSource) {
             selectedKey = hasFavourites() ? KEY_FAV : KEY_ALL;
+            expandedFolder = "";
+            qualityExpanded = false;
             search.setText("");
         }
         rebuildGroups();
@@ -340,35 +357,129 @@ public class MainActivity extends Activity {
                 q.add(c);
             }
         }
-        groupKeys.clear();
-        groupKeys.add(KEY_FAV);
-        groupKeys.add(KEY_ALL);
-        if (!offlineList.isEmpty()) groupKeys.add(KEY_OFF);
-        for (String t : Quality.ORDER) if (byQuality.containsKey(t)) groupKeys.add(Q_PREFIX + t);
+        // Folders: groups named "Folder · Group" (each list of a repo playlist) fold together
+        byFolder.clear();
+        folderSubs.clear();
+        topGroups.clear();
         List<String> groupNamesOrdered = new ArrayList<>(byGroup.keySet());
         if (sortAz) {
             java.util.Collections.sort(groupNamesOrdered,
                     (x, y) -> ChannelSort.sortKey(x).compareTo(ChannelSort.sortKey(y)));
         }
-        for (String g : groupNamesOrdered) groupKeys.add(G_PREFIX + g);
-        if (!groupKeys.contains(selectedKey)) selectedKey = KEY_ALL;
+        java.util.Set<String> folderNames = new java.util.HashSet<>();
+        for (String g : groupNamesOrdered) {
+            int i = g.indexOf(SEP);
+            if (i > 0) folderNames.add(g.substring(0, i));
+        }
+        for (String g : groupNamesOrdered) {
+            String folder = folderOf(g, folderNames);
+            if (folder == null) {
+                topGroups.add(G_PREFIX + g);
+                continue;
+            }
+            if (!folderSubs.containsKey(folder)) {
+                folderSubs.put(folder, new ArrayList<>());
+                byFolder.put(folder, new ArrayList<>());
+                topGroups.add(F_PREFIX + folder);
+            }
+            folderSubs.get(folder).add(g);
+        }
+        for (Channel c : all) {
+            String folder = folderOf(c.group, folderNames);
+            if (folder != null) byFolder.get(folder).add(c);
+        }
+        buildGroupKeys();
+        applyFilter();
+    }
+
+    private static String folderOf(String group, java.util.Set<String> folderNames) {
+        int i = group.indexOf(SEP);
+        if (i > 0) return group.substring(0, i);
+        return folderNames.contains(group) ? group : null; // a list with no groups of its own
+    }
+
+    /** Builds the visible sidebar rows from the data, honouring which folder is open. */
+    private void buildGroupKeys() {
+        groupKeys.clear();
+        groupKeys.add(KEY_FAV);
+        groupKeys.add(KEY_ALL);
+        if (!offlineList.isEmpty()) groupKeys.add(KEY_OFF);
+        if (!byQuality.isEmpty()) {
+            groupKeys.add(KEY_QF);
+            if (qualityExpanded) {
+                for (String t : Quality.ORDER) if (byQuality.containsKey(t)) groupKeys.add(Q_PREFIX + t);
+            }
+        }
+        for (String top : topGroups) {
+            groupKeys.add(top);
+            if (top.startsWith(F_PREFIX) && top.substring(F_PREFIX.length()).equals(expandedFolder)) {
+                List<String> subs = folderSubs.get(expandedFolder);
+                // a folder with a single group needs no sub-rows
+                if (subs != null && subs.size() > 1) for (String g : subs) groupKeys.add(G_PREFIX + g);
+            }
+        }
+        if (!groupKeys.contains(selectedKey)) {
+            String parent = parentFolderKey(selectedKey);
+            selectedKey = parent != null && groupKeys.contains(parent) ? parent : KEY_ALL;
+        }
         groupAdapter.notifyDataSetChanged();
         groupList.setItemChecked(groupKeys.indexOf(selectedKey), true);
+    }
+
+    /** "g:Malaysia · News" -> "f:Malaysia"; "q:HD" -> "qf"; otherwise null. */
+    private String parentFolderKey(String key) {
+        if (key.startsWith(Q_PREFIX)) return KEY_QF;
+        if (!key.startsWith(G_PREFIX)) return null;
+        String g = key.substring(G_PREFIX.length());
+        for (Map.Entry<String, List<String>> e : folderSubs.entrySet()) {
+            if (e.getValue().contains(g)) return F_PREFIX + e.getKey();
+        }
+        return null;
+    }
+
+    private void toggleFolder(String key) {
+        if (KEY_QF.equals(key)) {
+            qualityExpanded = !qualityExpanded;
+        } else {
+            String folder = key.substring(F_PREFIX.length());
+            expandedFolder = folder.equals(expandedFolder) ? "" : folder;
+        }
+        selectedKey = key;
+        buildGroupKeys();
         applyFilter();
+        int pos = groupKeys.indexOf(key);
+        groupList.setSelection(pos);
+        groupList.setItemChecked(pos, true);
+        channelList.setSelection(0);
     }
 
     private String groupLabel(String key) {
         if (KEY_FAV.equals(key)) return "★ Favourites";
         if (KEY_ALL.equals(key)) return "All channels";
         if (KEY_OFF.equals(key)) return "⚠ Offline";
-        if (key.startsWith(Q_PREFIX)) return "▣ " + key.substring(Q_PREFIX.length());
-        return key.substring(G_PREFIX.length());
+        if (KEY_QF.equals(key)) return (qualityExpanded ? "▾ " : "▸ ") + "▣ Quality";
+        if (key.startsWith(Q_PREFIX)) return INDENT + key.substring(Q_PREFIX.length());
+        if (key.startsWith(F_PREFIX)) {
+            String f = key.substring(F_PREFIX.length());
+            return (f.equals(expandedFolder) ? "▾ " : "▸ ") + f;
+        }
+        String g = key.substring(G_PREFIX.length());
+        if (parentFolderKey(key) != null) {
+            int i = g.indexOf(SEP);
+            return INDENT + (i > 0 ? g.substring(i + SEP.length()) : "Other");
+        }
+        return g;
     }
 
     private int groupCount(String key) {
         if (KEY_FAV.equals(key)) return countFavourites();
         if (KEY_ALL.equals(key)) return all.size();
         if (KEY_OFF.equals(key)) return offlineList.size();
+        if (KEY_QF.equals(key)) return tierOf.size();
+        if (key.startsWith(F_PREFIX)) {
+            List<Channel> f = byFolder.get(key.substring(F_PREFIX.length()));
+            return f != null ? f.size() : 0;
+        }
         List<Channel> l = key.startsWith(Q_PREFIX)
                 ? byQuality.get(key.substring(Q_PREFIX.length()))
                 : byGroup.get(key.substring(G_PREFIX.length()));
@@ -463,6 +574,15 @@ public class MainActivity extends Activity {
     private List<Channel> baseList() {
         if (KEY_ALL.equals(selectedKey)) return all;
         if (KEY_OFF.equals(selectedKey)) return new ArrayList<>(offlineList);
+        if (KEY_QF.equals(selectedKey)) {
+            List<Channel> out = new ArrayList<>();
+            for (Channel c : all) if (tierOf.containsKey(c)) out.add(c);
+            return out;
+        }
+        if (selectedKey.startsWith(F_PREFIX)) {
+            List<Channel> f = byFolder.get(selectedKey.substring(F_PREFIX.length()));
+            return f != null ? f : new ArrayList<>();
+        }
         if (KEY_FAV.equals(selectedKey)) {
             List<Channel> out = new ArrayList<>();
             for (Channel c : all) if (isFav(c)) out.add(c);
