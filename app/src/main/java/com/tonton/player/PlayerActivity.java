@@ -118,6 +118,9 @@ public class PlayerActivity extends Activity {
     private final List<Long> rebufferTimes = new ArrayList<>();
     private boolean hasBeenReady;
     private boolean backupOffered;
+    /** Links already tried for the current channel (other copies of the same channel). */
+    private final java.util.Set<String> triedLinks = new java.util.HashSet<>();
+    private boolean keepTried;
 
     // device connection
     private final ExecutorService netExec = Executors.newSingleThreadExecutor();
@@ -468,6 +471,7 @@ public class PlayerActivity extends Activity {
                 }
                 String key = currentKey();
                 if (key != null) Store.markOffline(this, key);
+                if (tryAnotherCopy()) return; // same channel from another link/playlist
                 showError("Can't play this channel (moved to Offline)\n" + codeName
                         + "\nYour internet is working, so the problem is on the channel's side."
                         + "\n\nPress ▲/▼ or swipe to change channel");
@@ -532,6 +536,8 @@ public class PlayerActivity extends Activity {
         hasBeenReady = false;
         backupOffered = false;
         rebufferTimes.clear();
+        if (!keepTried) triedLinks.clear();
+        keepTried = false;
         netCheckToken++;
         error.setVisibility(View.GONE);
         handler.removeCallbacks(networkPoll);
@@ -649,6 +655,25 @@ public class PlayerActivity extends Activity {
                 .setItems(labels, (d, which) -> playAlternative(alts.get(which)))
                 .setNegativeButton(fromMenu ? "Close" : "Keep watching", null)
                 .show();
+    }
+
+    /** Silently switches to another link for the same channel name, if one hasn't been tried yet. */
+    private boolean tryAnotherCopy() {
+        Channel cur = list.get(index);
+        triedLinks.add(Dedupe.urlKey(cur));
+        for (Channel copy : Dedupe.copiesOf(cur,
+                PlaybackQueue.allChannels != null ? PlaybackQueue.allChannels : list)) {
+            if (triedLinks.contains(Dedupe.urlKey(copy))) continue;
+            triedLinks.add(Dedupe.urlKey(copy));
+            Source s = PlaybackQueue.sourceFor(copy);
+            Toast.makeText(this, "This link isn't working, trying another copy"
+                    + (s != null && !s.name.isEmpty() ? " from " + s.name : "") + "…", Toast.LENGTH_SHORT).show();
+            list.set(index, copy);
+            keepTried = true;
+            playNow(index);
+            return true;
+        }
+        return false;
     }
 
     private void playAlternative(Channel alt) {

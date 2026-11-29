@@ -131,6 +131,15 @@ public final class Store {
         prefs(c).edit().putString("audioLanguage", lang).apply();
     }
 
+    /** Show one row per channel when the same channel comes from several links/playlists. */
+    public static boolean hideDuplicates(Context c) {
+        return prefs(c).getBoolean("hideDuplicates", true);
+    }
+
+    public static void setHideDuplicates(Context c, boolean on) {
+        prefs(c).edit().putBoolean("hideDuplicates", on).apply();
+    }
+
     public static boolean sortAz(Context c) {
         return prefs(c).getBoolean("sortAz", false);
     }

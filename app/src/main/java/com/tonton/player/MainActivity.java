@@ -120,6 +120,9 @@ public class MainActivity extends Activity {
     private final GroupAdapter groupAdapter = new GroupAdapter();
     private final ChannelAdapter channelAdapter = new ChannelAdapter();
     private List<Channel> shown = new ArrayList<>();
+    /** Shown row -> all its copies (same channel from several links/playlists). */
+    private final Map<Channel, List<Channel>> copiesOf = Dedupe.newCopiesMap();
+    private int uniqueAllCount;
     private List<Channel> lastQueue;
 
     @Override
@@ -480,6 +483,8 @@ public class MainActivity extends Activity {
                 labelOf.put(gKey, i > 0 ? g.substring(i + SEP.length()) : "Other");
             }
         }
+        uniqueAllCount = Store.hideDuplicates(this)
+                ? Dedupe.collapse(all, true, null, null).size() : all.size();
         buildGroupKeys();
         applyFilter();
     }
@@ -599,7 +604,7 @@ public class MainActivity extends Activity {
 
     private int groupCount(String key) {
         if (KEY_FAV.equals(key)) return countFavourites();
-        if (KEY_ALL.equals(key)) return all.size();
+        if (KEY_ALL.equals(key)) return uniqueAllCount;
         if (KEY_OFF.equals(key)) return offlineList.size();
         if (KEY_QF.equals(key)) return tierOf.size();
         List<Channel> l = key.startsWith(Q_PREFIX) ? byQuality.get(key.substring(Q_PREFIX.length()))
@@ -664,7 +669,10 @@ public class MainActivity extends Activity {
     // =====================================================================================
 
     private boolean isFav(Channel c) {
-        return favs.contains(key(c));
+        if (favs.contains(key(c))) return true;
+        List<Channel> copies = copiesOf.get(c); // a merged row is a favourite if any copy is
+        if (copies != null) for (Channel x : copies) if (favs.contains(key(x))) return true;
+        return false;
     }
 
     private boolean hasFavourites() {
@@ -714,6 +722,13 @@ public class MainActivity extends Activity {
             List<Channel> out = new ArrayList<>();
             for (Channel c : all) if (ChannelSort.matches(c, words, sortKeys)) out.add(c);
             shown = out;
+        }
+        // Duplicates: in combined views one row per channel; inside a playlist only identical links merge
+        copiesOf.clear();
+        boolean combined = !q.isEmpty() || KEY_ALL.equals(selectedKey) || KEY_FAV.equals(selectedKey)
+                || KEY_QF.equals(selectedKey) || selectedKey.startsWith(Q_PREFIX);
+        if (Store.hideDuplicates(this) && !KEY_OFF.equals(selectedKey)) {
+            shown = Dedupe.collapse(shown, combined, offlineSet, copiesOf);
         }
         if (sortAz) {
             shown = ChannelSort.sortAz(shown, sortKeys);
@@ -796,12 +811,14 @@ public class MainActivity extends Activity {
         final boolean afr = Store.matchFrameRate(this);
         final boolean level = Store.levelVolume(this);
         final boolean cc = Store.captionsOn(this);
+        final boolean dup = Store.hideDuplicates(this);
         String[] items = {
                 "Quality: " + QualityCap.NAMES[Store.qualityCap(this)],
                 "Buffer: " + BufferMode.NAMES[Store.bufferMode(this)],
                 (afr ? "✓ " : "✗ ") + "Match TV refresh rate (smooth motion)",
                 (level ? "✓ " : "✗ ") + "Even out volume between channels",
-                (cc ? "✓ " : "✗ ") + "Show captions when available"};
+                (cc ? "✓ " : "✗ ") + "Show captions when available",
+                (dup ? "✓ " : "✗ ") + "Merge duplicate channels (one row per channel)"};
         new AlertDialog.Builder(this)
                 .setTitle("Settings")
                 .setItems(items, (d, which) -> {
@@ -810,7 +827,11 @@ public class MainActivity extends Activity {
                         case 1: showBufferModes(); return;
                         case 2: Store.setMatchFrameRate(this, !afr); break;
                         case 3: Store.setLevelVolume(this, !level); break;
-                        default: Store.setCaptionsOn(this, !cc); break;
+                        case 4: Store.setCaptionsOn(this, !cc); break;
+                        default:
+                            Store.setHideDuplicates(this, !dup);
+                            rebuildGroups();
+                            break;
                     }
                     showSettings(); // reopen to show the new value
                 })
@@ -940,7 +961,14 @@ public class MainActivity extends Activity {
             }
             Channel c = shown.get(pos);
             h.num.setText(String.valueOf(pos + 1));
-            h.name.setText(c.name);
+            List<Channel> copies = copiesOf.get(c);
+            if (copies != null) {
+                android.text.SpannableString sp = new android.text.SpannableString(c.name + "  ×" + copies.size());
+                sp.setSpan(new android.text.style.ForegroundColorSpan(0xFF9AA4B2), c.name.length(), sp.length(), 0);
+                h.name.setText(sp);
+            } else {
+                h.name.setText(c.name);
+            }
             h.star.setVisibility(isFav(c) ? View.VISIBLE : View.GONE);
             String tier = tierOf.get(c);
             h.name.setTextColor(offlineSet.contains(c) ? 0xFF8A6A6A : 0xFFFFFFFF);
