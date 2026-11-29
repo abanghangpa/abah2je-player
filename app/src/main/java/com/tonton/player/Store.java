@@ -114,6 +114,31 @@ public final class Store {
         if (p.getInt(key, -1) != height) p.edit().putInt(key, height).apply();
     }
 
+    // ---------- offline channels ----------
+
+    private static SharedPreferences offlinePrefs(Context c) {
+        return c.getSharedPreferences("offline", Context.MODE_PRIVATE);
+    }
+
+    /** Channels that failed to play: key -> time they were last checked (ms). */
+    public static Map<String, Long> offline(Context c) {
+        Map<String, Long> out = new HashMap<>();
+        for (Map.Entry<String, ?> e : offlinePrefs(c).getAll().entrySet()) {
+            if (e.getValue() instanceof Long) out.put(e.getKey(), (Long) e.getValue());
+        }
+        return out;
+    }
+
+    /** Marks a channel offline, or records that it is still offline after a check. */
+    public static void markOffline(Context c, String key) {
+        offlinePrefs(c).edit().putLong(key, System.currentTimeMillis()).apply();
+    }
+
+    public static void markOnline(Context c, String key) {
+        SharedPreferences p = offlinePrefs(c);
+        if (p.contains(key)) p.edit().remove(key).apply();
+    }
+
     // ---------- favourites ----------
 
     public static String favKey(Source s, Channel ch) {

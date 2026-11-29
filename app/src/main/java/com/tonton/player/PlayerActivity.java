@@ -116,6 +116,8 @@ public class PlayerActivity extends Activity {
                 if (state == Player.STATE_READY) {
                     retries = 0;
                     error.setVisibility(View.GONE);
+                    String key = currentKey();
+                    if (key != null) Store.markOnline(PlayerActivity.this, key);
                 }
             }
 
@@ -220,8 +222,15 @@ public class PlayerActivity extends Activity {
             }, 2000L * retries);
             return;
         }
-        showError("Can't play this channel\n" + e.getErrorCodeName()
+        String key = currentKey();
+        if (key != null) Store.markOffline(this, key);
+        showError("Can't play this channel (moved to Offline)\n" + e.getErrorCodeName()
                 + "\n\nPress ▲/▼ or swipe to change channel");
+    }
+
+    private String currentKey() {
+        return PlaybackQueue.sourceId == null ? null
+                : Store.channelKey(PlaybackQueue.sourceId, list.get(index));
     }
 
     private void showError(String msg) {

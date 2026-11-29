@@ -38,6 +38,8 @@ public class MainActivity extends Activity {
     private static final int REQ_SOURCE = 1;
     private static final String KEY_FAV = "fav";
     private static final String KEY_ALL = "all";
+    private static final String KEY_OFF = "off";
+    private static final long OFFLINE_RECHECK_MS = 60 * 60 * 1000L; // every hour
     private static final String Q_PREFIX = "q:";
     private static final String G_PREFIX = "g:";
 
@@ -60,6 +62,7 @@ public class MainActivity extends Activity {
         @Override
         public void run() {
             maybeAutoRefresh();
+            checkOffline(false);
             handler.postDelayed(this, CHECK_EVERY_MS);
         }
     };
@@ -74,6 +77,13 @@ public class MainActivity extends Activity {
     private Map<String, Integer> measured = new java.util.HashMap<>();
     private final IdentityHashMap<Channel, String> nameTier = new IdentityHashMap<>();
     private final IdentityHashMap<Channel, String> tierOf = new IdentityHashMap<>();
+    private Map<String, Long> offline = new java.util.HashMap<>();
+    private final List<Channel> offlineList = new ArrayList<>();
+    private final Set<Channel> offlineSet = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+    private final ExecutorService probeExec = Executors.newFixedThreadPool(4);
+    private boolean checkingOffline;
+    /** Playlists whose offline channels were already checked since the app started. */
+    private static final Set<String> OFFLINE_CHECKED_THIS_LAUNCH = new HashSet<>();
     private final Set<Channel> measuredSet = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
 
     private final GroupAdapter groupAdapter = new GroupAdapter();
@@ -95,6 +105,7 @@ public class MainActivity extends Activity {
 
         favs = Store.favourites(this);
         measured = Store.measuredHeights(this);
+        offline = Store.offline(this);
         groupList.setAdapter(groupAdapter);
         channelList.setAdapter(channelAdapter);
 
@@ -146,9 +157,11 @@ public class MainActivity extends Activity {
         boolean returning = lastQueue != null && PlaybackQueue.list == lastQueue && lastQueue == shown;
         int lastIndex = PlaybackQueue.index;
         Map<String, Integer> m = Store.measuredHeights(this);
-        if (!m.equals(measured)) {
-            // new resolutions were measured while watching: regroup by quality
+        Map<String, Long> off = Store.offline(this);
+        if (!m.equals(measured) || !off.keySet().equals(offline.keySet())) {
+            // new resolutions measured / channels failed or recovered while watching: regroup
             measured = m;
+            offline = off;
             if (!all.isEmpty()) rebuildGroups();
         } else {
             channelAdapter.notifyDataSetChanged();
@@ -173,6 +186,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         exec.shutdownNow();
+        probeExec.shutdownNow();
     }
 
     // ---------- loading ----------
@@ -213,6 +227,7 @@ public class MainActivity extends Activity {
                     } else {
                         maybeAutoRefresh();
                     }
+                    checkOffline(refresh);
                 });
             } catch (final Throwable e) {
                 runOnUiThread(() -> {
@@ -276,7 +291,13 @@ public class MainActivity extends Activity {
         byQuality.clear();
         tierOf.clear();
         measuredSet.clear();
+        offlineList.clear();
+        offlineSet.clear();
         for (Channel c : all) {
+            if (source != null && offline.containsKey(Store.channelKey(source.id, c))) {
+                offlineList.add(c);
+                offlineSet.add(c);
+            }
             List<Channel> g = byGroup.get(c.group);
             if (g == null) {
                 g = new ArrayList<>();
@@ -301,6 +322,7 @@ public class MainActivity extends Activity {
         groupKeys.clear();
         groupKeys.add(KEY_FAV);
         groupKeys.add(KEY_ALL);
+        if (!offlineList.isEmpty()) groupKeys.add(KEY_OFF);
         for (String t : Quality.ORDER) if (byQuality.containsKey(t)) groupKeys.add(Q_PREFIX + t);
         for (String g : byGroup.keySet()) groupKeys.add(G_PREFIX + g);
         if (!groupKeys.contains(selectedKey)) selectedKey = KEY_ALL;
@@ -312,6 +334,7 @@ public class MainActivity extends Activity {
     private String groupLabel(String key) {
         if (KEY_FAV.equals(key)) return "★ Favourites";
         if (KEY_ALL.equals(key)) return "All channels";
+        if (KEY_OFF.equals(key)) return "⚠ Offline";
         if (key.startsWith(Q_PREFIX)) return "▣ " + key.substring(Q_PREFIX.length());
         return key.substring(G_PREFIX.length());
     }
@@ -319,10 +342,58 @@ public class MainActivity extends Activity {
     private int groupCount(String key) {
         if (KEY_FAV.equals(key)) return countFavourites();
         if (KEY_ALL.equals(key)) return all.size();
+        if (KEY_OFF.equals(key)) return offlineList.size();
         List<Channel> l = key.startsWith(Q_PREFIX)
                 ? byQuality.get(key.substring(Q_PREFIX.length()))
                 : byGroup.get(key.substring(G_PREFIX.length()));
         return l != null ? l.size() : 0;
+    }
+
+    // ---------- offline re-checks ----------
+
+    /**
+     * Quietly re-tests channels marked offline (one small request each, nothing is played).
+     * Runs when the app opens, after a playlist refresh, and then for each channel once it's
+     * been an hour since its last check.
+     */
+    private void checkOffline(boolean force) {
+        final Source s = source;
+        if (s == null || checkingOffline || !s.id.equals(loadedSourceId) || offline.isEmpty()) return;
+        final boolean firstThisLaunch = OFFLINE_CHECKED_THIS_LAUNCH.add(s.id);
+        long now = System.currentTimeMillis();
+        final List<Channel> due = new ArrayList<>();
+        for (Channel c : offlineList) {
+            Long last = offline.get(Store.channelKey(s.id, c));
+            if (force || firstThisLaunch || last == null || now - last >= OFFLINE_RECHECK_MS) due.add(c);
+        }
+        if (due.isEmpty()) return;
+        checkingOffline = true;
+        final android.content.Context app = getApplicationContext();
+        final java.util.concurrent.atomic.AtomicInteger left = new java.util.concurrent.atomic.AtomicInteger(due.size());
+        final java.util.concurrent.atomic.AtomicInteger back = new java.util.concurrent.atomic.AtomicInteger();
+        for (final Channel c : due) {
+            probeExec.execute(() -> {
+                String key = Store.channelKey(s.id, c);
+                if (StreamProbe.isOnline(c.url, StreamHeaders.forChannel(c, s.userAgent))) {
+                    Store.markOnline(app, key);
+                    back.incrementAndGet();
+                } else {
+                    Store.markOffline(app, key); // still down: remember when we checked
+                }
+                if (left.decrementAndGet() == 0) {
+                    runOnUiThread(() -> {
+                        checkingOffline = false;
+                        if (isFinishing()) return;
+                        offline = Store.offline(this);
+                        if (back.get() > 0 && s.id.equals(loadedSourceId)) {
+                            rebuildGroups();
+                            Toast.makeText(this, back.get() + (back.get() == 1 ? " channel is" : " channels are")
+                                    + " back online", Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                }
+            });
+        }
     }
 
     // ---------- filtering ----------
@@ -352,6 +423,7 @@ public class MainActivity extends Activity {
 
     private List<Channel> baseList() {
         if (KEY_ALL.equals(selectedKey)) return all;
+        if (KEY_OFF.equals(selectedKey)) return new ArrayList<>(offlineList);
         if (KEY_FAV.equals(selectedKey)) {
             List<Channel> out = new ArrayList<>();
             for (Channel c : all) if (isFav(c)) out.add(c);
@@ -502,7 +574,13 @@ public class MainActivity extends Activity {
             h.name.setText(c.name);
             h.star.setVisibility(isFav(c) ? View.VISIBLE : View.GONE);
             String tier = tierOf.get(c);
-            if (tier == null) {
+            h.name.setTextColor(offlineSet.contains(c) ? 0xFF8A6A6A : 0xFFFFFFFF);
+            if (offlineSet.contains(c)) {
+                h.quality.setVisibility(View.VISIBLE);
+                h.quality.setText("OFFLINE");
+                h.quality.setBackgroundResource(R.drawable.badge_offline);
+                h.quality.setTextColor(0xFFFF6B6B);
+            } else if (tier == null) {
                 h.quality.setVisibility(View.GONE);
             } else {
                 // filled badge = measured while watching, outline = guessed from the name
