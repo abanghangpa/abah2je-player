@@ -126,7 +126,12 @@ public class MainActivity extends Activity {
     private int favCount;
     private Map<String, Integer> measured = new HashMap<>();
     private int statusVersion = -2;
-    private boolean checkingOffline;
+    // offline re-checks run in two lanes side by side: live events, and everything else
+    private static final int MAX_EVENT_PROBES_PER_ROUND = 100;
+    private final ExecutorService eventLane = Executors.newFixedThreadPool(2);
+    private final ExecutorService normalLane = Executors.newFixedThreadPool(4);
+    private final java.util.concurrent.atomic.AtomicBoolean eventLaneBusy = new java.util.concurrent.atomic.AtomicBoolean();
+    private final java.util.concurrent.atomic.AtomicBoolean normalLaneBusy = new java.util.concurrent.atomic.AtomicBoolean();
 
     // ----- background sweep: checks every channel once, keeps "online" results -----
     private static final int SWEEP_WORKERS = 4;
@@ -301,6 +306,8 @@ public class MainActivity extends Activity {
         stopReceiver();
         filterExec.shutdownNow();
         probeExec.shutdownNow();
+        eventLane.shutdownNow();
+        normalLane.shutdownNow();
     }
 
     private void setSources(List<Source> list) {
@@ -769,66 +776,68 @@ public class MainActivity extends Activity {
     // =====================================================================================
 
     private void checkOffline(boolean force) {
-        if (checkingOffline || lib.offlineList.isEmpty() || loadingCount > 0) return;
+        if (lib.offlineList.isEmpty() || loadingCount > 0) return;
         final boolean first = !offlineCheckedThisLaunch;
         offlineCheckedThisLaunch = true;
         long now = System.currentTimeMillis();
-        List<Channel> due = new ArrayList<>();
+        List<Channel> dueEvents = new ArrayList<>();
+        List<Channel> dueNormal = new ArrayList<>();
         for (Channel c : lib.offlineList) {
-            long[] off = lib.offlineInfo.get(c.key);
-            if (off == null) {
-                due.add(c);
-                continue;
-            }
             boolean event = Rechecks.isEvent(c);
-            if (Rechecks.isGivenUp(event, off[0], now)
-                    || Rechecks.isEnded(event, off[0], (int) off[2], off[3] == 1, now)) continue; // not worth it
-            // events and channels that just failed: hourly; others back off (1h, 2h, 4h … daily)
-            if (force || first || Rechecks.isDue(event, off[0], off[1], (int) off[2], off[3] == 1, now)) due.add(c);
+            long[] off = lib.offlineInfo.get(c.key);
+            if (off != null) {
+                if (Rechecks.isGivenUp(event, off[0], now)
+                        || Rechecks.isEnded(event, off[0], (int) off[2], off[3] == 1, now)) continue; // not worth it
+                if (!(force || first || Rechecks.isDue(event, off[0], off[1], (int) off[2], off[3] == 1, now))) continue;
+            }
+            (event ? dueEvents : dueNormal).add(c);
         }
-        if (due.isEmpty()) return;
+        // two independent lanes: live events never wait behind normal channels
+        runRecheckLane(dueEvents, eventLane, eventLaneBusy, MAX_EVENT_PROBES_PER_ROUND);
+        runRecheckLane(dueNormal, normalLane, normalLaneBusy, MAX_PROBES_PER_ROUND);
+    }
+
+    private void runRecheckLane(List<Channel> due, final ExecutorService lane,
+                                final java.util.concurrent.atomic.AtomicBoolean busy, int max) {
+        if (due.isEmpty() || !busy.compareAndSet(false, true)) return;
         java.util.Collections.sort(due, (a, b) -> Boolean.compare(favs.contains(b.key), favs.contains(a.key)));
-        if (due.size() > MAX_PROBES_PER_ROUND) due = new ArrayList<>(due.subList(0, MAX_PROBES_PER_ROUND));
-        final List<Channel> batch = due;
-        checkingOffline = true;
+        final List<Channel> batch = due.size() > max ? new ArrayList<>(due.subList(0, max)) : due;
         final android.content.Context app = getApplicationContext();
         final Map<Channel, String> srcIds = lib.sourceIdOf;
+        // the round is coordinated on its own thread; the checks run on the lane's connections
         probeExec.execute(() -> {
-            if (!NetCheck.hasInternet(app)) {
-                runOnUiThread(() -> checkingOffline = false);
-                return;
-            }
-            final StatusStore st = StatusStore.get(app);
-            final java.util.concurrent.atomic.AtomicInteger backOnline = new java.util.concurrent.atomic.AtomicInteger();
-            final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(batch.size());
-            for (final Channel c : batch) {
-                final Source s = sourcesById.get(srcIds.get(c));
-                probeExec.execute(() -> {
-                    try {
-                        int r = StreamProbe.check(c.url, StreamHeaders.forChannel(c, s != null ? s.userAgent : null));
-                        st.setResult(c, r); // offline again just records when we checked
-                        if (r == StreamProbe.ONLINE) backOnline.incrementAndGet();
-                    } finally {
-                        done.countDown();
+            try {
+                if (!NetCheck.hasInternet(app)) return; // our internet is down: don't blame channels
+                final StatusStore st = StatusStore.get(app);
+                final java.util.concurrent.atomic.AtomicInteger backOnline = new java.util.concurrent.atomic.AtomicInteger();
+                final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(batch.size());
+                for (final Channel c : batch) {
+                    final Source s = sourcesById.get(srcIds.get(c));
+                    lane.execute(() -> {
+                        try {
+                            int r = StreamProbe.check(c.url, StreamHeaders.forChannel(c, s != null ? s.userAgent : null));
+                            st.setResult(c, r); // offline again just records when we checked
+                            if (r == StreamProbe.ONLINE) backOnline.incrementAndGet();
+                        } finally {
+                            done.countDown();
+                        }
+                    });
+                }
+                done.await();
+                st.save(); // one save per round
+                final int n = backOnline.get();
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    rebuildGroups();
+                    if (n > 0) {
+                        Toast.makeText(this, n + (n == 1 ? " channel is" : " channels are")
+                                + " back online", Toast.LENGTH_SHORT).show();
                     }
                 });
+            } catch (InterruptedException ignored) {
+            } finally {
+                busy.set(false);
             }
-            try {
-                done.await();
-            } catch (InterruptedException e) {
-                return;
-            }
-            st.save(); // one save for the whole round
-            runOnUiThread(() -> {
-                checkingOffline = false;
-                if (isFinishing()) return;
-                rebuildGroups();
-                int n = backOnline.get();
-                if (n > 0) {
-                    Toast.makeText(this, n + (n == 1 ? " channel is" : " channels are")
-                            + " back online", Toast.LENGTH_SHORT).show();
-                }
-            });
         });
     }
 
