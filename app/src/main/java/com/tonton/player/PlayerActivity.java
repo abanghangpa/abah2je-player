@@ -1117,6 +1117,17 @@ public class PlayerActivity extends Activity {
         actions.add(this::showAudioMenu);
         labels.add("🔁 Other versions of this channel…");
         actions.add(() -> offerBackup("", true));
+        final Channel cur = list.get(index);
+        final List<Channel> copies = Dedupe.copiesOf(cur, PlaybackQueue.allChannels);
+        if (!copies.isEmpty()) {
+            labels.add("✂ These \"" + cur.name + "\" copies aren't the same channel");
+            actions.add(() -> {
+                Store.addNeverMerge(this, Dedupe.nameKey(cur));
+                triedLinks.clear();
+                Toast.makeText(this, "\"" + cur.name + "\" won't be merged or swapped any more",
+                        Toast.LENGTH_LONG).show();
+            });
+        }
         labels.add("📺 Picture: " + RESIZE_NAMES[resizeIdx] + " (tap to change)");
         actions.add(this::cycleResize);
         new AlertDialog.Builder(this)

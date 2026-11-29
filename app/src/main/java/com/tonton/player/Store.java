@@ -140,6 +140,23 @@ public final class Store {
         prefs(c).edit().putBoolean("hideDuplicates", on).apply();
     }
 
+    /** Channel names that must never be merged with same-named channels. */
+    public static Set<String> neverMerge(Context c) {
+        return new HashSet<>(prefs(c).getStringSet("neverMerge", new HashSet<>()));
+    }
+
+    public static void addNeverMerge(Context c, String nameKey) {
+        Set<String> s = neverMerge(c);
+        s.add(nameKey);
+        prefs(c).edit().putStringSet("neverMerge", s).apply();
+        Dedupe.neverMerge = s;
+    }
+
+    public static void clearNeverMerge(Context c) {
+        prefs(c).edit().remove("neverMerge").apply();
+        Dedupe.neverMerge = new HashSet<>();
+    }
+
     public static boolean sortAz(Context c) {
         return prefs(c).getBoolean("sortAz", false);
     }

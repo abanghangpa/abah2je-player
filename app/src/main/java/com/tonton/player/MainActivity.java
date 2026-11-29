@@ -138,6 +138,7 @@ public class MainActivity extends Activity {
         progress = findViewById(R.id.progress);
 
         favs = Store.favourites(this);
+        Dedupe.neverMerge = Store.neverMerge(this);
         measured = Store.measuredHeights(this);
         offline = Store.offline(this);
         groupList.setAdapter(groupAdapter);
@@ -203,11 +204,14 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         favs = Store.favourites(this);
+        java.util.Set<String> nm = Store.neverMerge(this);
+        boolean mergeChanged = !nm.equals(Dedupe.neverMerge);
+        Dedupe.neverMerge = nm;
         boolean returning = lastQueue != null && PlaybackQueue.list == lastQueue && lastQueue == shown;
         int lastIndex = PlaybackQueue.index;
         Map<String, Integer> m = Store.measuredHeights(this);
         Map<String, Long> off = Store.offline(this);
-        if (!m.equals(measured) || !off.keySet().equals(offline.keySet())) {
+        if (mergeChanged || !m.equals(measured) || !off.keySet().equals(offline.keySet())) {
             measured = m;
             offline = off;
             if (!all.isEmpty()) rebuildGroups();
@@ -818,7 +822,8 @@ public class MainActivity extends Activity {
                 (afr ? "✓ " : "✗ ") + "Match TV refresh rate (smooth motion)",
                 (level ? "✓ " : "✗ ") + "Even out volume between channels",
                 (cc ? "✓ " : "✗ ") + "Show captions when available",
-                (dup ? "✓ " : "✗ ") + "Merge duplicate channels (one row per channel)"};
+                (dup ? "✓ " : "✗ ") + "Merge duplicate channels (one row per channel)",
+                "Undo all \"don't merge\" choices (" + Store.neverMerge(this).size() + ")"};
         new AlertDialog.Builder(this)
                 .setTitle("Settings")
                 .setItems(items, (d, which) -> {
@@ -828,8 +833,12 @@ public class MainActivity extends Activity {
                         case 2: Store.setMatchFrameRate(this, !afr); break;
                         case 3: Store.setLevelVolume(this, !level); break;
                         case 4: Store.setCaptionsOn(this, !cc); break;
-                        default:
+                        case 5:
                             Store.setHideDuplicates(this, !dup);
+                            rebuildGroups();
+                            break;
+                        default:
+                            Store.clearNeverMerge(this);
                             rebuildGroups();
                             break;
                     }

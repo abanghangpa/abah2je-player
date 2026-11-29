@@ -10,7 +10,48 @@ import java.util.Set;
 /** Collapses duplicate channels (pure Java). */
 public final class Dedupe {
 
+    /** Channel names the user said must never be merged (set from the player menu). */
+    public static volatile Set<String> neverMerge = new java.util.HashSet<>();
+
     private Dedupe() {}
+
+    /**
+     * Two channels merge only when this key is equal: same name AND same country AND same
+     * channel ID (when the playlist gives one). Anything unclear keeps them apart.
+     */
+    public static String mergeKey(Channel c) {
+        String n = nameKey(c);
+        if (n.isEmpty() || neverMerge.contains(n)) return null;
+        String id = normId(c.tvgId);
+        return n + "|" + region(c) + "|" + id;
+    }
+
+    /** "CNN.us" -> "cnn.us"; "A.and.E.HD.East.us2@SD" -> "a.and.e.hd.east.us2"; null -> "". */
+    static String normId(String tvgId) {
+        if (tvgId == null) return "";
+        String t = tvgId.trim().toLowerCase(java.util.Locale.ROOT);
+        int at = t.indexOf('@');
+        if (at >= 0) t = t.substring(0, at);
+        return t;
+    }
+
+    /**
+     * Country/context: the repo list a channel came from ("Malaysia · News" -> "malaysia"),
+     * otherwise the country ending of its ID ("CNN.us" -> "us", "x.us2" -> "us"), otherwise "".
+     */
+    static String region(Channel c) {
+        if (c.group != null) {
+            int i = c.group.indexOf(" · ");
+            if (i > 0) return "l:" + c.group.substring(0, i).trim().toLowerCase(java.util.Locale.ROOT);
+        }
+        String id = normId(c.tvgId);
+        int dot = id.lastIndexOf('.');
+        if (dot >= 0 && dot < id.length() - 1) {
+            String tail = id.substring(dot + 1).replaceAll("[0-9]+$", "");
+            if (tail.matches("[a-z]{2}")) return "c:" + tail;
+        }
+        return "";
+    }
 
     /** Same channel name, ignoring case/accents/spacing/leading symbols ("CNN", " cnn ", "[CNN]"). */
     public static String nameKey(Channel c) {
@@ -35,8 +76,8 @@ public final class Dedupe {
             String u = urlKey(c);
             String g = urlToGroup.get(u);
             if (g == null) {
-                g = byName ? "n:" + nameKey(c) : "u:" + u;
-                if (byName && nameKey(c).isEmpty()) g = "u:" + u;
+                String mk = byName ? mergeKey(c) : null;
+                g = mk != null ? "n:" + mk : "u:" + u;
                 urlToGroup.put(u, g);
             }
             List<Channel> l = groups.get(g);
@@ -70,12 +111,12 @@ public final class Dedupe {
     public static List<Channel> copiesOf(Channel c, List<Channel> all) {
         List<Channel> out = new ArrayList<>();
         if (all == null) return out;
-        String n = nameKey(c);
-        if (n.isEmpty()) return out;
+        String k = mergeKey(c);
+        if (k == null) return out;
         Set<String> seen = new java.util.HashSet<>();
         seen.add(urlKey(c));
         for (Channel x : all) {
-            if (x != c && n.equals(nameKey(x)) && seen.add(urlKey(x))) out.add(x);
+            if (x != c && k.equals(mergeKey(x)) && seen.add(urlKey(x))) out.add(x);
         }
         return out;
     }
