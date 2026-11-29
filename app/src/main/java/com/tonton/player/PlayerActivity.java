@@ -1,6 +1,10 @@
 package com.tonton.player;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.os.Build;
+import android.provider.Settings;
 import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -23,6 +27,8 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.TrackSelectionOverride;
+import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.datasource.DataSource;
@@ -38,6 +44,9 @@ import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
+import androidx.media3.ui.SubtitleView;
+
+import java.util.ArrayList;
 
 import java.util.HashMap;
 import java.util.List;
@@ -72,6 +81,8 @@ public class PlayerActivity extends Activity {
     private int resizeIdx;
     private int bufferMode;
     private int qualityCap;
+    private boolean captionsOn;
+    private boolean manualCaption;
 
     // ----- device connection handling -----
     private final ExecutorService netExec = Executors.newSingleThreadExecutor();
@@ -119,6 +130,11 @@ public class PlayerActivity extends Activity {
             public boolean onSingleTapConfirmed(MotionEvent e) {
                 showInfo();
                 return true;
+            }
+
+            @Override
+            public void onLongPress(MotionEvent e) {
+                showCaptionMenu();
             }
 
             @Override
@@ -171,6 +187,14 @@ public class PlayerActivity extends Activity {
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                 .setMaxVideoSize(Integer.MAX_VALUE, QualityCap.maxHeight(qualityCap))
                 .build());
+        // Captions: follow the phone's caption style (Settings > Accessibility > Caption preferences)
+        captionsOn = Store.captionsOn(this);
+        applyCaptionPreference();
+        SubtitleView subs = playerView.getSubtitleView();
+        if (subs != null) {
+            subs.setUserDefaultStyle();
+            subs.setUserDefaultTextSize();
+        }
         registerNetworkCallback();
         playerView.setPlayer(player);
         player.addListener(new Player.Listener() {
@@ -430,10 +454,129 @@ public class PlayerActivity extends Activity {
         }
         if (player != null) {
             text += "\n" + qualityLine(f);
+            text += "\n" + captionLine();
             text += "\nBuffer " + Math.round(player.getTotalBufferedDuration() / 1000f) + "s · "
                     + BufferMode.NAMES[bufferMode];
         }
         info.setText(text);
+    }
+
+    // ---------- captions ----------
+
+    /** Auto mode: pick the stream's captions by itself, preferring Malay then English. */
+    private void applyCaptionPreference() {
+        if (player == null) return;
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !captionsOn)
+                .setPreferredTextLanguages("ms", "en")
+                .setSelectUndeterminedTextLanguage(true)
+                .build());
+    }
+
+    private static String trackLabel(Format f) {
+        String lang = f.language != null && !f.language.isEmpty() && !"und".equals(f.language)
+                ? new Locale(f.language).getDisplayLanguage(Locale.ENGLISH) : null;
+        String mime = (f.sampleMimeType + " " + f.codecs).toLowerCase(Locale.ROOT);
+        boolean cc = mime.contains("608") || mime.contains("708");
+        String base = f.label != null && !f.label.isEmpty() ? f.label
+                : lang != null ? lang : cc ? "Closed captions" : "Subtitles";
+        if (cc && !base.toLowerCase(Locale.ROOT).contains("caption")) base += " (CC)";
+        return base;
+    }
+
+    /** "CC: English" / "CC: off" / "CC: none in this stream · hold screen or ◀ for options". */
+    private String captionLine() {
+        String state = null;
+        boolean any = false;
+        for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
+            if (g.getType() != C.TRACK_TYPE_TEXT) continue;
+            for (int i = 0; i < g.length; i++) {
+                if (!g.isTrackSupported(i)) continue;
+                any = true;
+                if (g.isTrackSelected(i)) state = trackLabel(g.getTrackFormat(i));
+            }
+        }
+        if (!any) state = "none in this stream";
+        else if (!captionsOn || state == null) state = "off";
+        return "CC: " + state + " · hold screen or ◀ for captions";
+    }
+
+    private void showCaptionMenu() {
+        if (player == null) return;
+        final List<String> labels = new ArrayList<>();
+        final List<Runnable> actions = new ArrayList<>();
+        int checked = 0;
+
+        labels.add("Off");
+        actions.add(() -> setCaptions(false, null));
+        labels.add("Auto (show captions when available)");
+        actions.add(() -> setCaptions(true, null));
+        if (captionsOn) checked = 1;
+
+        boolean any = false;
+        for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
+            if (g.getType() != C.TRACK_TYPE_TEXT) continue;
+            for (int i = 0; i < g.length; i++) {
+                if (!g.isTrackSupported(i)) continue;
+                any = true;
+                final TrackSelectionOverride choice = new TrackSelectionOverride(g.getMediaTrackGroup(), i);
+                labels.add(trackLabel(g.getTrackFormat(i)));
+                actions.add(() -> setCaptions(true, choice));
+                if (captionsOn && manualCaption && g.isTrackSelected(i)) checked = labels.size() - 1;
+            }
+        }
+        if (!any) {
+            labels.add("(This channel has no captions)");
+            actions.add(() -> { });
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            labels.add("📱 Use phone's Live Caption (any channel)…");
+            actions.add(this::openLiveCaptionHelp);
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle("Captions")
+                .setSingleChoiceItems(labels.toArray(new String[0]), checked, (d, which) -> {
+                    d.dismiss();
+                    actions.get(which).run();
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void setCaptions(boolean on, TrackSelectionOverride choice) {
+        captionsOn = on;
+        manualCaption = on && choice != null;
+        Store.setCaptionsOn(this, on);
+        applyCaptionPreference();
+        if (on && choice != null && player != null) {
+            TrackSelectionParameters p = player.getTrackSelectionParameters();
+            player.setTrackSelectionParameters(p.buildUpon().setOverrideForType(choice).build());
+        }
+        Toast.makeText(this, on ? "Captions on" : "Captions off", Toast.LENGTH_SHORT).show();
+    }
+
+    private void openLiveCaptionHelp() {
+        new AlertDialog.Builder(this)
+                .setTitle("Phone Live Caption")
+                .setMessage("Android can caption any audio on this phone, including channels with no captions.\n\n"
+                        + "Quick way: press a volume button, then tap the CC icon under the volume slider.\n\n"
+                        + "Or: Settings → Accessibility → Live Caption.\n\n"
+                        + "Available on many Android 10+ phones (e.g. Pixel, Samsung). Mostly English; "
+                        + "not available on most TV boxes.")
+                .setPositiveButton("Open settings", (d, w) -> {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_CAPTIONING_SETTINGS));
+                    } catch (Exception e) {
+                        try {
+                            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                        } catch (Exception ignored) {
+                        }
+                    }
+                })
+                .setNegativeButton("Close", null)
+                .show();
     }
 
     /** "Data saver (480p) · playing 480p (up to 1080p available)". */
@@ -485,6 +628,10 @@ public class PlayerActivity extends Activity {
                 case KeyEvent.KEYCODE_ENTER:
                 case KeyEvent.KEYCODE_INFO:
                     showInfo();
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_LEFT:
+                case KeyEvent.KEYCODE_CAPTIONS:
+                    showCaptionMenu();
                     return true;
                 case KeyEvent.KEYCODE_MENU:
                 case KeyEvent.KEYCODE_DPAD_RIGHT:

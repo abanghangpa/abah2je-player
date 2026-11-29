@@ -95,6 +95,15 @@ public final class Store {
         prefs(c).edit().putInt("qualityCap", QualityCap.clamp(cap)).apply();
     }
 
+    /** Show captions automatically when a stream has them (default on). */
+    public static boolean captionsOn(Context c) {
+        return prefs(c).getBoolean("captionsOn", true);
+    }
+
+    public static void setCaptionsOn(Context c, boolean on) {
+        prefs(c).edit().putBoolean("captionsOn", on).apply();
+    }
+
     public static boolean sortAz(Context c) {
         return prefs(c).getBoolean("sortAz", false);
     }
