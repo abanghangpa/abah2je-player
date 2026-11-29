@@ -239,6 +239,8 @@ public class MainActivity extends Activity {
         });
 
         showCrashReportIfAny();
+        final android.content.Context appCtx = getApplicationContext();
+        modelExec.execute(() -> Store.cleanupOrphans(appCtx)); // tidy leftovers from older versions
         setSources(Store.sources(this));
         if (sources.isEmpty()) {
             showEmpty();
@@ -452,6 +454,8 @@ public class MainActivity extends Activity {
     }
 
     private void reloadEverything() {
+        final android.content.Context app = getApplicationContext();
+        modelExec.execute(() -> Store.cleanupOrphans(app)); // e.g. a deleted playlist's hidden entry
         loadToken++;
         loadingCount = 0;
         setSources(Store.sources(this));

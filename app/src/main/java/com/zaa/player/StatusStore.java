@@ -276,6 +276,27 @@ public final class StatusStore {
         }
     }
 
+    /** Drops statuses of channels whose playlist was deleted. */
+    public void removeSourcesExcept(java.util.Set<String> sourceIds) {
+        boolean removed = false;
+        synchronized (this) {
+            java.util.Iterator<String> it = map.keySet().iterator();
+            while (it.hasNext()) {
+                String k = it.next();
+                int bar = k.indexOf('|');
+                if (bar > 0 && !sourceIds.contains(k.substring(0, bar))) {
+                    it.remove();
+                    removed = true;
+                }
+            }
+            if (removed) {
+                dirty = true;
+                version++;
+            }
+        }
+        if (removed) save();
+    }
+
     public synchronized int size() {
         return map.size();
     }

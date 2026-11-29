@@ -68,6 +68,69 @@ public final class Store {
         if (id.equals(prefs(c).getString(KEY_CURRENT, null))) {
             setCurrent(c, keep.isEmpty() ? null : keep.get(0).id);
         }
+        cleanupOrphans(c); // forget everything that belonged to the deleted playlist
+    }
+
+    /** The playlist id inside a saved key: "p:ID", "f:ID|list", "g:ID|group", or a channel key "ID|name". */
+    static String sourceIdIn(String key) {
+        String k = key;
+        if (k.startsWith("p:")) return k.substring(2);
+        if (k.startsWith("f:") || k.startsWith("g:")) k = k.substring(2);
+        int bar = k.indexOf('|');
+        return bar > 0 ? k.substring(0, bar) : null;
+    }
+
+    /**
+     * Removes hidden/locked rows, favourites, recently watched, per-channel settings and statuses
+     * of playlists that no longer exist. Safe to call any time; also fixes leftovers from older versions.
+     */
+    public static void cleanupOrphans(Context c) {
+        Set<String> ids = new HashSet<>();
+        for (Source s : sources(c)) ids.add(s.id);
+        SharedPreferences p = prefs(c);
+        SharedPreferences.Editor e = p.edit();
+        boolean changed = false;
+
+        for (String setKey : new String[]{"hidden", "locked", KEY_FAVS}) {
+            Set<String> in = p.getStringSet(setKey, new HashSet<>());
+            Set<String> out = new HashSet<>();
+            for (String k : in) {
+                String sid = sourceIdIn(k);
+                if (sid == null || ids.contains(sid)) out.add(k);
+                else e.remove("hiddenLabel:" + k);
+            }
+            if (out.size() != in.size()) {
+                e.putStringSet(setKey, out);
+                changed = true;
+            }
+        }
+        List<String> recent = recent(c);
+        List<String> keepRecent = new ArrayList<>();
+        for (String k : recent) {
+            String sid = sourceIdIn(k);
+            if (sid == null || ids.contains(sid)) keepRecent.add(k);
+        }
+        if (keepRecent.size() != recent.size()) {
+            e.putString("recent", new JSONArray(keepRecent).toString());
+            changed = true;
+        }
+        if (changed) e.apply();
+
+        // per-channel memory ("r:/a:/c:" + channel key) and measured quality
+        for (SharedPreferences sp : new SharedPreferences[]{memPrefs(c), qualityPrefs(c)}) {
+            SharedPreferences.Editor se = sp.edit();
+            boolean any = false;
+            for (String k : sp.getAll().keySet()) {
+                String ck = k.length() > 2 && k.charAt(1) == ':' && sp == memPrefs(c) ? k.substring(2) : k;
+                String sid = sourceIdIn(ck);
+                if (sid != null && !ids.contains(sid)) {
+                    se.remove(k);
+                    any = true;
+                }
+            }
+            if (any) se.apply();
+        }
+        StatusStore.get(c).removeSourcesExcept(ids);
     }
 
     private static void writeSources(Context c, List<Source> list) {
