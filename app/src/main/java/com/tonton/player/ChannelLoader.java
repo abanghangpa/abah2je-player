@@ -30,6 +30,8 @@ public final class ChannelLoader {
         List<Channel> list;
         if (Source.TYPE_XTREAM.equals(s.type)) {
             list = loadXtream(ctx, s);
+        } else if (Source.TYPE_REPO.equals(s.type)) {
+            list = loadRepoParts(ctx, s);
         } else {
             try (InputStream in = Http.open(ctx, s.url, s.userAgent)) {
                 list = M3uParser.parse(new InputStreamReader(in, StandardCharsets.UTF_8));
@@ -41,6 +43,52 @@ public final class ChannelLoader {
         } catch (IOException ignored) {
         }
         return list;
+    }
+
+    /** Downloads each picked list and merges them; each list's channels are grouped under its name. */
+    private static List<Channel> loadRepoParts(Context ctx, Source s) throws Exception {
+        if (s.parts.isEmpty()) throw new IOException("No lists picked. Edit the playlist and choose some.");
+        List<Channel> out = new ArrayList<>();
+        int failed = 0;
+        for (String[] part : s.parts) {
+            String label = part[0];
+            try (InputStream in = Http.open(ctx, part[1], s.userAgent)) {
+                for (Channel c : M3uParser.parse(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+                    String g = M3uParser.NO_GROUP.equals(c.group) ? label : label + " · " + c.group;
+                    out.add(new Channel(c.name, c.url, g, c.logo, c.tvgId, c.headers));
+                }
+            } catch (Exception e) {
+                failed++; // one broken list shouldn't stop the others
+            }
+        }
+        if (out.isEmpty() && failed > 0) throw new IOException("Couldn't download the picked lists");
+        return out;
+    }
+
+    /** Lists every .m3u/.m3u8 in a GitHub repo (or one folder of it): {label, rawUrl}, sorted by label. */
+    public static List<String[]> findRepoLists(Context ctx, RepoLists.Ref ref) throws Exception {
+        String api = "https://api.github.com/repos/" + ref.owner + "/" + ref.repo;
+        String branch = ref.branch;
+        if (branch.isEmpty()) {
+            branch = new JSONObject(Http.getString(ctx, api, null)).optString("default_branch", "main");
+        }
+        JSONObject tree = new JSONObject(Http.getString(ctx, api + "/git/trees/" + branch + "?recursive=1", null));
+        JSONArray items = tree.optJSONArray("tree");
+        List<String[]> out = new ArrayList<>();
+        if (items == null) return out;
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject it = items.getJSONObject(i);
+            String path = it.optString("path");
+            if (!"blob".equals(it.optString("type")) || !RepoLists.isPlaylist(path)) continue;
+            if (!RepoLists.inFolder(path, ref.path)) continue;
+            out.add(new String[]{RepoLists.label(path), RepoLists.rawUrl(ref, branch, path), path});
+        }
+        // same label twice (e.g. two files in one folder): fall back to the file path
+        Map<String, Integer> counts = new HashMap<>();
+        for (String[] r : out) counts.put(r[0], counts.containsKey(r[0]) ? counts.get(r[0]) + 1 : 1);
+        for (String[] r : out) if (counts.get(r[0]) > 1) r[0] = r[2];
+        java.util.Collections.sort(out, (a, b) -> a[0].compareToIgnoreCase(b[0]));
+        return out;
     }
 
     private static List<Channel> loadXtream(Context ctx, Source s) throws Exception {

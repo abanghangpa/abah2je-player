@@ -49,6 +49,12 @@
                 android:text="Xtream Codes login" />
 
             <RadioButton
+                android:id="@+id/typeRepo"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Lists from a GitHub repo (pick which ones)" />
+
+            <RadioButton
                 android:id="@+id/typeFile"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -63,6 +69,44 @@
             android:hint="Playlist link (http://…)"
             android:inputType="textUri"
             android:singleLine="true" />
+
+        <LinearLayout
+            android:id="@+id/repoGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <EditText
+                android:id="@+id/repoUrl"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="Repo link (github.com/owner/repo, optionally /tree/main/folder)"
+                android:inputType="textUri"
+                android:singleLine="true" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/findLists"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Find playlists" />
+
+                <TextView
+                    android:id="@+id/repoStatus"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:layout_weight="1"
+                    android:text="No lists picked yet"
+                    android:textColor="@color/text_dim" />
+            </LinearLayout>
+        </LinearLayout>
 
         <LinearLayout
             android:id="@+id/fileGroup"

@@ -1,8 +1,11 @@
 package com.tonton.player;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 /** A playlist the user added: an M3U link, a local M3U file, or an Xtream login. */
@@ -10,6 +13,7 @@ public final class Source {
     public static final String TYPE_URL = "url";
     public static final String TYPE_FILE = "file";
     public static final String TYPE_XTREAM = "xtream";
+    public static final String TYPE_REPO = "repo";
 
     public String id = UUID.randomUUID().toString();
     public String name = "";
@@ -22,6 +26,9 @@ public final class Source {
     public String userAgent = "";
     /** Auto-refresh: -1 off, 0 every time the app opens, otherwise every N hours. */
     public int refreshHours = 6;
+    /** GitHub repo playlists: the repo link and the lists picked from it. */
+    public String repo = "";
+    public List<String[]> parts = new ArrayList<>(); // {label, rawUrl}
 
     JSONObject toJson() throws JSONException {
         JSONObject o = new JSONObject();
@@ -35,6 +42,10 @@ public final class Source {
         o.put("format", format);
         o.put("userAgent", userAgent);
         o.put("refreshHours", refreshHours);
+        o.put("repo", repo);
+        JSONArray arr = new JSONArray();
+        for (String[] p : parts) arr.put(new JSONArray().put(p[0]).put(p[1]));
+        o.put("parts", arr);
         return o;
     }
 
@@ -50,6 +61,14 @@ public final class Source {
         s.format = o.optString("format", "ts");
         s.userAgent = o.optString("userAgent");
         s.refreshHours = o.optInt("refreshHours", 6);
+        s.repo = o.optString("repo");
+        JSONArray arr = o.optJSONArray("parts");
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                JSONArray p = arr.optJSONArray(i);
+                if (p != null && p.length() >= 2) s.parts.add(new String[]{p.optString(0), p.optString(1)});
+            }
+        }
         return s;
     }
 }

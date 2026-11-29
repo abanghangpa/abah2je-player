@@ -13,6 +13,12 @@ import android.widget.EditText;
 import android.widget.RadioGroup;
 import android.widget.Spinner;
 import android.widget.TextView;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.Executors;
 import android.widget.Toast;
 
 /** Add or edit a playlist. */
@@ -31,7 +37,13 @@ public class SourceActivity extends Activity {
 
     private EditText name, url, server, username, password, userAgent;
     private RadioGroup type, format;
-    private View fileGroup, xtreamGroup;
+    private View fileGroup, xtreamGroup, repoGroup;
+    private EditText repoUrl;
+    private TextView repoStatus;
+    /** Lists picked from the repo: {label, rawUrl}. */
+    private final List<String[]> pickedParts = new ArrayList<>();
+    private List<String[]> foundLists;   // everything found in the repo
+    private String foundFor;             // repo link the found lists belong to
     private TextView fileLabel;
     private Spinner refresh;
 
@@ -51,6 +63,10 @@ public class SourceActivity extends Activity {
         fileGroup = findViewById(R.id.fileGroup);
         xtreamGroup = findViewById(R.id.xtreamGroup);
         fileLabel = findViewById(R.id.fileLabel);
+        repoGroup = findViewById(R.id.repoGroup);
+        repoUrl = findViewById(R.id.repoUrl);
+        repoStatus = findViewById(R.id.repoStatus);
+        findViewById(R.id.findLists).setOnClickListener(v -> findLists());
         Button delete = findViewById(R.id.delete);
         refresh = findViewById(R.id.refresh);
         ArrayAdapter<String> refreshAdapter = new ArrayAdapter<>(this,
@@ -75,6 +91,12 @@ public class SourceActivity extends Activity {
                     username.setText(source.username);
                     password.setText(source.password);
                     format.check("m3u8".equals(source.format) ? R.id.formatHls : R.id.formatTs);
+                    break;
+                case Source.TYPE_REPO:
+                    type.check(R.id.typeRepo);
+                    repoUrl.setText(source.repo);
+                    pickedParts.addAll(source.parts);
+                    updateRepoStatus();
                     break;
                 case Source.TYPE_FILE:
                     type.check(R.id.typeFile);
@@ -111,6 +133,7 @@ public class SourceActivity extends Activity {
         url.setVisibility(t == R.id.typeUrl ? View.VISIBLE : View.GONE);
         fileGroup.setVisibility(t == R.id.typeFile ? View.VISIBLE : View.GONE);
         xtreamGroup.setVisibility(t == R.id.typeXtream ? View.VISIBLE : View.GONE);
+        repoGroup.setVisibility(t == R.id.typeRepo ? View.VISIBLE : View.GONE);
     }
 
     private void pickFile() {
@@ -159,6 +182,19 @@ public class SourceActivity extends Activity {
             source.password = text(password);
             source.format = format.getCheckedRadioButtonId() == R.id.formatHls ? "m3u8" : "ts";
             source.url = "";
+        } else if (t == R.id.typeRepo) {
+            if (pickedParts.isEmpty()) {
+                toast("Tap Find playlists and pick at least one list");
+                return;
+            }
+            source.type = Source.TYPE_REPO;
+            source.repo = text(repoUrl);
+            source.parts = new ArrayList<>(pickedParts);
+            source.url = "";
+            if (source.name.isEmpty()) {
+                RepoLists.Ref ref = RepoLists.parse(source.repo);
+                source.name = ref != null ? ref.repo : "GitHub lists";
+            }
         } else if (t == R.id.typeFile) {
             if (fileUri.isEmpty()) {
                 toast("Choose a playlist file first");
@@ -195,6 +231,90 @@ public class SourceActivity extends Activity {
         Store.setCurrent(this, source.id);
         setResult(RESULT_OK);
         finish();
+    }
+
+    // ---------- GitHub repo lists ----------
+
+    private void updateRepoStatus() {
+        if (pickedParts.isEmpty()) {
+            repoStatus.setText("No lists picked yet");
+            return;
+        }
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < pickedParts.size() && i < 4; i++) {
+            if (i > 0) b.append(", ");
+            b.append(pickedParts.get(i)[0]);
+        }
+        if (pickedParts.size() > 4) b.append(" +").append(pickedParts.size() - 4).append(" more");
+        repoStatus.setText(pickedParts.size() + " picked: " + b);
+    }
+
+    private void findLists() {
+        final String link = text(repoUrl);
+        final RepoLists.Ref ref = RepoLists.parse(link);
+        if (ref == null) {
+            toast("That doesn't look like a GitHub repo link");
+            return;
+        }
+        if (foundLists != null && link.equals(foundFor)) {
+            showListPicker();
+            return;
+        }
+        repoStatus.setText("Looking for playlists in " + ref.display() + "…");
+        Executors.newSingleThreadExecutor().execute(() -> {
+            try {
+                final List<String[]> found = ChannelLoader.findRepoLists(getApplicationContext(), ref);
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    if (found.isEmpty()) {
+                        repoStatus.setText("No .m3u playlists found there");
+                        return;
+                    }
+                    foundLists = found;
+                    foundFor = link;
+                    updateRepoStatus();
+                    showListPicker();
+                });
+            } catch (final Exception e) {
+                runOnUiThread(() -> repoStatus.setText("Couldn't read the repo: "
+                        + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName())));
+            }
+        });
+    }
+
+    private void showListPicker() {
+        final String[] labels = new String[foundLists.size()];
+        final boolean[] checked = new boolean[foundLists.size()];
+        Set<String> already = new HashSet<>();
+        for (String[] p : pickedParts) already.add(p[1]);
+        for (int i = 0; i < foundLists.size(); i++) {
+            labels[i] = foundLists.get(i)[0];
+            checked[i] = already.contains(foundLists.get(i)[1]);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Pick lists (" + foundLists.size() + " found)")
+                .setMultiChoiceItems(labels, checked, (d, which, isChecked) -> checked[which] = isChecked)
+                .setPositiveButton("Done", (d, w) -> {
+                    pickedParts.clear();
+                    for (int i = 0; i < checked.length; i++) {
+                        if (checked[i]) pickedParts.add(new String[]{foundLists.get(i)[0], foundLists.get(i)[1]});
+                    }
+                    updateRepoStatus();
+                })
+                .setNeutralButton(allChecked(checked) ? "Select none" : "Select all", (d, w) -> {
+                    boolean all = !allChecked(checked);
+                    pickedParts.clear();
+                    if (all) for (String[] f : foundLists) pickedParts.add(new String[]{f[0], f[1]});
+                    updateRepoStatus();
+                    showListPicker();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private static boolean allChecked(boolean[] c) {
+        for (boolean b : c) if (!b) return false;
+        return c.length > 0;
     }
 
     private void toast(String msg) {
