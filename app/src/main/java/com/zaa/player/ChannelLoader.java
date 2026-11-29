@@ -69,7 +69,7 @@ public final class ChannelLoader {
                     for (Channel c : M3uParser.parse(new InputStreamReader(in, StandardCharsets.UTF_8))) {
                         String g = M3uParser.NO_GROUP.equals(c.group) ? label : label + " · " + c.group;
                         got.add(new Channel(c.name, c.url, g, c.logo, c.tvgId, c.headers, c.drm,
-                                c.drmType, c.drmLicense));
+                                c.drmType, c.drmLicense, c.hlsKey));
                     }
                 }
                 return got;

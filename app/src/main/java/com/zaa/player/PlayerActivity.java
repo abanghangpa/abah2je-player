@@ -549,14 +549,16 @@ public class PlayerActivity extends Activity {
         resizeIdx = rememberedResize >= 0 && rememberedResize < RESIZE_MODES.length ? rememberedResize : 0;
         playerView.setResizeMode(RESIZE_MODES[resizeIdx]);
 
-        // Every request (playlist, segments, keys) carries the stream's headers, like a browser would
+        // Every request (playlist, segments, keys) carries the stream's headers, like a browser would.
+        // StreamKeys also serves data: keys and adds the channel list's #EXT-X-KEY to playlists
         Map<String, String> headers = new HashMap<>(
                 StreamHeaders.forChannel(c, sourceUa(c)));
         String ua = headers.remove(Channel.UA);
         OkHttpDataSource.Factory http = new OkHttpDataSource.Factory(httpClient()).setUserAgent(ua)
                 .setTransferListener(meter); // counts every byte downloaded (data meter)
         if (!headers.isEmpty()) http.setDefaultRequestProperties(headers);
-        DataSource.Factory dataSource = new DefaultDataSource.Factory(this, http);
+        DataSource.Factory dataSource = StreamKeys.wrap(
+                new DefaultDataSource.Factory(this, http), c.hlsKey);
 
         MediaItem.Builder item = new MediaItem.Builder().setUri(c.url);
         if (asHls) item.setMimeType(MimeTypes.APPLICATION_M3U8);

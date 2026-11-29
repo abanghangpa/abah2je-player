@@ -41,7 +41,7 @@ public final class M3uParser {
         String name = null, group = null, logo = null, tvgId = null, extGrp = null;
         Map<String, String> headers = new LinkedHashMap<>();
         boolean drm = false;
-        String drmType = null, drmLicense = null;
+        String drmType = null, drmLicense = null, hlsKey = null;
         boolean first = true;
         String line;
         while ((line = br.readLine()) != null) {
@@ -97,6 +97,12 @@ public final class M3uParser {
                 } else if (upper.startsWith("#EXTHTTP:")) {
                     Matcher m = JSON_PAIR.matcher(line.substring(9));
                     while (m.find()) putHeader(headers, m.group(1), unescapeJson(m.group(2)));
+                } else if (upper.startsWith("#EXT-X-KEY:")) {
+                    // Key for the stream, written into the channel list itself
+                    String attrs = line.substring(11).trim();
+                    if (!attrs.toUpperCase(Locale.ROOT).contains("METHOD=NONE")) {
+                        hlsKey = StreamKeys.normalizeKeyAttrs(attrs);
+                    }
                 } else if (upper.startsWith("#KODIPROP:")) {
                     String prop = line.substring(10).trim();
                     int eq = prop.indexOf('=');
@@ -136,12 +142,12 @@ public final class M3uParser {
             String g = notEmpty(group) ? group : (notEmpty(extGrp) ? extGrp : NO_GROUP);
             String n = notEmpty(name) ? name : url;
             out.add(new Channel(n, url, g, emptyToNull(logo), emptyToNull(tvgId), headers, drm,
-                    drmType, emptyToNull(drmLicense)));
+                    drmType, emptyToNull(drmLicense), emptyToNull(hlsKey)));
 
             name = group = logo = tvgId = extGrp = null;
             headers = new LinkedHashMap<>();
             drm = false;
-            drmType = drmLicense = null;
+            drmType = drmLicense = hlsKey = null;
         }
         return out;
     }

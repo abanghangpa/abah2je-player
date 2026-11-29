@@ -30,6 +30,8 @@ public final class Channel {
     public final String drmType;
     /** Licence info from the playlist: a licence-server address (optionally "|headers"), or null. */
     public final String drmLicense;
+    /** #EXT-X-KEY attributes from the channel list ("METHOD=AES-128,URI=\"…\""), or null. */
+    public final String hlsKey;
 
     /** "sourceId|name": identifies the channel for favourites, offline status and quality. Set on load. */
     public String key;
@@ -57,9 +59,16 @@ public final class Channel {
 
     public Channel(String name, String url, String group, String logo, String tvgId,
                    Map<String, String> headers, boolean drm, String drmType, String drmLicense) {
+        this(name, url, group, logo, tvgId, headers, drm, drmType, drmLicense, null);
+    }
+
+    public Channel(String name, String url, String group, String logo, String tvgId,
+                   Map<String, String> headers, boolean drm, String drmType, String drmLicense,
+                   String hlsKey) {
         this.drm = drm;
         this.drmType = drmType;
         this.drmLicense = drmLicense;
+        this.hlsKey = hlsKey;
         this.name = name;
         this.url = url;
         this.group = pool(group);
