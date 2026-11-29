@@ -47,6 +47,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
     implementation("androidx.media3:media3-exoplayer-dash:$media3")
     implementation("androidx.media3:media3-ui:$media3")
+    implementation("androidx.core:core:1.13.1") // file sharing (setup backup)
     // Faster, more robust connections (connection reuse, better handling of slow servers)
     implementation("androidx.media3:media3-datasource-okhttp:$media3")
     // FFmpeg audio decoders (Dolby AC3/E-AC3, DTS, …) for boxes that can't play them natively

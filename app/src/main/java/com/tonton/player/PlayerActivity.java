@@ -146,6 +146,10 @@ public class PlayerActivity extends Activity {
         return o != null ? o : c;
     }
 
+    // number entry: 1-2-3 on the remote jumps to channel 123
+    private final StringBuilder numberTyped = new StringBuilder();
+    private final Runnable commitNumber = this::goToTypedNumber;
+
     // device connection
     private final ExecutorService netExec = Executors.newSingleThreadExecutor();
     private boolean waitingForNetwork;
@@ -220,6 +224,81 @@ public class PlayerActivity extends Activity {
             }
         });
         playerView.setOnTouchListener((v, ev) -> gestures.onTouchEvent(ev));
+    }
+
+    /** Another channel was picked while the player was open (e.g. in picture-in-picture). */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (PlaybackQueue.list == null || PlaybackQueue.list.isEmpty()) return;
+        list = new ArrayList<>(PlaybackQueue.list);
+        originals.clear();
+        if (player != null) playNow(Math.max(0, Math.min(PlaybackQueue.index, list.size() - 1)));
+        else index = Math.max(0, Math.min(PlaybackQueue.index, list.size() - 1));
+    }
+
+    // ---------- picture-in-picture (phones) ----------
+
+    private boolean isTv() {
+        return getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (Build.VERSION.SDK_INT >= 26 && !isTv() && Store.pipEnabled(this)
+                && player != null && player.getPlayWhenReady()) {
+            try {
+                android.util.Rational ratio = new android.util.Rational(16, 9);
+                VideoSize vs = player.getVideoSize();
+                if (vs.width > 0 && vs.height > 0) {
+                    float r = (float) vs.width / vs.height;
+                    if (r > 0.42f && r < 2.38f) ratio = new android.util.Rational(vs.width, vs.height);
+                }
+                enterPictureInPictureMode(new android.app.PictureInPictureParams.Builder()
+                        .setAspectRatio(ratio).build());
+            } catch (Exception ignored) {
+                // some phones turn picture-in-picture off for apps
+            }
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean inPip, android.content.res.Configuration newConfig) {
+        super.onPictureInPictureModeChanged(inPip, newConfig);
+        if (inPip) {
+            info.setVisibility(View.GONE);
+            error.setVisibility(View.GONE);
+        }
+    }
+
+    // ---------- number entry ----------
+
+    private void typeDigit(int d) {
+        if (numberTyped.length() >= 5) numberTyped.setLength(0);
+        numberTyped.append(d);
+        info.setText("Go to channel  " + numberTyped + "_");
+        info.setVisibility(View.VISIBLE);
+        handler.removeCallbacks(hideInfo);
+        handler.removeCallbacks(commitNumber);
+        handler.postDelayed(commitNumber, 1500);
+    }
+
+    private void goToTypedNumber() {
+        if (numberTyped.length() == 0) return;
+        int n;
+        try {
+            n = Integer.parseInt(numberTyped.toString());
+        } catch (NumberFormatException e) {
+            n = -1;
+        }
+        numberTyped.setLength(0);
+        if (n >= 1 && n <= list.size()) {
+            playNow(n - 1);
+        } else {
+            Toast.makeText(this, "No channel " + n + " in this list (1–" + list.size() + ")", Toast.LENGTH_SHORT).show();
+            showInfo();
+        }
     }
 
     @Override
@@ -1144,6 +1223,7 @@ public class PlayerActivity extends Activity {
     }
 
     private void showInfo() {
+        if (Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode()) return;
         updateInfoText();
         info.setVisibility(View.VISIBLE);
         handler.removeCallbacks(hideInfo);
@@ -1202,7 +1282,16 @@ public class PlayerActivity extends Activity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (event.getAction() == KeyEvent.ACTION_DOWN && list != null) {
-            switch (event.getKeyCode()) {
+            int code = event.getKeyCode();
+            if (code >= KeyEvent.KEYCODE_0 && code <= KeyEvent.KEYCODE_9) {
+                typeDigit(code - KeyEvent.KEYCODE_0);
+                return true;
+            }
+            if (code >= KeyEvent.KEYCODE_NUMPAD_0 && code <= KeyEvent.KEYCODE_NUMPAD_9) {
+                typeDigit(code - KeyEvent.KEYCODE_NUMPAD_0);
+                return true;
+            }
+            switch (code) {
                 case KeyEvent.KEYCODE_DPAD_UP:
                 case KeyEvent.KEYCODE_CHANNEL_UP:
                 case KeyEvent.KEYCODE_PAGE_UP:

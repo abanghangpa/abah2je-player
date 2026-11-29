@@ -41,6 +41,9 @@ public final class Library {
         public boolean hideDuplicates = true;
         /** Sidebar keys (playlist / list / group) the user hid: their channels are left out entirely. */
         public Set<String> hidden = new HashSet<>();
+        /** PIN-locked sidebar keys; their channels stay out of everything until unlocked. */
+        public Set<String> locked = new HashSet<>();
+        public boolean unlocked;
         /** Recently watched channel keys, newest first. */
         public List<String> recent = new ArrayList<>();
     }
@@ -69,6 +72,7 @@ public final class Library {
     /** Channels in the Quality folder: confirmed online (or watched), with a known quality. */
     public int qualityCount;
     public final List<Channel> recentList = new ArrayList<>();
+    public int lockedCount;
     public int hiddenCount;
     public int uniqueAllCount;
 
@@ -92,12 +96,18 @@ public final class Library {
                 continue;
             }
             List<Channel> keep = new ArrayList<>(l.size());
+            boolean playlistLocked = !in.unlocked && in.locked.contains(P_PREFIX + sid);
             for (Channel c : l) {
                 if (isHidden(sid, c.group, in.hidden)) {
                     lib.hiddenCount++;
                     continue;
                 }
                 if (c.key == null) c.key = sid + "|" + c.name;
+                if (playlistLocked || (!in.unlocked && isHidden(sid, c.group, in.locked))) {
+                    keep.add(c); // stays in its (locked) folder, but nowhere else
+                    lib.lockedCount++;
+                    continue;
+                }
                 c.warmUp();
                 lib.all.add(c);
                 keep.add(c);

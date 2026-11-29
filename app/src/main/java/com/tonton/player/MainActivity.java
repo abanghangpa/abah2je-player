@@ -43,6 +43,8 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity {
 
     private static final int REQ_SOURCE = 1;
+    private static final int REQ_IMPORT = 2;
+    private static final long RELOCK_AFTER_MS = 10 * 60 * 1000L;
     private static final String KEY_FAV = Library.KEY_FAV;
     private static final String KEY_ALL = Library.KEY_ALL;
     private static final String KEY_OFF = Library.KEY_OFF;
@@ -101,6 +103,14 @@ public class MainActivity extends Activity {
     private boolean qualityExpanded;
     private boolean firstLoadDone;
     private boolean resumeLastPending;
+    // PIN lock: locked groups stay out of everything until the PIN is entered (relocks after 10 min away)
+    private static boolean unlocked;
+    private static long pausedAt;
+    private java.net.ServerSocket setupReceiver;
+    private AlertDialog receiveDialog;
+    // typing digits in the channel list jumps to that channel number
+    private final StringBuilder numberTyped = new StringBuilder();
+    private final Runnable commitNumber = this::goToTypedNumber;
     private List<String> recentSnapshot = new ArrayList<>();
 
     // ----- per-channel state -----
@@ -152,6 +162,13 @@ public class MainActivity extends Activity {
         groupList.setOnItemClickListener((p, v, pos, id) -> {
             if (pos < 0 || pos >= groupKeys.size()) return;
             String key = groupKeys.get(pos);
+            if (isLockedRow(key)) {
+                askPin(() -> {
+                    selectedKey = key;
+                    rebuildGroups();
+                });
+                return;
+            }
             if (isFolder(key)) {
                 toggleFolder(key);
             } else {
@@ -163,14 +180,16 @@ public class MainActivity extends Activity {
             @Override
             public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
                 if (groupList.hasFocus() && pos < groupKeys.size()
-                        && !groupKeys.get(pos).equals(selectedKey)) selectGroup(pos);
+                        && !groupKeys.get(pos).equals(selectedKey) && !isLockedRow(groupKeys.get(pos))) {
+                    selectGroup(pos);
+                }
             }
 
             @Override
             public void onNothingSelected(AdapterView<?> p) {}
         });
         groupList.setOnItemLongClickListener((p, v, pos, id) -> {
-            if (pos >= 0 && pos < groupKeys.size()) offerHide(groupKeys.get(pos));
+            if (pos >= 0 && pos < groupKeys.size()) showRowMenu(groupKeys.get(pos));
             return true;
         });
         channelList.setOnItemClickListener((p, v, pos, id) -> play(pos));
@@ -216,6 +235,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (unlocked && pausedAt > 0 && System.currentTimeMillis() - pausedAt > RELOCK_AFTER_MS) {
+            unlocked = false; // away for a while: lock again
+            if (!channelsBySource.isEmpty()) rebuildGroups();
+        }
         favs = Store.favourites(this);
         Set<String> nm = Store.neverMerge(this);
         boolean mergeChanged = !nm.equals(Dedupe.neverMerge);
@@ -246,6 +269,7 @@ public class MainActivity extends Activity {
         super.onPause();
         handler.removeCallbacks(periodicCheck);
         stopSweep(); // never competes with the player for bandwidth
+        pausedAt = System.currentTimeMillis();
         final android.content.Context app = getApplicationContext();
         modelExec.execute(() -> StatusStore.get(app).save());
     }
@@ -256,6 +280,7 @@ public class MainActivity extends Activity {
         exec.shutdownNow();
         modelExec.shutdownNow();
         sweepExec.shutdownNow();
+        stopReceiver();
         filterExec.shutdownNow();
         probeExec.shutdownNow();
     }
@@ -403,6 +428,8 @@ public class MainActivity extends Activity {
         in.measured = new HashMap<>(measured);
         in.sortAz = sortAz;
         in.hidden = Store.hidden(this);
+        in.locked = Store.locked(this);
+        in.unlocked = unlocked;
         in.recent = Store.recent(this);
         recentSnapshot = new ArrayList<>(in.recent);
         final android.content.Context app = getApplicationContext();
@@ -583,6 +610,7 @@ public class MainActivity extends Activity {
         if (key.startsWith(Q_PREFIX)) return INDENT + key.substring(Q_PREFIX.length());
         StringBuilder b = new StringBuilder();
         for (int i = 0; i < depth(key); i++) b.append(INDENT);
+        if (Store.locked(this).contains(key)) b.append(unlocked ? "🔓 " : "🔒 ");
         if (key.startsWith(P_PREFIX)) b.append(key.equals(expandedSource) ? "▾ " : "▸ ").append("📺 ");
         else if (key.startsWith(F_PREFIX)) b.append(key.equals(expandedFolder) ? "▾ " : "▸ ");
         String label = lib.labelOf.get(key);
@@ -819,8 +847,35 @@ public class MainActivity extends Activity {
         groupAdapter.notifyDataSetChanged();
     }
 
+    private void goToTypedNumber() {
+        if (numberTyped.length() == 0) return;
+        int n;
+        try {
+            n = Integer.parseInt(numberTyped.toString());
+        } catch (NumberFormatException e) {
+            n = -1;
+        }
+        numberTyped.setLength(0);
+        if (n >= 1 && n <= shown.size()) {
+            channelList.requestFocus();
+            channelList.setSelection(n - 1);
+        } else {
+            Toast.makeText(this, "No channel " + n + " here", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
+        boolean digit = keyCode >= KeyEvent.KEYCODE_0 && keyCode <= KeyEvent.KEYCODE_9;
+        boolean numpad = keyCode >= KeyEvent.KEYCODE_NUMPAD_0 && keyCode <= KeyEvent.KEYCODE_NUMPAD_9;
+        if ((digit || numpad) && !search.hasFocus()) {
+            if (numberTyped.length() >= 5) numberTyped.setLength(0);
+            numberTyped.append(digit ? keyCode - KeyEvent.KEYCODE_0 : keyCode - KeyEvent.KEYCODE_NUMPAD_0);
+            Toast.makeText(this, "→ " + numberTyped, Toast.LENGTH_SHORT).show();
+            handler.removeCallbacks(commitNumber);
+            handler.postDelayed(commitNumber, 1200);
+            return true;
+        }
         if (channelList.hasFocus() && keyCode >= KeyEvent.KEYCODE_A && keyCode <= KeyEvent.KEYCODE_Z
                 && jumpToLetter((char) ('a' + keyCode - KeyEvent.KEYCODE_A))) {
             return true;
@@ -830,6 +885,173 @@ public class MainActivity extends Activity {
             return true;
         }
         return super.onKeyDown(keyCode, event);
+    }
+
+    // ---------- long-press menu: hide / lock ----------
+
+    private void showRowMenu(final String key) {
+        if (!(key.startsWith(P_PREFIX) || key.startsWith(F_PREFIX) || key.startsWith(G_PREFIX))) return;
+        final String name = lib.labelOf.get(key);
+        if (name == null) return;
+        final boolean isLocked = Store.locked(this).contains(key);
+        String[] items = {"Hide \"" + name + "\"…", isLocked ? "🔓 Remove PIN lock" : "🔒 Lock with PIN"};
+        new AlertDialog.Builder(this)
+                .setTitle(name)
+                .setItems(items, (d, which) -> {
+                    if (which == 0) offerHide(key);
+                    else if (isLocked) askPin(() -> setLock(key, name, false));
+                    else lockRow(key, name);
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void lockRow(final String key, final String name) {
+        if (Store.pinHash(this) == null) {
+            setNewPin(() -> setLock(key, name, true)); // first lock: choose a PIN
+        } else {
+            setLock(key, name, true);
+        }
+    }
+
+    private void setLock(String key, String name, boolean lock) {
+        Set<String> l = Store.locked(this);
+        if (lock) l.add(key);
+        else l.remove(key);
+        Store.setLocked(this, l);
+        Store.setHiddenLabel(this, key, name);
+        if (lock) unlocked = false; // lock takes effect right away
+        if (lock && (key.equals(selectedKey) || isLockedRow(selectedKey))) selectedKey = KEY_ALL;
+        rebuildGroups();
+        Toast.makeText(this, (lock ? "Locked: " : "Lock removed: ") + name, Toast.LENGTH_SHORT).show();
+    }
+
+    /** Is this row (or the playlist/list it sits in) locked and not yet unlocked? */
+    private boolean isLockedRow(String key) {
+        if (unlocked || key == null) return false;
+        Set<String> l = Store.locked(this);
+        if (l.isEmpty()) return false;
+        String k = key;
+        while (k != null) {
+            if (l.contains(k)) return true;
+            k = lib.parentOf.get(k);
+        }
+        return false;
+    }
+
+    private EditText pinField() {
+        EditText e = new EditText(this);
+        e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        e.setHint("4-digit PIN");
+        e.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(8)});
+        return e;
+    }
+
+    /** Asks for the PIN; on success everything locked is shown until you're away for 10 minutes. */
+    private void askPin(final Runnable onSuccess) {
+        if (Store.pinHash(this) == null) {
+            unlocked = true;
+            onSuccess.run();
+            return;
+        }
+        final EditText e = pinField();
+        new AlertDialog.Builder(this)
+                .setTitle("Enter PIN")
+                .setView(e)
+                .setPositiveButton("Unlock", (d, w) -> {
+                    if (Store.checkPin(this, e.getText().toString())) {
+                        unlocked = true;
+                        onSuccess.run();
+                    } else {
+                        Toast.makeText(this, "Wrong PIN", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+        e.requestFocus();
+    }
+
+    private void setNewPin(final Runnable then) {
+        final EditText first = pinField();
+        new AlertDialog.Builder(this)
+                .setTitle("Choose a PIN")
+                .setMessage("You'll need it to open locked groups.")
+                .setView(first)
+                .setPositiveButton("Next", (d, w) -> {
+                    final String pin = first.getText().toString();
+                    if (pin.length() < 4) {
+                        Toast.makeText(this, "Use at least 4 digits", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    final EditText again = pinField();
+                    new AlertDialog.Builder(this)
+                            .setTitle("Enter the PIN again")
+                            .setView(again)
+                            .setPositiveButton("Save", (d2, w2) -> {
+                                if (!pin.equals(again.getText().toString())) {
+                                    Toast.makeText(this, "PINs didn't match", Toast.LENGTH_SHORT).show();
+                                    return;
+                                }
+                                Store.setPinHash(this, Store.hashPin(pin));
+                                Toast.makeText(this, "PIN saved", Toast.LENGTH_SHORT).show();
+                                if (then != null) then.run();
+                            })
+                            .setNegativeButton("Cancel", null)
+                            .show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showPinSettings() {
+        boolean hasPin = Store.pinHash(this) != null;
+        String[] items = hasPin
+                ? new String[]{"Lock now", "Change PIN", "Locked groups (" + Store.locked(this).size() + ")…"}
+                : new String[]{"Set a PIN (nothing is locked yet)"};
+        new AlertDialog.Builder(this)
+                .setTitle("PIN lock")
+                .setItems(items, (d, which) -> {
+                    if (!hasPin) {
+                        setNewPin(null);
+                    } else if (which == 0) {
+                        unlocked = false;
+                        if (isLockedRow(selectedKey)) selectedKey = KEY_ALL;
+                        rebuildGroups();
+                        Toast.makeText(this, "Locked", Toast.LENGTH_SHORT).show();
+                    } else if (which == 1) {
+                        askPin(() -> setNewPin(null));
+                    } else {
+                        askPin(this::showLockedManager);
+                    }
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void showLockedManager() {
+        final List<String> keys = new ArrayList<>(Store.locked(this));
+        if (keys.isEmpty()) {
+            Toast.makeText(this, "Nothing is locked. Long-press a playlist, list or group to lock it.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        final String[] labels = new String[keys.size()];
+        final boolean[] keep = new boolean[keys.size()];
+        for (int i = 0; i < keys.size(); i++) {
+            labels[i] = Store.hiddenLabel(this, keys.get(i));
+            keep[i] = true;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Locked (untick to remove the lock)")
+                .setMultiChoiceItems(labels, keep, (d, which, checked) -> keep[which] = checked)
+                .setPositiveButton("Done", (d, w) -> {
+                    Set<String> l = new HashSet<>();
+                    for (int i = 0; i < keys.size(); i++) if (keep[i]) l.add(keys.get(i));
+                    Store.setLocked(this, l);
+                    rebuildGroups();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     // ---------- hiding playlists / lists / groups ----------
@@ -882,6 +1104,149 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    // ---------- share setup between devices ----------
+
+    private void showShareSetup() {
+        String[] items = {
+                "📤 Send to a TV box on the same Wi-Fi",
+                "📥 Receive from a phone (shows a code)",
+                "💾 Save / share as a file (backup)",
+                "📂 Restore from a file"};
+        new AlertDialog.Builder(this)
+                .setTitle("Share setup")
+                .setItems(items, (d, which) -> {
+                    if (which == 0) showSendSetup();
+                    else if (which == 1) showReceiveSetup();
+                    else if (which == 2) shareSetupFile();
+                    else pickSetupFile();
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void showSendSetup() {
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        box.setPadding(pad, pad / 2, pad, 0);
+        final EditText address = new EditText(this);
+        address.setHint("TV address, e.g. 192.168.1.23");
+        address.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        final EditText code = new EditText(this);
+        code.setHint("4-digit code shown on the TV");
+        code.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        box.addView(address);
+        box.addView(code);
+        new AlertDialog.Builder(this)
+                .setTitle("Send setup to TV box")
+                .setMessage("On the TV box open Playlists → ⚙ Settings → Share setup → Receive, then type what it shows. "
+                        + "Your playlist links and logins are included.")
+                .setView(box)
+                .setPositiveButton("Send", (d, w) -> {
+                    final String a = address.getText().toString();
+                    final String c = code.getText().toString();
+                    final android.content.Context app = getApplicationContext();
+                    Toast.makeText(this, "Sending…", Toast.LENGTH_SHORT).show();
+                    exec.execute(() -> {
+                        String msg;
+                        try {
+                            SetupTransfer.send(app, a, c);
+                            msg = "Setup sent to the TV ✓";
+                        } catch (Exception e) {
+                            msg = "Couldn't send: " + (e.getMessage() != null ? e.getMessage()
+                                    : "is the TV on the same Wi-Fi and showing the code?");
+                        }
+                        final String m = msg;
+                        runOnUiThread(() -> Toast.makeText(this, m, Toast.LENGTH_LONG).show());
+                    });
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showReceiveSetup() {
+        String ip = SetupTransfer.localAddress();
+        if (ip == null) {
+            Toast.makeText(this, "Connect this device to Wi-Fi or a network cable first", Toast.LENGTH_LONG).show();
+            return;
+        }
+        final String code = SetupTransfer.newCode();
+        try {
+            stopReceiver();
+            setupReceiver = SetupTransfer.receive(code, json -> runOnUiThread(() -> applyReceivedSetup(json)));
+        } catch (Exception e) {
+            Toast.makeText(this, "Couldn't start receiving: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            return;
+        }
+        receiveDialog = new AlertDialog.Builder(this)
+                .setTitle("Waiting for your phone…")
+                .setMessage("On your phone: Playlists → ⚙ Settings → Share setup → Send, and enter\n\n"
+                        + "Address:  " + ip + "\nCode:  " + code + "\n\nKeep this screen open until it's received.")
+                .setNegativeButton("Stop", (d, w) -> stopReceiver())
+                .setOnDismissListener(d -> stopReceiver())
+                .show();
+    }
+
+    private void stopReceiver() {
+        if (setupReceiver != null) {
+            try {
+                setupReceiver.close();
+            } catch (Exception ignored) {
+            }
+            setupReceiver = null;
+        }
+    }
+
+    private void applyReceivedSetup(String json) {
+        stopReceiver();
+        if (receiveDialog != null && receiveDialog.isShowing()) receiveDialog.dismiss();
+        receiveDialog = null;
+        try {
+            String summary = SetupTransfer.importSetup(this, json);
+            Dedupe.neverMerge = Store.neverMerge(this);
+            sortAz = Store.sortAz(this);
+            updateSortButton();
+            reloadEverything();
+            new AlertDialog.Builder(this).setTitle("Setup received ✓").setMessage(summary)
+                    .setPositiveButton("OK", null).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Couldn't use that setup: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void shareSetupFile() {
+        try {
+            File dir = new File(getCacheDir(), "shared");
+            dir.mkdirs();
+            File f = new File(dir, "ZAA-setup.json");
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
+                out.write(SetupTransfer.export(this).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(this,
+                    getPackageName() + ".files", f);
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("application/json");
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.putExtra(Intent.EXTRA_SUBJECT, "ZAA setup");
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(send, "Save or send setup (contains your playlist logins)"));
+        } catch (Exception e) {
+            Toast.makeText(this, "Couldn't create the file: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void pickSetupFile() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        try {
+            startActivityForResult(i, REQ_IMPORT);
+        } catch (Exception e) {
+            Toast.makeText(this, "No file picker on this device. Use \"Receive from a phone\" instead.",
+                    Toast.LENGTH_LONG).show();
+        }
     }
 
     // ---------- crash report from the last run ----------
@@ -945,6 +1310,7 @@ public class MainActivity extends Activity {
     private void showSettings() {
         final boolean sweep = Store.sweepEnabled(this);
         final boolean resume = Store.resumeLast(this);
+        final boolean pip = Store.pipEnabled(this);
         final boolean afr = Store.matchFrameRate(this);
         final boolean level = Store.levelVolume(this);
         final boolean cc = Store.captionsOn(this);
@@ -960,7 +1326,10 @@ public class MainActivity extends Activity {
                 (sweep ? "✓ " : "✗ ") + "Check all channels in the background",
                 "Re-check all channels (forget saved \"online\" results)",
                 "Hidden playlists, lists & groups (" + Store.hidden(this).size() + ")…",
-                (resume ? "✓ " : "✗ ") + "Open the last channel when the app starts"};
+                (resume ? "✓ " : "✗ ") + "Open the last channel when the app starts",
+                "🔒 PIN lock…",
+                "📲 Share setup (phone ↔ TV, backup)…",
+                (pip ? "✓ " : "✗ ") + "Picture-in-picture on phone (keep watching in a small window)"};
         new AlertDialog.Builder(this)
                 .setTitle("Settings")
                 .setItems(items, (d, which) -> {
@@ -988,6 +1357,15 @@ public class MainActivity extends Activity {
                             return;
                         case 10:
                             Store.setResumeLast(this, !resume);
+                            break;
+                        case 11:
+                            showPinSettings();
+                            return;
+                        case 12:
+                            showShareSetup();
+                            return;
+                        case 13:
+                            Store.setPipEnabled(this, !pip);
                             break;
                         default: {
                             final android.content.Context app = getApplicationContext();
@@ -1046,6 +1424,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_IMPORT && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            try (java.io.InputStream in = getContentResolver().openInputStream(data.getData())) {
+                applyReceivedSetup(new String(Http.readAll(in), java.nio.charset.StandardCharsets.UTF_8));
+            } catch (Exception e) {
+                Toast.makeText(this, "Couldn't read that file", Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
         if (requestCode != REQ_SOURCE || resultCode != RESULT_OK) return;
         reloadEverything();
     }

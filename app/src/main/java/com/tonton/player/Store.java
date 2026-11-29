@@ -251,6 +251,54 @@ public final class Store {
         else memPrefs(c).edit().putString("c:" + key, url).apply();
     }
 
+    // ---------- PIN lock (nothing is locked until you lock something) ----------
+
+    public static Set<String> locked(Context c) {
+        return new HashSet<>(prefs(c).getStringSet("locked", new HashSet<>()));
+    }
+
+    public static void setLocked(Context c, Set<String> keys) {
+        prefs(c).edit().putStringSet("locked", new HashSet<>(keys)).apply();
+    }
+
+    public static String pinHash(Context c) {
+        return prefs(c).getString("pinHash", null);
+    }
+
+    public static void setPinHash(Context c, String hash) {
+        prefs(c).edit().putString("pinHash", hash).apply();
+    }
+
+    public static String hashPin(String pin) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] d = md.digest(("zaa-pin:" + pin).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder b = new StringBuilder();
+            for (byte x : d) b.append(String.format("%02x", x & 0xff));
+            return b.toString();
+        } catch (Exception e) {
+            return pin;
+        }
+    }
+
+    public static boolean checkPin(Context c, String pin) {
+        String h = pinHash(c);
+        return h != null && h.equals(hashPin(pin));
+    }
+
+    public static void setFavourites(Context c, Set<String> favs) {
+        prefs(c).edit().putStringSet(KEY_FAVS, new HashSet<>(favs)).apply();
+    }
+
+    /** Picture-in-picture on phones when leaving the player. */
+    public static boolean pipEnabled(Context c) {
+        return prefs(c).getBoolean("pip", true);
+    }
+
+    public static void setPipEnabled(Context c, boolean on) {
+        prefs(c).edit().putBoolean("pip", on).apply();
+    }
+
     public static boolean sortAz(Context c) {
         return prefs(c).getBoolean("sortAz", false);
     }
