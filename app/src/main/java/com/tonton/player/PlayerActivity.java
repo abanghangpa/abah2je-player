@@ -170,7 +170,6 @@ public class PlayerActivity extends Activity {
         // Quality cap; if a stream only has higher qualities it still plays (lowest available)
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                 .setMaxVideoSize(Integer.MAX_VALUE, QualityCap.maxHeight(qualityCap))
-                .setExceedVideoConstraintsIfNecessary(true)
                 .build());
         registerNetworkCallback();
         playerView.setPlayer(player);
