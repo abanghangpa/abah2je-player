@@ -142,6 +142,8 @@ public class PlayerActivity extends Activity {
     private boolean keepTried;
     private long startRequestedAt;
     private boolean hasBeenReadyLogged;
+    private boolean firstFrameSeen;
+    private Runnable noVideoWatchdog;
     /** When a channel was swapped for another copy: copy -> the channel you originally picked. */
     private final Map<Channel, Channel> originals = new java.util.IdentityHashMap<>();
 
@@ -465,9 +467,11 @@ public class PlayerActivity extends Activity {
                 Channel playing = list.get(index);
                 if (!hasBeenReadyLogged) {
                     hasBeenReadyLogged = true;
-                    Format vf = player != null ? player.getVideoFormat() : null;
-                    AppLog.i("play", "started in " + (System.currentTimeMillis() - startRequestedAt) + " ms"
-                            + (vf != null && vf.height > 0 ? " · " + vf.width + "x" + vf.height : ""));
+                    AppLog.i("play", "ready in " + (System.currentTimeMillis() - startRequestedAt) + " ms (buffer filled)"
+                            + " · video " + formatBrief(player != null ? player.getVideoFormat() : null)
+                            + " · audio " + formatBrief(player != null ? player.getAudioFormat() : null));
+                } else {
+                    AppLog.i("play", "ready again (buffering over)");
                 }
                 StatusStore.get(PlayerActivity.this).setOnline(playing);
                 Channel orig = originalOf(playing);
@@ -475,23 +479,50 @@ public class PlayerActivity extends Activity {
                 // remember which link worked, so next time we start with it
                 Store.rememberCopy(PlayerActivity.this, keyOf(orig), playing == orig ? null : playing.url);
                 warmUpNeighbours();
-            } else if (state == Player.STATE_BUFFERING && hasBeenReady) {
-                AppLog.w("play", "buffering (" + Math.round(player.getTotalBufferedDuration() / 1000f) + "s left in buffer)");
-                onRebuffer();
+            } else if (state == Player.STATE_BUFFERING) {
+                if (hasBeenReady) {
+                    AppLog.w("play", "buffering (" + Math.round(player.getTotalBufferedDuration() / 1000f) + "s left in buffer)");
+                    onRebuffer();
+                } else {
+                    AppLog.i("play", "buffering before first ready (" + Math.round(player.getTotalBufferedDuration() / 1000f) + "s buffered)");
+                }
+            } else if (state == Player.STATE_ENDED) {
+                AppLog.i("play", "stream ended");
+            } else if (state == Player.STATE_IDLE) {
+                AppLog.i("play", "player idle");
             }
         }
 
         @Override
         public void onIsPlayingChanged(boolean isPlaying) {
+            AppLog.i("play", isPlaying ? "playing" : "not playing (paused or held back)");
             if (info.getVisibility() == View.VISIBLE) updateInfoText();
+        }
+
+        @Override
+        public void onPlaybackSuppressionReasonChanged(int reason) {
+            if (reason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                AppLog.w("play", "playback held back: "
+                        + (reason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
+                        ? "audio focus (another app is playing audio)" : "audio focus lost"));
+            }
+        }
+
+        @Override
+        public void onRenderedFirstFrame() {
+            if (firstFrameSeen) return;
+            firstFrameSeen = true;
+            cancelNoVideoWatchdog();
+            VideoSize s = player != null ? player.getVideoSize() : null;
+            AppLog.i("play", "first frame in " + (System.currentTimeMillis() - startRequestedAt) + " ms"
+                    + (s != null && s.height > 0 ? " · " + s.width + "x" + s.height : ""));
         }
 
         @Override
         public void onPlayerError(PlaybackException e) {
             Channel c = list.get(index);
-            AppLog.e("play", c.name + ": " + e.getErrorCodeName()
-                    + (e.getCause() != null ? " · " + e.getCause().getClass().getSimpleName() + ": "
-                    + AppLog.safe(String.valueOf(e.getCause().getMessage())) : ""));
+            cancelNoVideoWatchdog();
+            AppLog.e("play", c.name + ": " + e.getErrorCodeName() + " · " + causeChain(e, 3));
             handleError(e);
         }
 
@@ -517,7 +548,108 @@ public class PlayerActivity extends Activity {
             final long now = System.currentTimeMillis();
             handler.post(() -> onHeavyFrameDrops(now));
         }
+
+        @Override
+        public void onDrmSessionAcquired(AnalyticsListener.EventTime eventTime) {
+            AppLog.i("play", "DRM session opened");
+        }
+
+        @Override
+        public void onDrmKeysLoaded(AnalyticsListener.EventTime eventTime) {
+            AppLog.i("play", "DRM keys loaded");
+        }
+
+        @Override
+        public void onDrmSessionManagerError(AnalyticsListener.EventTime eventTime, Exception e) {
+            AppLog.e("play", "DRM session error: " + causeChain(e, 3));
+        }
+
+        @Override
+        public void onDrmSessionReleased(AnalyticsListener.EventTime eventTime) {
+            AppLog.i("play", "DRM session closed");
+        }
+
+        @Override
+        public void onLoadError(AnalyticsListener.EventTime eventTime,
+                                androidx.media3.exoplayer.source.LoadEventInfo loadEventInfo,
+                                androidx.media3.exoplayer.source.MediaLoadData mediaLoadData,
+                                java.io.IOException error, boolean wasCanceled) {
+            if (wasCanceled) return; // retries cancel loads: don't spam
+            AppLog.w("play", "load failed: " + error.getClass().getSimpleName()
+                    + (error.getMessage() != null ? ": " + AppLog.safe(error.getMessage()) : ""));
+        }
     };
+
+    // =====================================================================================
+    // Log helpers: what the player is actually doing, in one line each
+    // =====================================================================================
+
+    /** "1280x720 h264 [avc1...]" or "none" — what the decoder got, for the log. */
+    private static String formatBrief(Format f) {
+        if (f == null) return "none";
+        StringBuilder b = new StringBuilder();
+        if (f.width > 0) b.append(f.width).append('x').append(f.height).append(' ');
+        String mime = f.sampleMimeType;
+        b.append(mime != null ? mime.replace("video/", "").replace("audio/", "") : "?");
+        if (f.codecs != null) b.append(" [").append(f.codecs).append(']');
+        return b.toString();
+    }
+
+    /** "Exception: message > Cause: message" a few levels deep, links stripped. */
+    private static String causeChain(Throwable e, int max) {
+        StringBuilder b = new StringBuilder();
+        Throwable t = e;
+        for (int i = 0; i < max && t != null; i++, t = t.getCause()) {
+            if (i > 0) b.append(" > ");
+            b.append(t.getClass().getSimpleName());
+            String m = t.getMessage();
+            if (m != null && !m.isEmpty()) b.append(": ").append(AppLog.safe(m));
+        }
+        return b.length() > 300 ? b.substring(0, 297) + "..." : b.toString();
+    }
+
+    /** "It connects but nothing shows": report what the player is doing if no frame ever renders. */
+    private void scheduleNoVideoWatchdog() {
+        cancelNoVideoWatchdog();
+        final int forIndex = index;
+        noVideoWatchdog = () -> {
+            noVideoWatchdog = null;
+            if (player == null || firstFrameSeen || forIndex != index) return;
+            VideoSize s = player.getVideoSize();
+            AppLog.w("play", "no picture after 10 s: state " + stateName(player.getPlaybackState())
+                    + " · playing=" + player.isPlaying()
+                    + " · playWhenReady=" + player.getPlayWhenReady()
+                    + " · video " + formatBrief(player.getVideoFormat())
+                    + " · audio " + formatBrief(player.getAudioFormat())
+                    + " · frame " + s.width + "x" + s.height
+                    + " · buffered " + Math.round(player.getTotalBufferedDuration() / 1000f) + "s");
+        };
+        handler.postDelayed(noVideoWatchdog, 10_000L);
+    }
+
+    private void cancelNoVideoWatchdog() {
+        if (noVideoWatchdog != null) {
+            handler.removeCallbacks(noVideoWatchdog);
+            noVideoWatchdog = null;
+        }
+    }
+
+    private static String stateName(int state) {
+        switch (state) {
+            case Player.STATE_IDLE: return "idle";
+            case Player.STATE_BUFFERING: return "buffering";
+            case Player.STATE_READY: return "ready";
+            case Player.STATE_ENDED: return "ended";
+            default: return "?";
+        }
+    }
+
+    private static String drmName(java.util.UUID scheme) {
+        if (C.WIDEVINE_UUID.equals(scheme)) return "widevine";
+        if (C.PLAYREADY_UUID.equals(scheme)) return "playready";
+        if (C.CLEARKEY_UUID.equals(scheme)) return "clearkey";
+        return String.valueOf(scheme);
+    }
 
     // =====================================================================================
     // Playback
@@ -592,7 +724,14 @@ public class PlayerActivity extends Activity {
         // Licensed DRM: the provider's licence server issues the keys (as in their own apps);
         // a key written straight into the playlist is used directly instead
         MediaItem.DrmConfiguration drmConfig = drmConfigFor(c);
-        if (drmConfig != null) item.setDrmConfiguration(drmConfig);
+        if (drmConfig != null) {
+            item.setDrmConfiguration(drmConfig);
+            AppLog.i("play", "DRM: " + drmName(drmConfig.scheme)
+                    + (c.inlineKey() != null ? " · key written in the playlist (no licence server)"
+                    : " · licence " + AppLog.safe(String.valueOf(drmConfig.licenseUri))));
+        } else if (c.drm) {
+            AppLog.w("play", "DRM: flagged protected but no key or licence was found");
+        }
         MediaSource media = new DefaultMediaSourceFactory(dataSource)
                 .setDrmSessionManagerProvider(drmSessionManagerProvider(c, http))
                 .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(BufferMode.segmentRetries(bufferMode)))
@@ -601,6 +740,8 @@ public class PlayerActivity extends Activity {
         player.setMediaSource(media);
         player.prepare();
         player.setPlayWhenReady(true);
+        firstFrameSeen = false;
+        scheduleNoVideoWatchdog(); // if nothing ever shows up, say what the player was doing
     }
 
     private static boolean looksHls(String url) {
