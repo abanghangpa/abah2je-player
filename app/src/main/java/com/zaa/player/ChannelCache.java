@@ -19,7 +19,8 @@ import java.util.Map;
 /** Stores a parsed channel list on disk so the app opens instantly next time. */
 public final class ChannelCache {
 
-    private static final String HEADER = "#ZAA-CACHE-4";
+    // v5: extra column for the channel list's #EXT-X-KEY; older caches lack it and are re-fetched
+    private static final String HEADER = "#ZAA-CACHE-5";
 
     private ChannelCache() {}
 
