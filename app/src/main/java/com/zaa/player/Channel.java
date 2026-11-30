@@ -113,16 +113,20 @@ public final class Channel {
      * key lines still link the same channels as lists that keep them (see {@link Dedupe#shareKeys}).
      */
     public void adoptKeysFrom(Channel other) {
-        if (other == null) return;
+        if (other != null) adoptKeys(other.drmType, other.drmLicense, other.hlsKey);
+    }
+
+    /** Adopts licence/key material the channel doesn't have yet (as from a companion file). */
+    public void adoptKeys(String drmType, String drmLicense, String hlsKey) {
         boolean changed = false;
-        if (drmLicense == null && other.drmLicense != null) {
-            drmLicense = other.drmLicense;
-            drmType = other.drmType;
-            drm = true;
+        if (this.drmLicense == null && drmLicense != null) {
+            this.drmLicense = drmLicense;
+            this.drmType = drmType;
+            this.drm = true;
             changed = true;
         }
-        if (hlsKey == null && other.hlsKey != null) {
-            hlsKey = other.hlsKey;
+        if (this.hlsKey == null && hlsKey != null) {
+            this.hlsKey = hlsKey;
             changed = true;
         }
         if (changed) {

@@ -138,6 +138,7 @@ public class PlayerActivity extends Activity {
     /** Links already tried for the current channel (other copies of the same channel). */
     private final java.util.Set<String> triedLinks = new java.util.HashSet<>();
     private final java.util.Set<String> refreshTried = new java.util.HashSet<>();
+    private final java.util.Set<String> upstreamTried = new java.util.HashSet<>();
     private boolean keepTried;
     /** When a channel was swapped for another copy: copy -> the channel you originally picked. */
     private final Map<Channel, Channel> originals = new java.util.IdentityHashMap<>();
@@ -665,6 +666,7 @@ public class PlayerActivity extends Activity {
 
     private void showDrmMessage(Channel c) {
         if (tryKeyedAlternative()) return; // a version with keys may exist in another playlist
+        if (tryUpstreamKeys(c)) return;    // or the list reveals where its keys come from
         showError("🔒 \"" + c.name + "\" is encrypted (DRM)\n\n"
                 + "It can only be played in the broadcaster's own app, so ZAA can't play it.\n"
                 + "This isn't a problem with your internet or the app.\n\nPress ▲/▼ or swipe to change channel");
@@ -1014,6 +1016,33 @@ public class PlayerActivity extends Activity {
             return true;
         }
         return false;
+    }
+
+    /**
+     * The list stripped the keys but its companion file (Name/URL/Source) reveals the upstream
+     * playlist the channel came from: fetch that list and take over its keys — automatically.
+     */
+    private boolean tryUpstreamKeys(Channel c) {
+        final Source s = PlaybackQueue.sourceFor(c);
+        if (s == null || !upstreamTried.add(c.url)) return false;
+        showError("🔒 \"" + c.name + "\" is encrypted and this list carries no keys.\n\n"
+                + "Fetching keys from the upstream list…");
+        netExec.execute(() -> {
+            final boolean got = ChannelLoader.harvestKeys(getApplicationContext(), s, c);
+            handler.post(() -> {
+                if (player == null || index >= list.size() || !list.get(index).url.equals(c.url)) return;
+                if (got) {
+                    startChannel(usingHls);
+                } else {
+                    showError("🔒 \"" + c.name + "\" is encrypted (DRM)\n\n"
+                            + "It can only be played in the broadcaster's own app, so ZAA can't play it.\n"
+                            + "This isn't a problem with your internet or the app.\n\n"
+                            + "Press ▲/▼ or swipe to change channel");
+                    offerBackup("is encrypted", false);
+                }
+            });
+        });
+        return true;
     }
 
     /** Silently switches to a version of this channel that has key material (another playlist). */
