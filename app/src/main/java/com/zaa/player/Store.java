@@ -159,16 +159,16 @@ public final class Store {
     }
 
     /**
-     * Master switch for the encrypted-playback feature (default on). When off, the app behaves as
-     * if it had no key/licence support at all: no ClearKey keys, no licence servers, no key
-     * harvesting — DRM channels simply won't play (useful for testing everything else).
+     * Block DRM-protected channels up front with the 🔒 message (default on). When off, no function
+     * blocks playback: every channel is attempted and failures surface as ordinary errors. Key and
+     * licence handling are untouched — they only help playback, never block it.
      */
-    public static boolean drmEnabled(Context c) {
-        return prefs(c).getBoolean("drmEnabled", true);
+    public static boolean drmBlock(Context c) {
+        return prefs(c).getBoolean("drmBlock", true);
     }
 
-    public static void setDrmEnabled(Context c, boolean on) {
-        prefs(c).edit().putBoolean("drmEnabled", on).apply();
+    public static void setDrmBlock(Context c, boolean on) {
+        prefs(c).edit().putBoolean("drmBlock", on).apply();
     }
 
     /** Show captions automatically when a stream has them (default on). */

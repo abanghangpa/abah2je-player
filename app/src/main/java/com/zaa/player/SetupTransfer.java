@@ -64,7 +64,7 @@ public final class SetupTransfer {
         settings.put("sortAz", Store.sortAz(c));
         settings.put("resumeLast", Store.resumeLast(c));
         settings.put("pip", Store.pipEnabled(c));
-        settings.put("drmEnabled", Store.drmEnabled(c));
+        settings.put("drmBlock", Store.drmBlock(c));
         String lang = Store.audioLanguage(c);
         if (lang != null) settings.put("audioLanguage", lang);
         o.put("settings", settings);
@@ -126,7 +126,7 @@ public final class SetupTransfer {
             if (st.has("sortAz")) Store.setSortAz(c, st.getBoolean("sortAz"));
             if (st.has("resumeLast")) Store.setResumeLast(c, st.getBoolean("resumeLast"));
             if (st.has("pip")) Store.setPipEnabled(c, st.getBoolean("pip"));
-            if (st.has("drmEnabled")) Store.setDrmEnabled(c, st.getBoolean("drmEnabled"));
+            if (st.has("drmBlock")) Store.setDrmBlock(c, st.getBoolean("drmBlock"));
             if (st.has("audioLanguage")) Store.setAudioLanguage(c, st.getString("audioLanguage"));
         }
         if (Store.current(c) == null && !Store.sources(c).isEmpty()) {
