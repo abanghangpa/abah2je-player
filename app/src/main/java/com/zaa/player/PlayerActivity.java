@@ -137,6 +137,7 @@ public class PlayerActivity extends Activity {
     private boolean backupOffered;
     /** Links already tried for the current channel (other copies of the same channel). */
     private final java.util.Set<String> triedLinks = new java.util.HashSet<>();
+    private final java.util.Set<String> refreshTried = new java.util.HashSet<>();
     private boolean keepTried;
     /** When a channel was swapped for another copy: copy -> the channel you originally picked. */
     private final Map<Channel, Channel> originals = new java.util.IdentityHashMap<>();
@@ -663,6 +664,7 @@ public class PlayerActivity extends Activity {
     }
 
     private void showDrmMessage(Channel c) {
+        if (tryKeyedAlternative()) return; // a version with keys may exist in another playlist
         showError("🔒 \"" + c.name + "\" is encrypted (DRM)\n\n"
                 + "It can only be played in the broadcaster's own app, so ZAA can't play it.\n"
                 + "This isn't a problem with your internet or the app.\n\nPress ▲/▼ or swipe to change channel");
@@ -736,6 +738,8 @@ public class PlayerActivity extends Activity {
         if (isDrmError(e)) {
             Channel c = list.get(index);
             if (MainActivity.hasLicence(c, PlaybackQueue.sourceFor(c))) {
+                if (tryKeyedAlternative()) return;   // another playlist may have fresher keys
+                if (refreshSourceAndRetry(c)) return; // or the keys rotated: re-download and retry
                 showError("🔒 Couldn't decrypt this channel\n" + e.getErrorCodeName()
                         + "\n\nCheck the licence details or key from your provider (playlist settings), "
                         + "or that your subscription covers this channel.\n\nPress ▲/▼ to change channel");
@@ -793,6 +797,7 @@ public class PlayerActivity extends Activity {
                 }
                 if (probe == StreamProbe.PROTECTED) {
                     if (MainActivity.hasLicence(failing, PlaybackQueue.sourceFor(failing))) {
+                        if (tryKeyedAlternative()) return;
                         showError("🔒 Couldn't get a licence for this channel\n\nCheck the licence details "
                                 + "from your provider, or that your subscription covers it.\n\nPress ▲/▼ to change channel");
                         return;
@@ -1009,6 +1014,67 @@ public class PlayerActivity extends Activity {
             return true;
         }
         return false;
+    }
+
+    /** Silently switches to a version of this channel that has key material (another playlist). */
+    private boolean tryKeyedAlternative() {
+        Channel cur = list.get(index);
+        List<Channel> pool = PlaybackQueue.versionsIndex != null
+                ? PlaybackQueue.versionsIndex.get(cur.baseName())
+                : (PlaybackQueue.allChannels != null ? PlaybackQueue.allChannels : list);
+        for (Channel alt : ChannelMatch.alternatives(cur, pool)) {
+            if (triedLinks.contains(Dedupe.urlKey(alt))) continue;
+            if (!MainActivity.hasLicence(alt, PlaybackQueue.sourceFor(alt))) continue;
+            Source s = PlaybackQueue.sourceFor(alt);
+            Toast.makeText(this, "Trying the version with keys"
+                    + (s != null && !s.name.isEmpty() ? " from " + s.name : "") + "…",
+                    Toast.LENGTH_SHORT).show();
+            triedLinks.add(Dedupe.urlKey(cur));
+            triedLinks.add(Dedupe.urlKey(alt));
+            keepTried = true;
+            originals.put(alt, originalOf(cur));
+            playAlternative(alt);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * The keys may have rotated: re-download the channel's playlist (fresh keys land in the
+     * cache too), swap in the re-parsed channel and try again — once per link per session.
+     */
+    private boolean refreshSourceAndRetry(Channel c) {
+        final Source s = PlaybackQueue.sourceFor(c);
+        if (s == null || !refreshTried.add(c.url)) return false;
+        showError("🔒 Couldn't decrypt \"" + c.name + "\" — the keys may have changed.\n\n"
+                + "Updating the playlist and retrying…");
+        netExec.execute(() -> {
+            Channel updated = null;
+            try {
+                for (Channel x : ChannelLoader.load(getApplicationContext(), s, true)) {
+                    if (x.url.equals(c.url)) {
+                        updated = x;
+                        break;
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            final Channel fresh = updated;
+            handler.post(() -> {
+                if (player == null || index >= list.size()) return;
+                if (!list.get(index).url.equals(c.url)) return; // user moved on
+                if (fresh == null) {
+                    showError("🔒 Couldn't decrypt \"" + c.name + "\"\n\nCouldn't update the playlist "
+                            + "to check for new keys — use Refresh in the channel list.\n\n"
+                            + "Press ▲/▼ to change channel");
+                    return;
+                }
+                originals.put(fresh, originalOf(c));
+                list.set(index, fresh);
+                startChannel(usingHls);
+            });
+        });
+        return true;
     }
 
     private void playAlternative(Channel alt) {
