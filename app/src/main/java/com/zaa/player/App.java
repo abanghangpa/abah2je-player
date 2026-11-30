@@ -19,6 +19,7 @@ public class App extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        AppLog.init(this);
         final Thread.UncaughtExceptionHandler original = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
             try {
@@ -33,6 +34,7 @@ public class App extends Application {
                 pw.println();
                 error.printStackTrace(pw);
                 pw.flush();
+                AppLog.e("crash", error.getClass().getSimpleName() + ": " + error.getMessage());
                 try (FileWriter w = new FileWriter(new File(getFilesDir(), CRASH_FILE))) {
                     w.write(sw.toString());
                 }

@@ -426,10 +426,16 @@ public class MainActivity extends Activity {
             exec.execute(() -> {
                 List<Channel> list = null;
                 Throwable err = null;
+                long t0 = System.currentTimeMillis();
                 try {
                     list = ChannelLoader.load(getApplicationContext(), s, refresh);
+                    AppLog.i("playlist", nameOf(s) + ": " + list.size() + " channels "
+                            + (refresh || !hadCache ? "downloaded" : "from saved copy") + " in "
+                            + (System.currentTimeMillis() - t0) + " ms");
                 } catch (Throwable e) {
                     err = e;
+                    AppLog.e("playlist", nameOf(s) + " couldn't load: " + e.getClass().getSimpleName()
+                            + " " + e.getMessage());
                 }
                 final List<Channel> result = list;
                 final Throwable error = err;
@@ -567,7 +573,12 @@ public class MainActivity extends Activity {
             in.online = st.online();
             in.protectedOnes = st.protectedOnes();
             final int ver = StatusStore.versionIfLoaded();
+            long b0 = System.currentTimeMillis();
             final Library built = Library.build(in);
+            AppLog.i("library", built.all.size() + " channels ready in " + (System.currentTimeMillis() - b0)
+                    + " ms (" + built.offlineList.size() + " offline, " + built.onlineSet.size() + " online, "
+                    + built.protectedSet.size() + " DRM, " + built.endedCount + " ended, "
+                    + built.hiddenCount + " hidden, " + built.lockedCount + " locked)");
             runOnUiThread(() -> {
                 if (isFinishing() || token != modelToken) return;
                 building = false;
@@ -830,6 +841,8 @@ public class MainActivity extends Activity {
                 done.await();
                 st.save(); // one save per round
                 final int n = backOnline.get();
+                AppLog.i("recheck", (lane == eventLane ? "live events" : "channels") + ": checked "
+                        + batch.size() + ", back online " + n);
                 runOnUiThread(() -> {
                     if (isFinishing()) return;
                     rebuildGroups();
@@ -912,6 +925,7 @@ public class MainActivity extends Activity {
                     fails++;
                     // a run of failures may mean *our* internet dropped: don't blame the channels
                     if (!NetCheck.hasNetwork(app) || (fails % 10 == 0 && !NetCheck.hasInternet(app))) {
+                        AppLog.w("sweep", "paused: this device has no internet");
                         sweepQueue.offerFirst(c);
                         sweeping.set(false);
                         break;
@@ -928,6 +942,7 @@ public class MainActivity extends Activity {
         } finally {
             if (gen == sweepGen.get() && sweepWorkersLeft.decrementAndGet() == 0) {
                 sweeping.set(false);
+                AppLog.i("sweep", "round finished: " + sweptNow.get() + " checked so far");
                 st.save();
                 runOnUiThread(() -> {
                     if (isFinishing()) return;
@@ -1310,6 +1325,7 @@ public class MainActivity extends Activity {
                         try {
                             SetupTransfer.send(app, a, c);
                             msg = "Setup sent to the TV ✓";
+                            AppLog.i("setup", "sent to TV");
                         } catch (Exception e) {
                             msg = "Couldn't send: " + (e.getMessage() != null ? e.getMessage()
                                     : "is the TV on the same Wi-Fi and showing the code?");
@@ -1361,6 +1377,7 @@ public class MainActivity extends Activity {
         receiveDialog = null;
         try {
             String summary = SetupTransfer.importSetup(this, json);
+            AppLog.i("setup", "received: " + summary);
             Dedupe.neverMerge = Store.neverMerge(this);
             sortAz = Store.sortAz(this);
             updateSortButton();
@@ -1402,6 +1419,58 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             Toast.makeText(this, "No file picker on this device. Use \"Receive from a phone\" instead.",
                     Toast.LENGTH_LONG).show();
+        }
+    }
+
+    // ---------- logs ----------
+
+    private void showLogs(final boolean problemsOnly) {
+        List<String> lines = AppLog.lines(problemsOnly, 400);
+        java.util.Collections.reverse(lines); // newest first
+        TextView tv = new TextView(this);
+        tv.setTypeface(android.graphics.Typeface.MONOSPACE);
+        tv.setTextSize(11);
+        tv.setTextColor(0xFFDDE3EA);
+        tv.setTextIsSelectable(true);
+        int pad = (int) (12 * getResources().getDisplayMetrics().density);
+        tv.setPadding(pad, pad, pad, pad);
+        tv.setText(lines.isEmpty() ? (problemsOnly ? "No problems recorded." : "Nothing logged yet.")
+                : android.text.TextUtils.join("\n", lines));
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(tv);
+        new AlertDialog.Builder(this)
+                .setTitle(problemsOnly ? "Logs: problems only (newest first)" : "Logs (newest first)")
+                .setView(sv)
+                .setPositiveButton("Share", (d, w) -> shareLogs())
+                .setNeutralButton(problemsOnly ? "Show all" : "Problems only", (d, w) -> showLogs(!problemsOnly))
+                .setNegativeButton("Clear", (d, w) -> new AlertDialog.Builder(this)
+                        .setMessage("Clear the log?")
+                        .setPositiveButton("Clear", (d2, w2) -> AppLog.clear())
+                        .setNegativeButton("Cancel", null).show())
+                .show();
+    }
+
+    private void shareLogs() {
+        try {
+            List<String> lines = AppLog.lines(false, 20000);
+            File dir = new File(getCacheDir(), "shared");
+            dir.mkdirs();
+            File f = new File(dir, "ZAA-log.txt");
+            try (java.io.FileWriter w = new java.io.FileWriter(f)) {
+                w.write("ZAA log · " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL
+                        + " · Android " + android.os.Build.VERSION.RELEASE + "\n"
+                        + "(links are shortened: no logins, passwords or tokens)\n\n");
+                for (String l : lines) w.write(l + "\n");
+            }
+            android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".files", f);
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.putExtra(Intent.EXTRA_SUBJECT, "ZAA log");
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(send, "Share log"));
+        } catch (Exception e) {
+            Toast.makeText(this, "Couldn't share the log: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -1485,7 +1554,8 @@ public class MainActivity extends Activity {
                 (resume ? "✓ " : "✗ ") + "Open the last channel when the app starts",
                 "🔒 PIN lock…",
                 "📲 Share setup (phone ↔ TV, backup)…",
-                (pip ? "✓ " : "✗ ") + "Picture-in-picture on phone (keep watching in a small window)"};
+                (pip ? "✓ " : "✗ ") + "Picture-in-picture on phone (keep watching in a small window)",
+                "📝 Logs (see / share what happened)…"};
         new AlertDialog.Builder(this)
                 .setTitle("Settings")
                 .setItems(items, (d, which) -> {
@@ -1523,6 +1593,9 @@ public class MainActivity extends Activity {
                         case 13:
                             Store.setPipEnabled(this, !pip);
                             break;
+                        case 14:
+                            showLogs(false);
+                            return;
                         default: {
                             final android.content.Context app = getApplicationContext();
                             stopSweep();

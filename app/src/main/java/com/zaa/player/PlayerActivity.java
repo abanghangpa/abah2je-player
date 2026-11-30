@@ -140,6 +140,8 @@ public class PlayerActivity extends Activity {
     private final java.util.Set<String> refreshTried = new java.util.HashSet<>();
     private final java.util.Set<String> upstreamTried = new java.util.HashSet<>();
     private boolean keepTried;
+    private long startRequestedAt;
+    private boolean hasBeenReadyLogged;
     /** When a channel was swapped for another copy: copy -> the channel you originally picked. */
     private final Map<Channel, Channel> originals = new java.util.IdentityHashMap<>();
 
@@ -360,6 +362,7 @@ public class PlayerActivity extends Activity {
         releasePlayer();
         restoreDisplayMode();
         saveMobileBytes();
+        if (bytesTotal.get() > 0) AppLog.i("data", "player closed: " + formatBytes(bytesTotal.get()) + " used this session");
         final StatusStore st = StatusStore.get(this);
         netExec.execute(st::save);
     }
@@ -460,6 +463,12 @@ public class PlayerActivity extends Activity {
                 hasBeenReady = true;
                 error.setVisibility(View.GONE);
                 Channel playing = list.get(index);
+                if (!hasBeenReadyLogged) {
+                    hasBeenReadyLogged = true;
+                    Format vf = player != null ? player.getVideoFormat() : null;
+                    AppLog.i("play", "started in " + (System.currentTimeMillis() - startRequestedAt) + " ms"
+                            + (vf != null && vf.height > 0 ? " · " + vf.width + "x" + vf.height : ""));
+                }
                 StatusStore.get(PlayerActivity.this).setOnline(playing);
                 Channel orig = originalOf(playing);
                 Store.addRecent(PlayerActivity.this, keyOf(orig));
@@ -467,6 +476,7 @@ public class PlayerActivity extends Activity {
                 Store.rememberCopy(PlayerActivity.this, keyOf(orig), playing == orig ? null : playing.url);
                 warmUpNeighbours();
             } else if (state == Player.STATE_BUFFERING && hasBeenReady) {
+                AppLog.w("play", "buffering (" + Math.round(player.getTotalBufferedDuration() / 1000f) + "s left in buffer)");
                 onRebuffer();
             }
         }
@@ -478,6 +488,10 @@ public class PlayerActivity extends Activity {
 
         @Override
         public void onPlayerError(PlaybackException e) {
+            Channel c = list.get(index);
+            AppLog.e("play", c.name + ": " + e.getErrorCodeName()
+                    + (e.getCause() != null ? " · " + e.getCause().getClass().getSimpleName() + ": "
+                    + AppLog.safe(String.valueOf(e.getCause().getMessage())) : ""));
             handleError(e);
         }
 
@@ -527,7 +541,13 @@ public class PlayerActivity extends Activity {
             }
         }
         usingHls = asHls;
+        startRequestedAt = System.currentTimeMillis();
+        Source src = PlaybackQueue.sourceFor(c);
+        AppLog.i("play", "▶ " + c.name + (src != null && !src.name.isEmpty() ? " · " + src.name : "")
+                + " · " + AppLog.safe(c.url) + (asHls ? " (as HLS)" : "")
+                + " · buffer " + BufferMode.NAMES[bufferMode] + " · " + QualityCap.NAMES[qualityCap]);
         if (isKnownProtected(c)) {
+            AppLog.w("play", c.name + ": DRM-protected, not played");
             // don't even try: it only plays in the broadcaster's own app
             player.stop();
             showDrmMessage(c);
@@ -758,6 +778,7 @@ public class PlayerActivity extends Activity {
         // #3 decoder trouble: rebuild the player with software decoders and try again
         if (isDecoderError(e) && !softwareDecoders) {
             softwareDecoders = true;
+            AppLog.w("play", "switching to backup decoder");
             Toast.makeText(this, "Switching to backup video decoder…", Toast.LENGTH_SHORT).show();
             releasePlayer();
             createPlayer();
@@ -768,11 +789,13 @@ public class PlayerActivity extends Activity {
         if (!triedHls && !usingHls && !looksHls(c.url)
                 && e.errorCode != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
             triedHls = true;
+            AppLog.w("play", "retrying as HLS");
             startChannel(true);
             return;
         }
         if (retries < MAX_RETRIES) {
             retries++;
+            AppLog.w("play", "reconnecting " + retries + "/" + MAX_RETRIES);
             showError("Reconnecting… (" + retries + "/" + MAX_RETRIES + ")");
             final boolean hls = usingHls;
             final int forIndex = index;
@@ -809,6 +832,7 @@ public class PlayerActivity extends Activity {
                     return;
                 }
                 StatusStore.get(this).setOffline(list.get(index));
+                AppLog.e("play", list.get(index).name + ": marked offline (internet OK, channel failing)");
                 if (tryAnotherCopy()) return; // same channel from another link/playlist
                 showError("Can't play this channel (moved to Offline)\n" + codeName
                         + "\nYour internet is working, so the problem is on the channel's side."
@@ -854,6 +878,7 @@ public class PlayerActivity extends Activity {
         int size = list.size();
         index = ((index + delta) % size + size) % size;
         resetForNewChannel();
+        hasBeenReadyLogged = false;
         showInfo(); // name appears instantly...
         handler.removeCallbacks(startPending);
         handler.postDelayed(startPending, ZAP_DELAY_MS); // ...stream starts once you stop pressing
@@ -861,6 +886,7 @@ public class PlayerActivity extends Activity {
 
     private void playNow(int newIndex) {
         index = newIndex;
+        hasBeenReadyLogged = false;
         resetForNewChannel();
         handler.removeCallbacks(startPending);
         startChannel(false);
@@ -1007,6 +1033,7 @@ public class PlayerActivity extends Activity {
             if (triedLinks.contains(Dedupe.urlKey(copy))) continue;
             triedLinks.add(Dedupe.urlKey(copy));
             Source s = PlaybackQueue.sourceFor(copy);
+            AppLog.w("play", "switching to another copy" + (s != null ? " from " + s.name : "") + ": " + AppLog.safe(copy.url));
             Toast.makeText(this, "This link isn't working, trying another copy"
                     + (s != null && !s.name.isEmpty() ? " from " + s.name : "") + "…", Toast.LENGTH_SHORT).show();
             originals.put(copy, originalOf(cur));
@@ -1140,6 +1167,7 @@ public class PlayerActivity extends Activity {
             WindowManager.LayoutParams lp = getWindow().getAttributes();
             lp.preferredDisplayModeId = pick;
             getWindow().setAttributes(lp);
+            AppLog.i("display", "frame rate " + fpsText(fps) + " fps: switching TV refresh rate");
             for (Display.Mode m : supported) {
                 if (m.getModeId() == pick) {
                     Toast.makeText(this, String.format(Locale.US, "TV set to %.0fHz for smooth %s fps",
@@ -1188,6 +1216,7 @@ public class PlayerActivity extends Activity {
             }
         }
         if (lower > 0) {
+            AppLog.w("play", "device dropping frames at " + curH + "p: lowering to " + lower + "p");
             player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                     .setMaxVideoSize(Integer.MAX_VALUE, lower).build());
             Toast.makeText(this, "This device is struggling with " + curH + "p, switched to " + lower + "p",
@@ -1444,6 +1473,7 @@ public class PlayerActivity extends Activity {
     }
 
     private void waitForNetwork() {
+        AppLog.w("network", "no internet on this device: waiting");
         waitingForNetwork = true;
         netCheckToken++;
         retries = 0;
@@ -1454,6 +1484,7 @@ public class PlayerActivity extends Activity {
     }
 
     private void resumeAfterNetwork() {
+        AppLog.i("network", "internet back: resuming");
         waitingForNetwork = false;
         netCheckToken++;
         retries = 0;
