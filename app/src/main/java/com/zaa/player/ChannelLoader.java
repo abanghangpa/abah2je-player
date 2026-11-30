@@ -35,7 +35,7 @@ public final class ChannelLoader {
         if (!refresh) {
             List<Channel> cached = ChannelCache.read(cache);
             if (cached != null && !cached.isEmpty()) {
-                KeyStore.apply(keyFile(ctx), cached); // keys harvested from upstreams earlier
+                if (Store.drmEnabled(ctx)) KeyStore.apply(keyFile(ctx), cached); // harvested keys
                 return cached;
             }
         }
@@ -50,7 +50,7 @@ public final class ChannelLoader {
             }
         }
         if (list.isEmpty()) throw new IOException("No channels found in this playlist");
-        KeyStore.apply(keyFile(ctx), list); // keys harvested from upstreams earlier
+        if (Store.drmEnabled(ctx)) KeyStore.apply(keyFile(ctx), list); // harvested keys
         try {
             ChannelCache.write(cache, list);
         } catch (IOException ignored) {
@@ -67,6 +67,7 @@ public final class ChannelLoader {
      * fetch that upstream list and take over its key material for this channel.
      */
     static boolean harvestKeys(Context ctx, Source s, Channel target) {
+        if (!Store.drmEnabled(ctx)) return false; // feature off: no key harvesting
         try {
             String companion = Upstreams.companionUrl(s.url);
             String text = readSmall(ctx, companion, s.userAgent);

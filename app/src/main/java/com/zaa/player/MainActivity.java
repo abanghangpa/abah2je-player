@@ -560,6 +560,7 @@ public class MainActivity extends Activity {
         recentSnapshot = new ArrayList<>(in.recent);
         final android.content.Context app = getApplicationContext();
         in.hideDuplicates = Store.hideDuplicates(this);
+        in.drmEnabled = Store.drmEnabled(this);
         final int token = ++modelToken;
         building = true;
         progress.setVisibility(View.VISIBLE);
@@ -830,7 +831,7 @@ public class MainActivity extends Activity {
                     lane.execute(() -> {
                         try {
                             int r = StreamProbe.check(c.url, StreamHeaders.forChannel(c, s != null ? s.userAgent : null));
-                            if (r == StreamProbe.PROTECTED && hasLicence(c, s)) r = StreamProbe.ONLINE;
+                            if (r == StreamProbe.PROTECTED && hasLicence(this, c, s)) r = StreamProbe.ONLINE;
                             st.setResult(c, r); // offline again just records when we checked
                             if (r == StreamProbe.ONLINE) backOnline.incrementAndGet();
                         } finally {
@@ -894,7 +895,8 @@ public class MainActivity extends Activity {
     }
 
     /** A licence server or key was provided (in the playlist or the playlist settings): it can play. */
-    static boolean hasLicence(Channel c, Source s) {
+    static boolean hasLicence(android.content.Context ctx, Channel c, Source s) {
+        if (!Store.drmEnabled(ctx)) return false; // feature off: nothing is licensed
         return c.licenseServer() != null
                 || c.inlineKey() != null
                 || c.hlsKey != null
@@ -917,7 +919,7 @@ public class MainActivity extends Activity {
                 long start = System.currentTimeMillis();
                 Source s = sourcesById.get(lib.sourceIdOf.get(c));
                 int r = StreamProbe.check(c.url, StreamHeaders.forChannel(c, s != null ? s.userAgent : null));
-                if (r == StreamProbe.PROTECTED && hasLicence(c, s)) r = StreamProbe.ONLINE; // licensed DRM plays
+                if (r == StreamProbe.PROTECTED && hasLicence(this, c, s)) r = StreamProbe.ONLINE; // licensed DRM plays
                 if (r != StreamProbe.OFFLINE) {
                     fails = 0;
                     st.setResult(c, r); // online, or encrypted (DRM)
@@ -1540,6 +1542,7 @@ public class MainActivity extends Activity {
         final boolean level = Store.levelVolume(this);
         final boolean cc = Store.captionsOn(this);
         final boolean dup = Store.hideDuplicates(this);
+        final boolean drm = Store.drmEnabled(this);
         String[] items = {
                 "Quality: " + QualityCap.NAMES[Store.qualityCap(this)],
                 "Buffer: " + BufferMode.NAMES[Store.bufferMode(this)],
@@ -1555,6 +1558,7 @@ public class MainActivity extends Activity {
                 "🔒 PIN lock…",
                 "📲 Share setup (phone ↔ TV, backup)…",
                 (pip ? "✓ " : "✗ ") + "Picture-in-picture on phone (keep watching in a small window)",
+                (drm ? "✓ " : "✗ ") + "Play DRM-protected channels (keys & licence servers)",
                 "📝 Logs (see / share what happened)…"};
         new AlertDialog.Builder(this)
                 .setTitle("Settings")
@@ -1593,7 +1597,23 @@ public class MainActivity extends Activity {
                         case 13:
                             Store.setPipEnabled(this, !pip);
                             break;
-                        case 14:
+                        case 14: {
+                            Store.setDrmEnabled(this, !drm);
+                            // saved results were judged with the old setting: re-check everything
+                            final android.content.Context app2 = getApplicationContext();
+                            stopSweep();
+                            modelExec.execute(() -> {
+                                StatusStore.get(app2).clearOnline();
+                                StatusStore.get(app2).save();
+                            });
+                            sweptNow.set(0);
+                            rebuildGroups();
+                            Toast.makeText(this, drm
+                                    ? "DRM playback is off: encrypted channels won't play"
+                                    : "DRM playback is on", Toast.LENGTH_SHORT).show();
+                            break;
+                        }
+                        case 15:
                             showLogs(false);
                             return;
                         default: {

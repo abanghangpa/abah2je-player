@@ -51,6 +51,8 @@ public final class Library {
         public Set<String> licensedSources = new HashSet<>();
         public boolean sortAz;
         public boolean hideDuplicates = true;
+        /** Master switch for the encrypted-playback feature (Store.drmEnabled). */
+        public boolean drmEnabled = true;
         /** Sidebar keys (playlist / list / group) the user hid: their channels are left out entirely. */
         public Set<String> hidden = new HashSet<>();
         /** PIN-locked sidebar keys; their channels stay out of everything until unlocked. */
@@ -110,9 +112,11 @@ public final class Library {
         lib.offlineInfo = in.offlineInfo;
         // Lists that strip key lines may link the same streams as lists that keep them: share
         // the key material between same-link copies before anything else looks at the channels
-        List<Channel> every = new ArrayList<>();
-        for (List<Channel> l : in.channels.values()) every.addAll(l);
-        Dedupe.shareKeys(every);
+        if (in.drmEnabled) {
+            List<Channel> every = new ArrayList<>();
+            for (List<Channel> l : in.channels.values()) every.addAll(l);
+            Dedupe.shareKeys(every);
+        }
         Map<String, List<Channel>> visible = new HashMap<>();
         for (String sid : in.sourceIds) {
             List<Channel> l = in.channels.get(sid);
@@ -170,7 +174,8 @@ public final class Library {
             } else {
                 Integer p0 = in.protectedOnes.get(k);
                 Integer h0 = in.online.get(k);
-                boolean licensed = c.licenseServer() != null || in.licensedSources.contains(lib.sourceIdOf.get(c));
+                boolean licensed = in.drmEnabled
+                        && (c.licenseServer() != null || in.licensedSources.contains(lib.sourceIdOf.get(c)));
                 if (!licensed && (c.drm || (p0 != null && p0 == c.url.hashCode()))) {
                     lib.protectedSet.add(c);
                     lib.checkedCount++;

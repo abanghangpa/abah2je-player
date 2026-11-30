@@ -158,6 +158,19 @@ public final class Store {
         prefs(c).edit().putInt("qualityCap", QualityCap.clamp(cap)).apply();
     }
 
+    /**
+     * Master switch for the encrypted-playback feature (default on). When off, the app behaves as
+     * if it had no key/licence support at all: no ClearKey keys, no licence servers, no key
+     * harvesting — DRM channels simply won't play (useful for testing everything else).
+     */
+    public static boolean drmEnabled(Context c) {
+        return prefs(c).getBoolean("drmEnabled", true);
+    }
+
+    public static void setDrmEnabled(Context c, boolean on) {
+        prefs(c).edit().putBoolean("drmEnabled", on).apply();
+    }
+
     /** Show captions automatically when a stream has them (default on). */
     public static boolean captionsOn(Context c) {
         return prefs(c).getBoolean("captionsOn", true);

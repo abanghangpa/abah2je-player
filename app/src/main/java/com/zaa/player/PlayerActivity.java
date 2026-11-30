@@ -579,8 +579,12 @@ public class PlayerActivity extends Activity {
         OkHttpDataSource.Factory http = new OkHttpDataSource.Factory(httpClient()).setUserAgent(ua)
                 .setTransferListener(meter); // counts every byte downloaded (data meter)
         if (!headers.isEmpty()) http.setDefaultRequestProperties(headers);
-        DataSource.Factory dataSource = StreamKeys.wrap(
-                new DefaultDataSource.Factory(this, http), c.hlsKey);
+        // The encrypted-playback feature may be toggled off (Settings): no keys, no licences then
+        final boolean drmOn = Store.drmEnabled(this);
+        // StreamKeys also serves data: keys and adds the channel list's #EXT-X-KEY to playlists
+        DataSource.Factory dataSource = drmOn
+                ? StreamKeys.wrap(new DefaultDataSource.Factory(this, http), c.hlsKey)
+                : new DefaultDataSource.Factory(this, http);
 
         MediaItem.Builder item = new MediaItem.Builder().setUri(c.url);
         if (asHls) item.setMimeType(MimeTypes.APPLICATION_M3U8);
@@ -591,12 +595,14 @@ public class PlayerActivity extends Activity {
         }
         // Licensed DRM: the provider's licence server issues the keys (as in their own apps);
         // a key written straight into the playlist is used directly instead
-        MediaItem.DrmConfiguration drmConfig = drmConfigFor(c);
-        if (drmConfig != null) item.setDrmConfiguration(drmConfig);
-        MediaSource media = new DefaultMediaSourceFactory(dataSource)
-                .setDrmSessionManagerProvider(drmSessionManagerProvider(c, http))
-                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(BufferMode.segmentRetries(bufferMode)))
-                .createMediaSource(item.build());
+        DefaultMediaSourceFactory mediaFactory = new DefaultMediaSourceFactory(dataSource)
+                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(BufferMode.segmentRetries(bufferMode)));
+        if (drmOn) {
+            MediaItem.DrmConfiguration drmConfig = drmConfigFor(c);
+            if (drmConfig != null) item.setDrmConfiguration(drmConfig);
+            mediaFactory.setDrmSessionManagerProvider(drmSessionManagerProvider(c, http));
+        }
+        MediaSource media = mediaFactory.createMediaSource(item.build());
 
         player.setMediaSource(media);
         player.prepare();
@@ -609,7 +615,7 @@ public class PlayerActivity extends Activity {
     }
 
     private boolean isKnownProtected(Channel c) {
-        if (MainActivity.hasLicence(c, PlaybackQueue.sourceFor(c))) return false; // licensed: play it
+        if (MainActivity.hasLicence(this, c, PlaybackQueue.sourceFor(c))) return false; // licensed: play it
         if (c.drm) return true;
         StatusStore.Entry e = c.key == null ? null : StatusStore.get(this).entry(c.key);
         return e != null && e.state == StatusStore.PROTECTED && e.urlHash == c.url.hashCode();
@@ -759,7 +765,7 @@ public class PlayerActivity extends Activity {
         if (waitingForNetwork) return;
         if (isDrmError(e)) {
             Channel c = list.get(index);
-            if (MainActivity.hasLicence(c, PlaybackQueue.sourceFor(c))) {
+            if (MainActivity.hasLicence(this, c, PlaybackQueue.sourceFor(c))) {
                 if (tryKeyedAlternative()) return;   // another playlist may have fresher keys
                 if (refreshSourceAndRetry(c)) return; // or the keys rotated: re-download and retry
                 showError("🔒 Couldn't decrypt this channel\n" + e.getErrorCodeName()
@@ -821,7 +827,7 @@ public class PlayerActivity extends Activity {
                     return;
                 }
                 if (probe == StreamProbe.PROTECTED) {
-                    if (MainActivity.hasLicence(failing, PlaybackQueue.sourceFor(failing))) {
+                    if (MainActivity.hasLicence(this, failing, PlaybackQueue.sourceFor(failing))) {
                         if (tryKeyedAlternative()) return;
                         showError("🔒 Couldn't get a licence for this channel\n\nCheck the licence details "
                                 + "from your provider, or that your subscription covers it.\n\nPress ▲/▼ to change channel");
@@ -1050,6 +1056,7 @@ public class PlayerActivity extends Activity {
      * playlist the channel came from: fetch that list and take over its keys — automatically.
      */
     private boolean tryUpstreamKeys(Channel c) {
+        if (!Store.drmEnabled(this)) return false; // feature off: no key harvesting
         final Source s = PlaybackQueue.sourceFor(c);
         if (s == null || !upstreamTried.add(c.url)) return false;
         showError("🔒 \"" + c.name + "\" is encrypted and this list carries no keys.\n\n"
@@ -1080,7 +1087,7 @@ public class PlayerActivity extends Activity {
                 : (PlaybackQueue.allChannels != null ? PlaybackQueue.allChannels : list);
         for (Channel alt : ChannelMatch.alternatives(cur, pool)) {
             if (triedLinks.contains(Dedupe.urlKey(alt))) continue;
-            if (!MainActivity.hasLicence(alt, PlaybackQueue.sourceFor(alt))) continue;
+            if (!MainActivity.hasLicence(this, alt, PlaybackQueue.sourceFor(alt))) continue;
             Source s = PlaybackQueue.sourceFor(alt);
             Toast.makeText(this, "Trying the version with keys"
                     + (s != null && !s.name.isEmpty() ? " from " + s.name : "") + "…",
