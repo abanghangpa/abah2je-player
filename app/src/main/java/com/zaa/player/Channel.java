@@ -25,13 +25,13 @@ public final class Channel {
     /** Extra HTTP headers the stream needs (User-Agent, Referer, Origin, Cookie, ...). Never null. */
     public final Map<String, String> headers;
     /** The playlist says this stream needs a DRM licence. */
-    public final boolean drm;
+    public boolean drm;
     /** DRM system from the playlist ("widevine", "playready", "clearkey") or null. */
-    public final String drmType;
+    public String drmType;
     /** Licence info from the playlist: a licence-server address (optionally "|headers"), or null. */
-    public final String drmLicense;
+    public String drmLicense;
     /** #EXT-X-KEY attributes from the channel list ("METHOD=AES-128,URI=\"…\""), or null. */
-    public final String hlsKey;
+    public String hlsKey;
 
     /** "sourceId|name": identifies the channel for favourites, offline status and quality. Set on load. */
     public String key;
@@ -97,8 +97,8 @@ public final class Channel {
 
     /**
      * Content key written straight into the playlist ({@code "kid:key"} or {@code "key"} in
-     * {@code #KODIPROP:inputstream.adaptive.license_key=…}), or null. Such channels play through
-     * ClearKey without a licence server — see {@link InlineClearKeyCallback}.
+     * {@code #KODIPROP:inputstream.adaptive.license_key=…}, or ClearKey JSON), or null. Such
+     * channels play through ClearKey without a licence server — see {@link InlineClearKeyCallback}.
      */
     public InlineKey inlineKey() {
         if (!inlineKeyDone) {
@@ -106,6 +106,29 @@ public final class Channel {
             inlineKeyDone = true;
         }
         return inlineKey;
+    }
+
+    /**
+     * Copies key material from another playlist's copy of the same stream. Lists that strip the
+     * key lines still link the same channels as lists that keep them (see {@link Dedupe#shareKeys}).
+     */
+    public void adoptKeysFrom(Channel other) {
+        if (other == null) return;
+        boolean changed = false;
+        if (drmLicense == null && other.drmLicense != null) {
+            drmLicense = other.drmLicense;
+            drmType = other.drmType;
+            drm = true;
+            changed = true;
+        }
+        if (hlsKey == null && other.hlsKey != null) {
+            hlsKey = other.hlsKey;
+            changed = true;
+        }
+        if (changed) {
+            inlineKey = null;
+            inlineKeyDone = false;
+        }
     }
 
     /**
