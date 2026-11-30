@@ -2,32 +2,67 @@ package com.zaa.player;
 
 import android.util.Base64;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 /**
- * A content key written straight into the playlist, e.g.
+ * Content keys written straight into the playlist, e.g.
  * {@code #KODIPROP:inputstream.adaptive.license_key=<hex kid>:<hex key>} or just the key itself,
- * instead of a licence-server address. Such channels play through ClearKey without any network
- * call — see {@link InlineClearKeyCallback}.
+ * or the ClearKey JSON form
+ * {@code {"keys":[{"kty":"oct","k":"…","kid":"…"}],"type":"temporary"}} (several keys allowed).
+ * Such channels play through ClearKey without any licence server — see
+ * {@link InlineClearKeyCallback}.
  */
 public final class InlineKey {
 
-    /** Key id (16 bytes), or null when the playlist only wrote the key. */
+    private static final Pattern KEY_OBJ = Pattern.compile("\\{([^{}]*)\\}");
+    private static final Pattern KID_FIELD = Pattern.compile("\"kid\"\\s*:\\s*\"([^\"]+)\"");
+    private static final Pattern K_FIELD = Pattern.compile("\"k\"\\s*:\\s*\"([^\"]+)\"");
+
+    /** Key ids and keys, in pairs; a null id means the key answers any id. */
+    private final byte[][] kids;
+    private final byte[][] keys;
+
+    /** First key id, or null when the playlist gave a bare key. */
     public final byte[] kid;
-    /** The content key (16 or 32 bytes). */
+    /** First key. */
     public final byte[] key;
 
-    InlineKey(byte[] kid, byte[] key) {
-        this.kid = kid;
-        this.key = key;
+    private InlineKey(byte[][] kids, byte[][] keys) {
+        this.kids = kids;
+        this.keys = keys;
+        this.kid = kids.length > 0 ? kids[0] : null;
+        this.key = keys.length > 0 ? keys[0] : null;
+    }
+
+    /** The playlist's key for this id; a key written without an id answers any id. */
+    public byte[] keyFor(byte[] kid) {
+        for (int i = 0; i < keys.length; i++) {
+            if (kids[i] == null) return keys[i];
+            if (Arrays.equals(kids[i], kid)) return keys[i];
+        }
+        return null;
+    }
+
+    /** Key ids the playlist knows, for requests that don't name one. */
+    public List<byte[]> knownKids() {
+        List<byte[]> out = new ArrayList<>();
+        for (byte[] k : kids) if (k != null) out.add(k);
+        return out;
     }
 
     /**
-     * Reads key material from a licence field ({@code "kid:key"} or {@code "key"}), or returns
-     * null when the value is a licence-server address or not parseable as key material.
-     * Hex ("0x…", any case) and base64 / base64url spellings are accepted.
+     * Reads key material from a licence field ({@code "kid:key"}, {@code "key"} or ClearKey
+     * JSON), or returns null when the value is a licence-server address or not parseable as key
+     * material. Hex ("0x…", any case) and base64 / base64url spellings are accepted.
      */
     public static InlineKey parse(String license) {
         if (license == null) return null;
         String s = license.trim();
+        if (s.startsWith("{")) return parseJson(s);
         int bar = s.indexOf('|');
         if (bar >= 0) s = s.substring(0, bar).trim(); // "|headers" belongs to licence servers
         if (s.isEmpty() || s.startsWith("http://") || s.startsWith("https://")) return null;
@@ -44,7 +79,27 @@ public final class InlineKey {
             id = decode(kid, true);
             if (id == null) return null;
         }
-        return new InlineKey(id, k);
+        return new InlineKey(new byte[][]{id}, new byte[][]{k});
+    }
+
+    /** ClearKey JSON licence, as written by Kodi-style playlists. Spaces anywhere are fine. */
+    private static InlineKey parseJson(String s) {
+        List<byte[]> kids = new ArrayList<>(), keys = new ArrayList<>();
+        Matcher objs = KEY_OBJ.matcher(s);
+        while (objs.find()) {
+            String body = objs.group(1);
+            Matcher km = K_FIELD.matcher(body);
+            if (!km.find()) continue;
+            byte[] k = decode(km.group(1), false);
+            if (k == null) continue;
+            byte[] id = null;
+            Matcher im = KID_FIELD.matcher(body);
+            if (im.find()) id = decode(im.group(1), true);
+            kids.add(id);
+            keys.add(k);
+        }
+        return keys.isEmpty() ? null
+                : new InlineKey(kids.toArray(new byte[0][]), keys.toArray(new byte[0][]));
     }
 
     /** Hex or base64/base64url bytes: keys may be 16/32 bytes, key ids must be 16. */

@@ -9,7 +9,6 @@ import androidx.media3.exoplayer.drm.MediaDrmCallbackException;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
@@ -40,10 +39,10 @@ final class InlineClearKeyCallback implements MediaDrmCallback {
         // The request lists the key ids the stream needs: {"kids":["<b64url kid>",...],...}
         List<byte[]> kids = parseKids(new String(data, StandardCharsets.UTF_8));
         if (kids.isEmpty() && data.length == 16) kids.add(data); // raw key id request
-        if (kids.isEmpty() && inline.kid != null) kids.add(inline.kid); // trust the playlist
+        if (kids.isEmpty()) kids.addAll(inline.knownKids()); // trust the playlist
         StringBuilder keys = new StringBuilder();
         for (byte[] kid : kids) {
-            byte[] key = keyFor(kid);
+            byte[] key = inline.keyFor(kid);
             if (key == null) continue;
             if (keys.length() > 0) keys.append(',');
             keys.append("{\"kty\":\"oct\",\"kid\":\"").append(InlineKey.b64url(kid))
@@ -60,12 +59,6 @@ final class InlineClearKeyCallback implements MediaDrmCallback {
     public byte[] executeProvisionRequest(UUID uuid, ExoMediaDrm.ProvisionRequest request)
             throws MediaDrmCallbackException {
         throw failure("ClearKey needs no provisioning", null); // never called in practice
-    }
-
-    /** The playlist's key for this id; a key written without an id applies to any id. */
-    private byte[] keyFor(byte[] kid) {
-        if (inline.kid == null) return inline.key;
-        return Arrays.equals(inline.kid, kid) ? inline.key : null;
     }
 
     private static MediaDrmCallbackException failure(String message, Throwable cause) {
