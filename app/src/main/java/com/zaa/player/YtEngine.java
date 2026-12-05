@@ -22,6 +22,7 @@ import com.liskovsoft.mediaserviceinterfaces.data.MediaFormat;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo;
 import com.liskovsoft.sharedutils.prefs.GlobalPreferences;
 import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
+import com.liskovsoft.youtubeapi.videoinfo.V2.VideoInfoService;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -50,10 +51,68 @@ final class YtEngine {
         return Build.VERSION.SDK_INT >= 24;
     }
 
+    /**
+     * Sets the engine up the way MeeTube's phone app does (MobileMainApplication): without these it
+     * behaves like the TV app, picks YouTube clients whose video links need an anti-bot (PO) token,
+     * and googlevideo answers 403.
+     */
     static synchronized void init(Context c) {
         if (ready) return;
+        com.liskovsoft.sharedutils.okhttp.OkHttpManager.setPreferHttp2(true); // before its client exists
+        try { // YouTube's cookies (visitor identity) kept like a browser would
+            com.liskovsoft.youtubeapi.web.WebSession.setCookieStore(new com.liskovsoft.youtubeapi.web.CookieStore() {
+                @Override
+                public String get(String url) {
+                    return android.webkit.CookieManager.getInstance().getCookie(url);
+                }
+
+                @Override
+                public void put(String url, String setCookie) {
+                    android.webkit.CookieManager m = android.webkit.CookieManager.getInstance();
+                    m.setCookie(url, setCookie);
+                    m.flush();
+                }
+            });
+        } catch (Throwable e) {
+            AppLog.w("youtube", "engine: no WebView cookies (" + e.getClass().getSimpleName() + ")");
+        }
         GlobalPreferences.instance(c.getApplicationContext());
+        com.liskovsoft.youtubeapi.app.AppServiceIntCached.setPersistedAppInfoEnabled(true);
+        // MeeTube's phone defaults
+        VideoInfoService.setPreferNoPotClient(true); // clients whose links work without a PO token first
+        com.liskovsoft.youtubeapi.videoinfo.models.VodDelivery.setHlsEnabled(true);
+        VideoInfoService.setKidsChannelHintEnabled(true);
+        VideoInfoService.setLiveCardHintEnabled(true);
+        VideoInfoService.setEmbedRerollEnabled(true);
+        VideoInfoService.setFoldHlsChallenge(true);
+        VideoInfoService.setKeepSigRuntimeAlive(true);
+        VideoInfoService.setPreferDashManifestForLive(true);
+        VideoInfoService.setSkipLiveDashInfoWithManifest(true);
+        VideoInfoService.setWallMemoryEnabled(true);    // a client refused (403) goes last next time
+        VideoInfoService.setVodVrLateEnabled(true);
+        VideoInfoService.setPlaybackRerollEnabled(true);
+        VideoInfoService.setPlaybackKeepEnabled(true);
+        VideoInfoService.setSkipStoryboardEnrichment(true);
         ready = true;
+        new Thread(() -> { // anti-bot token generator warmed up in the background (as MeeTube does)
+            try {
+                VideoInfoService.warmUpPoTokenGate();
+            } catch (Throwable e) {
+                AppLog.w("youtube", "engine: token warm-up failed (" + e.getClass().getSimpleName() + ")");
+            }
+        }, "yt-pot-warmup").start();
+    }
+
+    /**
+     * YouTube refused this video's media (403): mark the client that answered as refused so the
+     * next ask uses another one (MeeTube's recovery walk). Blocking; call off the main thread.
+     */
+    static void markRefused(String videoId) {
+        VideoInfoService s = VideoInfoService.instance();
+        AppLog.w("youtube", "engine: " + videoId + " refused for client " + s.servedClient(videoId) + "; asking again");
+        s.anchorRouteToVideo(videoId);
+        s.markCurrentPlaybackRouteForbidden();
+        YouTubeServiceManager.instance().applyNoPlaybackFix();
     }
 
     /** Asks YouTube for a video's streams (blocking; call off the main thread). */
@@ -89,16 +148,20 @@ final class YtEngine {
      */
     static MediaSource mediaSource(Context c, MediaItemFormatInfo info, DataSource.Factory http) throws IOException {
         BandwidthMeter meter = androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(c);
-        if (info.isLive()) {
-            if (info.containsHlsUrl()) {
-                return new HlsMediaSource.Factory(http).setAllowChunklessPreparation(true)
-                        .createMediaSource(MediaItem.fromUri(info.getHlsManifestUrl()));
-            }
+        if (info.isLive()) { // DASH first for live, as MeeTube does; HLS otherwise
             if (info.containsDashUrl()) {
                 return new DashMediaSource.Factory(new DefaultDashChunkSource.Factory(http), http)
                         .createMediaSource(new MediaItem.Builder().setUri(info.getDashManifestUrl())
                                 .setMimeType(MimeTypes.APPLICATION_MPD).build());
             }
+            if (info.containsHlsUrl()) {
+                return new HlsMediaSource.Factory(http).setAllowChunklessPreparation(true)
+                        .createMediaSource(MediaItem.fromUri(info.getHlsManifestUrl()));
+            }
+        }
+        if (info.isHlsVodSelected() && info.containsHlsUrl()) { // the engine picked HLS for this video
+            AppLog.i("youtube", "engine: HLS video");
+            return new HlsMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(info.getHlsManifestUrl()));
         }
         if (info.containsDashFormats()) {
             MediaSource dash = fromGeneratedMpd(info, http);
