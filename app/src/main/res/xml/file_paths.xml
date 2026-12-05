@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="shared" path="shared/" />
+    <!-- downloaded app updates, handed to the Android installer -->
+    <external-cache-path name="updates" path="updates/" />
+    <cache-path name="updates_internal" path="updates/" />
 </paths>

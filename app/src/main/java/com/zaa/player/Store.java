@@ -189,6 +189,32 @@ public final class Store {
         prefs(c).edit().putBoolean("autoSkipIntro", on).apply();
     }
 
+    /** Look for app updates once a day on start (default on). */
+    public static boolean autoUpdateCheck(Context c) {
+        return prefs(c).getBoolean("autoUpdateCheck", true);
+    }
+
+    public static void setAutoUpdateCheck(Context c, boolean on) {
+        prefs(c).edit().putBoolean("autoUpdateCheck", on).apply();
+    }
+
+    public static long lastUpdateCheck(Context c) {
+        return prefs(c).getLong("lastUpdateCheck", 0);
+    }
+
+    public static void setLastUpdateCheck(Context c, long t) {
+        prefs(c).edit().putLong("lastUpdateCheck", t).apply();
+    }
+
+    /** Release tag the viewer chose to skip, or null. */
+    public static String skippedUpdate(Context c) {
+        return prefs(c).getString("skippedUpdate", null);
+    }
+
+    public static void setSkippedUpdate(Context c, String tag) {
+        prefs(c).edit().putString("skippedUpdate", tag).apply();
+    }
+
     /** SponsorBlock categories to skip on YouTube videos, comma-separated ("" = off). */
     public static String sponsorCategories(Context c) {
         return prefs(c).getString("sbCategories", YtExtras.DEFAULT_CATEGORIES);

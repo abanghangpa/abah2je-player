@@ -275,6 +275,12 @@ public class MainActivity extends Activity {
         } else {
             loadSources(sources, false, false);
         }
+        // once a day: is there a newer abah2jer? (a few seconds in, so the list shows first)
+        if (savedInstanceState == null) {
+            getWindow().getDecorView().postDelayed(() -> {
+                if (!isFinishing()) Updater.checkDaily(this);
+            }, 4000);
+        }
     }
 
     @Override
@@ -2272,6 +2278,10 @@ public class MainActivity extends Activity {
         android.widget.LinearLayout su = settingsSection("SETUP", false);
         settingsRow(su, 0, "Share setup (phone ↔ TV, backup)", "Send / Receive", false, this::showShareSetup);
         settingsRow(su, 0, "Logs", "See / share what happened", false, () -> showLogs(false));
+        settingsRow(su, 0, "Check for updates", "Version " + Updater.currentVersion(this), false,
+                () -> Updater.check(this, true));
+        settingsSwitch(su, "Check for updates automatically", "Once a day, when the app opens",
+                Store.autoUpdateCheck(this), on -> Store.setAutoUpdateCheck(this, on));
     }
 
     /** A section title and its rounded card; returns the card to add rows to. */
