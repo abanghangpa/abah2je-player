@@ -1,44 +1,52 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- One channel row: number, logo (or a coloured letter tile), name + playlist/group, status, quality, star -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:gravity="center_vertical"
-    android:minHeight="52dp"
+    android:minHeight="60dp"
     android:orientation="horizontal"
-    android:paddingTop="4dp"
-    android:paddingBottom="4dp"
-    android:paddingEnd="8dp">
+    android:paddingStart="6dp"
+    android:paddingTop="6dp"
+    android:paddingEnd="8dp"
+    android:paddingBottom="6dp">
 
     <TextView
         android:id="@+id/num"
         android:layout_width="34dp"
         android:layout_height="wrap_content"
         android:gravity="end"
-        android:textColor="@color/text_dim"
+        android:textColor="@color/text_faint"
         android:textSize="12sp" />
 
-    <ImageView
-        android:id="@+id/logo"
-        android:layout_width="52dp"
-        android:layout_height="32dp"
-        android:layout_marginStart="8dp"
-        android:scaleType="fitCenter" />
+    <FrameLayout
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:layout_marginStart="10dp">
 
-    <TextView
-        android:id="@+id/dot"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="6dp"
-        android:text="●"
-        android:textColor="#4CD964"
-        android:textSize="9sp"
-        android:visibility="invisible" />
+        <TextView
+            android:id="@+id/tile"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:textColor="@color/on_accent"
+            android:textSize="17sp"
+            android:textStyle="bold" />
 
-    <!-- Name gets the most room: up to 2 lines, with group/playlist underneath -->
+        <ImageView
+            android:id="@+id/logo"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/logo_bg"
+            android:importantForAccessibility="no"
+            android:padding="4dp"
+            android:scaleType="fitCenter" />
+    </FrameLayout>
+
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="6dp"
+        android:layout_marginStart="12dp"
         android:layout_weight="1"
         android:orientation="vertical">
 
@@ -49,7 +57,8 @@
             android:ellipsize="end"
             android:maxLines="2"
             android:textColor="#FFFFFF"
-            android:textSize="16sp" />
+            android:textSize="16sp"
+            android:textStyle="bold" />
 
         <TextView
             android:id="@+id/sub"
@@ -58,30 +67,37 @@
             android:ellipsize="end"
             android:singleLine="true"
             android:textColor="@color/text_dim"
-            android:textSize="12sp"
+            android:textSize="13sp"
             android:visibility="gone" />
     </LinearLayout>
+
+    <View
+        android:id="@+id/dot"
+        android:layout_width="8dp"
+        android:layout_height="8dp"
+        android:layout_marginStart="8dp"
+        android:visibility="invisible" />
 
     <TextView
         android:id="@+id/quality"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="6dp"
-        android:paddingStart="5dp"
-        android:paddingTop="1dp"
-        android:paddingEnd="5dp"
-        android:paddingBottom="1dp"
-        android:textSize="10sp"
+        android:layout_marginStart="8dp"
+        android:paddingStart="7dp"
+        android:paddingTop="3dp"
+        android:paddingEnd="7dp"
+        android:paddingBottom="3dp"
+        android:textSize="11sp"
         android:textStyle="bold"
         android:visibility="gone" />
 
-    <TextView
+    <ImageView
         android:id="@+id/star"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="4dp"
-        android:text="★"
-        android:textColor="@color/star"
-        android:textSize="16sp"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_marginStart="2dp"
+        android:contentDescription="Favourite"
+        android:focusable="false"
+        android:scaleType="center"
         android:visibility="gone" />
 </LinearLayout>

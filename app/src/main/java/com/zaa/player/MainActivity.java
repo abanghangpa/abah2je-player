@@ -146,7 +146,12 @@ public class MainActivity extends Activity {
     private long lastSweepRebuild;
     private final java.util.concurrent.atomic.AtomicInteger sweepGen = new java.util.concurrent.atomic.AtomicInteger();
     private boolean sortAz;
-    private Button sortButton;
+    private android.widget.ImageButton sortButton;
+    // redesign: bars, chips, Continue watching, header
+    private android.widget.LinearLayout rail, bottomNav, chipRow, continueRow;
+    private View chipScroll, continueBox, headerLogo, clock;
+    private TextView screenChip;
+    private final Map<String, View[]> navItems = new LinkedHashMap<>();
 
     private final GroupAdapter groupAdapter = new GroupAdapter();
     private final ChannelAdapter channelAdapter = new ChannelAdapter();
@@ -170,6 +175,16 @@ public class MainActivity extends Activity {
         drawerSlot = findViewById(R.id.drawerSlot);
         groupButton.setOnClickListener(v -> openDrawer());
         scrim.setOnClickListener(v -> closeDrawer());
+        rail = findViewById(R.id.rail);
+        bottomNav = findViewById(R.id.bottomNav);
+        chipScroll = findViewById(R.id.chipScroll);
+        chipRow = findViewById(R.id.chipRow);
+        continueBox = findViewById(R.id.continueBox);
+        continueRow = findViewById(R.id.continueRow);
+        headerLogo = findViewById(R.id.headerLogo);
+        clock = findViewById(R.id.clock);
+        screenChip = findViewById(R.id.screenChip);
+        buildBars();
         applyLayoutMode();
 
         LogoLoader.init(this);
@@ -227,6 +242,7 @@ public class MainActivity extends Activity {
                 // wait until typing pauses, then search in the background
                 handler.removeCallbacks(runFilter);
                 handler.postDelayed(runFilter, SEARCH_DELAY_MS);
+                updateContinueVisibility();
             }
         });
 
@@ -286,6 +302,7 @@ public class MainActivity extends Activity {
         handler.removeCallbacks(periodicCheck);
         handler.postDelayed(periodicCheck, 1500);
         startSweep();
+        updateScreenChip();
     }
 
     @Override
@@ -340,7 +357,14 @@ public class MainActivity extends Activity {
                     android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT));
         }
         sideSlot.setVisibility(compact ? View.GONE : View.VISIBLE);
-        groupButton.setVisibility(compact ? View.VISIBLE : View.GONE);
+        groupButton.setVisibility(View.GONE);
+        rail.setVisibility(compact ? View.GONE : View.VISIBLE);
+        bottomNav.setVisibility(compact ? View.VISIBLE : View.GONE);
+        chipScroll.setVisibility(compact ? View.VISIBLE : View.GONE);
+        headerLogo.setVisibility(compact ? View.VISIBLE : View.GONE);
+        clock.setVisibility(compact ? View.GONE : View.VISIBLE);
+        if (lib != null) rebuildContinue();
+        channelAdapter.notifyDataSetChanged();
         if (compact) {
             int w = getResources().getDisplayMetrics().widthPixels;
             int max = (int) (340 * getResources().getDisplayMetrics().density);
@@ -351,6 +375,311 @@ public class MainActivity extends Activity {
             scrim.setVisibility(View.GONE);
         }
         updateGroupButton();
+    }
+
+    // =====================================================================================
+    // Redesign: bottom bar (phone), icon rail (TV), section chips, Continue watching, header
+    // =====================================================================================
+
+    private static final String[] CHIP_KEYS = {KEY_FAV, KEY_RECENT, KEY_ALL, KEY_ON, KEY_OFF, KEY_AZ, KEY_QF};
+    private static final String[] CHIP_LABELS = {"Favourites", "Recent", "All", "Online", "Offline", "A–Z", "Quality"};
+    private static final int[] TILE_COLORS = {0xFFE4572E, 0xFF3DA9FC, 0xFFFFC94D, 0xFF4ADE80,
+            0xFFF472B6, 0xFFA78BFA, 0xFFFB923C, 0xFF2DD4BF};
+
+    private int dp(float v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private android.graphics.drawable.GradientDrawable rounded(int color, float radiusDp) {
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(radiusDp));
+        return g;
+    }
+
+    private android.graphics.drawable.GradientDrawable dot(int color) {
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        g.setColor(color);
+        return g;
+    }
+
+    private static int tierColor(String tier) {
+        if (Quality.UHD.equals(tier)) return 0xFF7B4FD6;
+        if (Quality.FHD.equals(tier)) return 0xFF2E7D4F;
+        if (Quality.HD.equals(tier)) return 0xFF2D6FA3;
+        return 0xFF3A424D;
+    }
+
+    private static int tileColorFor(String name) {
+        int h = name == null ? 0 : name.hashCode();
+        return TILE_COLORS[Math.abs(h % TILE_COLORS.length)];
+    }
+
+    private static String initialOf(String name) {
+        if (name == null) return "?";
+        for (int i = 0; i < name.length(); i++) {
+            char ch = name.charAt(i);
+            if (Character.isLetterOrDigit(ch)) return String.valueOf(Character.toUpperCase(ch));
+        }
+        return "?";
+    }
+
+    /** Coloured letter tile shown when a channel has no logo (and behind logos that are loading). */
+    private void bindTile(TextView tile, String name) {
+        tile.setText(initialOf(name));
+        tile.setBackground(rounded(tileColorFor(name), 11));
+    }
+
+    /** Phone: a star you can tap. TV: shown only for favourites (MENU / long-press toggles it). */
+    private void bindStar(ImageView star, final Channel c, final int pos) {
+        boolean fav = isFav(c);
+        if (compact) {
+            star.setVisibility(View.VISIBLE);
+            star.setImageResource(fav ? R.drawable.ic_star_filled : R.drawable.ic_star);
+            star.setColorFilter(fav ? getResources().getColor(R.color.star) : 0xFF5B6573);
+            star.setContentDescription(fav ? "Remove from favourites" : "Add to favourites");
+            star.setOnClickListener(v -> toggleFavourite(pos));
+        } else {
+            star.setOnClickListener(null);
+            star.setClickable(false);
+            star.setVisibility(fav ? View.VISIBLE : View.GONE);
+            star.setImageResource(R.drawable.ic_star_filled);
+            star.setColorFilter(getResources().getColor(R.color.star));
+        }
+    }
+
+    private void buildBars() {
+        // phone: bottom bar
+        bottomNav.removeAllViews();
+        addNavItem("home", R.drawable.ic_home, "Home", () -> selectKey(KEY_ALL));
+        addNavItem("fav", R.drawable.ic_star, "Favourites", () -> selectKey(KEY_FAV));
+        addNavItem("groups", R.drawable.ic_playlists, "Playlists", this::openDrawer);
+        addNavItem("settings", R.drawable.ic_settings, "Settings", this::showSettings);
+
+        // TV / landscape: icon rail
+        rail.removeAllViews();
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.ic_launcher_foreground);
+        logo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(dp(56), dp(56));
+        lp.bottomMargin = dp(16);
+        rail.addView(logo, lp);
+        addRailItem("r_home", R.drawable.ic_home, "Home", () -> selectKey(KEY_ALL));
+        addRailItem("r_search", R.drawable.ic_search, "Search", () -> {
+            search.requestFocus();
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(search, 0);
+        });
+        addRailItem("r_fav", R.drawable.ic_star, "Favourites", () -> selectKey(KEY_FAV));
+        addRailItem("r_playlists", R.drawable.ic_playlists, "Playlists", this::showPlaylists);
+        View spacer = new View(this);
+        rail.addView(spacer, new android.widget.LinearLayout.LayoutParams(1, 0, 1f));
+        addRailItem("r_settings", R.drawable.ic_settings, "Settings", this::showSettings);
+    }
+
+    private void addNavItem(String id, int icon, String label, final Runnable action) {
+        android.widget.LinearLayout item = new android.widget.LinearLayout(this);
+        item.setOrientation(android.widget.LinearLayout.VERTICAL);
+        item.setGravity(android.view.Gravity.CENTER);
+        item.setBackgroundResource(R.drawable.rail_button_bg);
+        item.setFocusable(true);
+        item.setClickable(true);
+        item.setContentDescription(label);
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(icon);
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextSize(11);
+        tv.setTypeface(null, android.graphics.Typeface.BOLD);
+        tv.setPadding(0, dp(3), 0, 0);
+        item.addView(iv, new android.widget.LinearLayout.LayoutParams(dp(24), dp(24)));
+        item.addView(tv);
+        item.setOnClickListener(v -> action.run());
+        bottomNav.addView(item, new android.widget.LinearLayout.LayoutParams(0,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        navItems.put(id, new View[]{iv, tv, item});
+    }
+
+    private void addRailItem(String id, int icon, String label, final Runnable action) {
+        android.widget.ImageButton b = new android.widget.ImageButton(this);
+        b.setImageResource(icon);
+        b.setScaleType(ImageView.ScaleType.CENTER);
+        b.setBackgroundResource(R.drawable.rail_button_bg);
+        b.setContentDescription(label);
+        b.setFocusable(true);
+        b.setOnClickListener(v -> action.run());
+        android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(dp(52), dp(52));
+        lp.bottomMargin = dp(10);
+        rail.addView(b, lp);
+        navItems.put(id, new View[]{b, null, b});
+    }
+
+    /** Highlights Home or Favourites in the bars. */
+    private void updateNavState() {
+        if (navItems.isEmpty()) return;
+        boolean fav = KEY_FAV.equals(selectedKey);
+        int on = getResources().getColor(R.color.accent);
+        int off = 0xFF8A94A3;
+        for (Map.Entry<String, View[]> e : navItems.entrySet()) {
+            String id = e.getKey();
+            boolean active = ("home".equals(id) || "r_home".equals(id)) ? !fav
+                    : ("fav".equals(id) || "r_fav".equals(id)) && fav;
+            View[] v = e.getValue();
+            ((ImageView) v[0]).setColorFilter(active ? on : (id.startsWith("r_") ? 0xFFB4BDC9 : off));
+            if (v[1] != null) ((TextView) v[1]).setTextColor(active ? on : off);
+            if (id.startsWith("r_")) v[2].setActivated(active);
+        }
+    }
+
+    /** Selects a section by key (chips, bars). */
+    private void selectKey(String key) {
+        closeDrawer();
+        int pos = groupKeys.indexOf(key);
+        if (pos >= 0) {
+            selectGroup(pos);
+        } else {
+            selectedKey = key;
+            updateGroupButton();
+            requestFilter(false);
+        }
+        channelList.setSelection(0);
+    }
+
+    private void refreshChips() {
+        if (chipRow == null || !compact) return;
+        chipRow.removeAllViews();
+        for (int i = 0; i < CHIP_KEYS.length; i++) {
+            final String key = CHIP_KEYS[i];
+            if (!KEY_ALL.equals(key) && !KEY_FAV.equals(key) && !groupKeys.contains(key)) continue;
+            TextView chip = new TextView(this);
+            chip.setText(CHIP_LABELS[i]);
+            chip.setTextSize(14);
+            chip.setTypeface(null, android.graphics.Typeface.BOLD);
+            chip.setBackgroundResource(R.drawable.chip_bg);
+            chip.setPadding(dp(16), dp(9), dp(16), dp(9));
+            chip.setFocusable(true);
+            chip.setClickable(true);
+            boolean active = key.equals(selectedKey)
+                    || (KEY_AZ.equals(key) && selectedKey.startsWith(L_PREFIX))
+                    || (KEY_QF.equals(key) && selectedKey.startsWith(Q_PREFIX));
+            chip.setActivated(active);
+            chip.setTextColor(active ? getResources().getColor(R.color.on_accent) : 0xFFE6EAF0);
+            chip.setOnClickListener(v -> selectKey(key));
+            android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = dp(8);
+            chipRow.addView(chip, lp);
+        }
+    }
+
+    /** Phone: "abah2jer" with a yellow 2. TV: the open section and how many channels it has. */
+    private void updateHeader() {
+        if (compact) {
+            android.text.SpannableString brand = new android.text.SpannableString("abah2jer");
+            brand.setSpan(new android.text.style.ForegroundColorSpan(getResources().getColor(R.color.star)), 4, 5, 0);
+            sourceTitle.setText(brand);
+            sourceTitle.setTextSize(22);
+        } else {
+            String label = groupLabel(selectedKey).trim();
+            if (label.startsWith("▸ ") || label.startsWith("▾ ")) label = label.substring(2);
+            String count = String.format(Locale.US, "  %,d channels", groupCount(selectedKey));
+            android.text.SpannableString t = new android.text.SpannableString(label + count);
+            t.setSpan(new android.text.style.ForegroundColorSpan(0xFF8A94A3), label.length(), t.length(), 0);
+            t.setSpan(new android.text.style.RelativeSizeSpan(0.62f), label.length(), t.length(), 0);
+            t.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.NORMAL), label.length(), t.length(), 0);
+            sourceTitle.setText(t);
+            sourceTitle.setTextSize(26);
+        }
+        updateScreenChip();
+    }
+
+    private void updateScreenChip() {
+        if (screenChip == null) return;
+        if (!ScreenTime.enabled(this)) {
+            screenChip.setVisibility(View.GONE);
+            return;
+        }
+        long left = ScreenTime.remainingMs(this);
+        String text = left == Long.MAX_VALUE ? "No limit today"
+                : left <= 0 ? "Screen time is up"
+                : ScreenTime.formatMs(left) + " left";
+        screenChip.setText(compact ? text : "Screen time: " + text);
+        screenChip.setVisibility(View.VISIBLE);
+    }
+
+    private void updateContinueVisibility() {
+        if (continueBox == null || lib == null) return;
+        boolean show = !lib.recentList.isEmpty() && search.getText().length() == 0
+                && !KEY_RECENT.equals(selectedKey) && continueRow.getChildCount() > 0;
+        continueBox.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    /** "Continue watching": the last channels you watched, as big tiles. */
+    private void rebuildContinue() {
+        continueRow.removeAllViews();
+        final List<Channel> recent = new ArrayList<>(lib.recentList);
+        int n = Math.min(12, recent.size());
+        int w = dp(compact ? 140 : 168), h = dp(compact ? 80 : 94);
+        for (int i = 0; i < n; i++) {
+            final int idx = i;
+            Channel c = recent.get(i);
+            android.widget.LinearLayout card = new android.widget.LinearLayout(this);
+            card.setOrientation(android.widget.LinearLayout.VERTICAL);
+            card.setBackgroundResource(R.drawable.card_bg);
+            card.setPadding(dp(3), dp(3), dp(3), dp(3));
+            card.setFocusable(true);
+            card.setClickable(true);
+            card.setContentDescription("Continue watching " + c.name);
+            android.widget.FrameLayout art = new android.widget.FrameLayout(this);
+            art.setBackground(rounded(tileColorFor(c.name), 12));
+            TextView letter = new TextView(this);
+            letter.setText(initialOf(c.name));
+            letter.setTextSize(28);
+            letter.setTypeface(null, android.graphics.Typeface.BOLD);
+            letter.setTextColor(getResources().getColor(R.color.on_accent));
+            letter.setGravity(android.view.Gravity.CENTER);
+            art.addView(letter, new android.widget.FrameLayout.LayoutParams(-1, -1));
+            if (c.logo != null && !c.logo.isEmpty()) {
+                ImageView iv = new ImageView(this);
+                iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                iv.setPadding(dp(14), dp(10), dp(14), dp(10));
+                iv.setBackground(rounded(0xFF151A21, 12));
+                art.addView(iv, new android.widget.FrameLayout.LayoutParams(-1, -1));
+                LogoLoader.load(c.logo, iv);
+            }
+            String tier = lib.tierOf.get(c);
+            if (tier != null) {
+                TextView badge = new TextView(this);
+                badge.setText(Quality.badge(tier));
+                badge.setTextSize(10);
+                badge.setTypeface(null, android.graphics.Typeface.BOLD);
+                badge.setTextColor(0xFFFFFFFF);
+                badge.setBackground(rounded(0xFF0E1116, 5));
+                badge.setPadding(dp(6), dp(2), dp(6), dp(2));
+                android.widget.FrameLayout.LayoutParams blp = new android.widget.FrameLayout.LayoutParams(-2, -2,
+                        android.view.Gravity.BOTTOM | android.view.Gravity.START);
+                blp.setMargins(dp(8), 0, 0, dp(8));
+                art.addView(badge, blp);
+            }
+            card.addView(art, new android.widget.LinearLayout.LayoutParams(w, h));
+            TextView name = new TextView(this);
+            name.setText(c.name);
+            name.setSingleLine(true);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            name.setTextColor(0xFFFFFFFF);
+            name.setTextSize(14);
+            name.setTypeface(null, android.graphics.Typeface.BOLD);
+            name.setPadding(dp(2), dp(6), dp(2), 0);
+            card.addView(name, new android.widget.LinearLayout.LayoutParams(w, -2));
+            card.setOnClickListener(v -> openChannel(recent, idx));
+            android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(-2, -2);
+            lp.rightMargin = dp(10);
+            continueRow.addView(card, lp);
+        }
+        updateContinueVisibility();
     }
 
     private void openDrawer() {
@@ -382,10 +711,11 @@ public class MainActivity extends Activity {
 
     /** "☰  Malaysia · News  (12)  ▾" */
     private void updateGroupButton() {
-        if (groupButton == null || !compact) return;
-        String label = groupLabel(selectedKey).trim();
-        if (label.startsWith("▸ ") || label.startsWith("▾ ")) label = label.substring(2);
-        groupButton.setText(String.format(Locale.US, "☰   %s   (%,d)   ▾", label, groupCount(selectedKey)));
+        if (groupButton == null) return;
+        updateHeader();
+        refreshChips();
+        updateNavState();
+        updateContinueVisibility();
     }
 
     /** In mixed views, show which playlist/group a channel comes from. */
@@ -413,7 +743,7 @@ public class MainActivity extends Activity {
     private void showEmpty() {
         channelsBySource.clear();
         rebuildGroups();
-        status.setText("No playlist yet. Tap Playlists to add your M3U link, Xtream login or GitHub repo.");
+        status.setText("No playlist yet. Open Settings → Playlists to add your M3U link, Xtream login or GitHub repo.");
     }
 
     private void loadSources(final List<Source> which, final boolean refresh, final boolean background) {
@@ -603,6 +933,7 @@ public class MainActivity extends Activity {
             openChannel(lib.recentList, 0);
         }
         buildGroupKeys();
+        rebuildContinue();
         requestFilter(true);
         updateStatus();
         startSweep();
@@ -1854,21 +2185,25 @@ public class MainActivity extends Activity {
 
         @Override
         public View getView(int pos, View convertView, ViewGroup parent) {
-            TextView tv = (TextView) (convertView != null ? convertView
-                    : LayoutInflater.from(MainActivity.this).inflate(R.layout.item_group, parent, false));
+            View v = convertView != null ? convertView
+                    : LayoutInflater.from(MainActivity.this).inflate(R.layout.item_group, parent, false);
             String key = groupKeys.get(pos);
-            tv.setText(groupLabel(key) + "  (" + String.format(Locale.US, "%,d", groupCount(key)) + ")");
-            return tv;
+            ((TextView) v.findViewById(R.id.text)).setText(groupLabel(key));
+            ((TextView) v.findViewById(R.id.count)).setText(String.format(Locale.US, "%,d", groupCount(key)));
+            return v;
         }
     }
 
     private static class Holder {
-        TextView num, name, star, quality, dot, sub;
-        ImageView logo;
+        TextView num, name, quality, sub, tile;
+        View dot;
+        ImageView logo, star;
     }
 
     private void updateSortButton() {
-        sortButton.setText(sortAz ? "A–Z ✓" : "A–Z");
+        sortButton.setActivated(sortAz);
+        sortButton.setColorFilter(sortAz ? getResources().getColor(R.color.accent) : 0xFFB4BDC9);
+        sortButton.setContentDescription(sortAz ? "Sorted A to Z (tap for playlist order)" : "Sort A to Z");
     }
 
     private boolean jumpToLetter(char letter) {
@@ -1927,12 +2262,15 @@ public class MainActivity extends Activity {
                 h.sub = v.findViewById(R.id.sub);
                 h.quality = v.findViewById(R.id.quality);
                 h.logo = v.findViewById(R.id.logo);
+                h.tile = v.findViewById(R.id.tile);
                 v.setTag(h);
             } else {
                 h = (Holder) v.getTag();
             }
             Channel c = shown.get(pos);
             h.num.setText(String.valueOf(pos + 1));
+            h.num.setVisibility(compact ? View.GONE : View.VISIBLE);
+            bindTile(h.tile, c.name);
             List<Channel> copies = view.copies.get(c);
             if (copies != null) {
                 android.text.SpannableString sp = new android.text.SpannableString(c.name + "  ×" + copies.size());
@@ -1941,8 +2279,13 @@ public class MainActivity extends Activity {
             } else {
                 h.name.setText(c.name);
             }
-            h.star.setVisibility(isFav(c) ? View.VISIBLE : View.GONE);
-            h.dot.setVisibility(lib.onlineSet.contains(c) ? View.VISIBLE : View.INVISIBLE);
+            bindStar(h.star, c, pos);
+            if (lib.onlineSet.contains(c)) {
+                h.dot.setBackground(dot(0xFF4ADE80));
+                h.dot.setVisibility(View.VISIBLE);
+            } else {
+                h.dot.setVisibility(View.INVISIBLE);
+            }
             String sub = showSubtitles() ? subtitleOf(c) : "";
             h.sub.setText(sub);
             h.sub.setVisibility(sub.isEmpty() ? View.GONE : View.VISIBLE);
@@ -1966,10 +2309,17 @@ public class MainActivity extends Activity {
                 boolean real = lib.measuredSet.contains(c);
                 h.quality.setVisibility(View.VISIBLE);
                 h.quality.setText(Quality.badge(tier));
-                h.quality.setBackgroundResource(real ? R.drawable.badge_measured : R.drawable.badge_guess);
-                h.quality.setTextColor(real ? 0xFF0E1116 : 0xFF9AA4B2);
+                if (real) {
+                    h.quality.setBackground(rounded(tierColor(tier), 6));
+                    h.quality.setTextColor(0xFFFFFFFF);
+                } else {
+                    h.quality.setBackgroundResource(R.drawable.badge_guess);
+                    h.quality.setTextColor(0xFF9AA4B2);
+                }
             }
-            LogoLoader.load(c.logo, h.logo);
+            boolean hasLogo = c.logo != null && !c.logo.isEmpty();
+            h.logo.setVisibility(hasLogo ? View.VISIBLE : View.GONE);
+            LogoLoader.load(hasLogo ? c.logo : null, h.logo);
             return v;
         }
     }
