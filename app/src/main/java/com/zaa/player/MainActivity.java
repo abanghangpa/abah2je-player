@@ -154,6 +154,8 @@ public class MainActivity extends Activity {
     private final Map<String, View[]> navItems = new LinkedHashMap<>();
     /** Channel numbers that don't change with sorting: the playlist's own number, else its position there. */
     private Map<Channel, Integer> chNumber = new java.util.IdentityHashMap<>();
+    private final ExecutorService frameExec = Executors.newSingleThreadExecutor();
+    private final Runnable refreshContinue = () -> rebuildContinue();
 
     private final GroupAdapter groupAdapter = new GroupAdapter();
     private final ChannelAdapter channelAdapter = new ChannelAdapter();
@@ -265,6 +267,7 @@ public class MainActivity extends Activity {
         showCrashReportIfAny();
         final android.content.Context appCtx = getApplicationContext();
         modelExec.execute(() -> Store.cleanupOrphans(appCtx)); // tidy leftovers from older versions
+        modelExec.execute(() -> FrameStore.prune(appCtx, Store.recent(appCtx)));
         setSources(Store.sources(this));
         if (sources.isEmpty()) {
             showEmpty();
@@ -305,6 +308,9 @@ public class MainActivity extends Activity {
         handler.postDelayed(periodicCheck, 1500);
         startSweep();
         updateScreenChip();
+        // the player saves a still as it closes; pick it up once it's written
+        handler.removeCallbacks(refreshContinue);
+        handler.postDelayed(refreshContinue, 700);
     }
 
     @Override
@@ -325,6 +331,7 @@ public class MainActivity extends Activity {
         sweepExec.shutdownNow();
         stopReceiver();
         filterExec.shutdownNow();
+        frameExec.shutdownNow();
         probeExec.shutdownNow();
         eventLane.shutdownNow();
         normalLane.shutdownNow();
@@ -651,6 +658,35 @@ public class MainActivity extends Activity {
             art.addView(iv, new android.widget.FrameLayout.LayoutParams(-1, -1));
             iv.setFallback(letter);
             LogoLoader.load(c.logo, iv);
+            // a still saved when you last left this channel covers the logo, with how old it is
+            final java.io.File frame = FrameStore.frameFor(this, c.key);
+            if (frame != null) {
+                final ImageView still = new ImageView(this);
+                still.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                still.setClipToOutline(true);
+                still.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                    @Override
+                    public void getOutline(View v, android.graphics.Outline o) {
+                        o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), dp(12));
+                    }
+                });
+                art.addView(still, new android.widget.FrameLayout.LayoutParams(-1, -1));
+                TextView age = new TextView(this);
+                age.setText(FrameStore.ageLabel(System.currentTimeMillis() - frame.lastModified()));
+                age.setTextSize(10);
+                age.setTypeface(null, android.graphics.Typeface.BOLD);
+                age.setTextColor(0xFFFFFFFF);
+                age.setBackground(rounded(0xCC0E1116, 5));
+                age.setPadding(dp(6), dp(2), dp(6), dp(2));
+                android.widget.FrameLayout.LayoutParams alp = new android.widget.FrameLayout.LayoutParams(-2, -2,
+                        android.view.Gravity.TOP | android.view.Gravity.END);
+                alp.setMargins(0, dp(6), dp(6), 0);
+                art.addView(age, alp);
+                frameExec.execute(() -> {
+                    final android.graphics.Bitmap bmp = FrameStore.load(frame);
+                    if (bmp != null) handler.post(() -> still.setImageBitmap(bmp));
+                });
+            }
             String tier = lib.tierOf.get(c);
             if (tier != null) {
                 TextView badge = new TextView(this);
