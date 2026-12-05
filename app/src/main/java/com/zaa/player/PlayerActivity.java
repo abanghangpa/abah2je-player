@@ -347,6 +347,7 @@ public class PlayerActivity extends Activity {
         if (inPip) {
             info.setVisibility(View.GONE);
             error.setVisibility(View.GONE);
+            controls.setVisibility(View.GONE);
         }
     }
 
