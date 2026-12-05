@@ -19,6 +19,7 @@ public final class Library {
     public static final String KEY_FAV = "fav";
     public static final String KEY_ALL = "all";
     public static final String KEY_OFF = "off";
+    public static final String KEY_ON = "on";         // confirmed online (or watched)
     public static final String KEY_QF = "qf";
     public static final String KEY_RECENT = "recent";
     public static final String KEY_AZ = "az";          // the A–Z folder
@@ -70,6 +71,8 @@ public final class Library {
     public final Map<Channel, String> tierOf = new IdentityHashMap<>();
     public final Set<Channel> measuredSet = Collections.newSetFromMap(new IdentityHashMap<>());
     public final List<Channel> offlineList = new ArrayList<>();
+    /** Channels known to work: confirmed online with the same link, or watched; not offline or DRM-blocked. */
+    public final List<Channel> onlineList = new ArrayList<>();
     public final Set<Channel> offlineSet = Collections.newSetFromMap(new IdentityHashMap<>());
     public final Set<String> favs;
     public final Set<Channel> onlineSet = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -186,6 +189,7 @@ public final class Library {
             // the Quality folder only lists channels known to work: confirmed online or watched
             boolean works = !lib.offlineSet.contains(c) && !lib.protectedSet.contains(c)
                     && (lib.onlineSet.contains(c) || h != null);
+            if (works) lib.onlineList.add(c);
             if (tier != null && works) {
                 lib.qualityCount++;
                 List<Channel> q = lib.byQuality.get(tier);
@@ -311,6 +315,7 @@ public final class Library {
         View v = new View();
         String q = query == null ? "" : query.trim();
         boolean combined = !q.isEmpty() || KEY_ALL.equals(selectedKey) || KEY_FAV.equals(selectedKey)
+                || KEY_ON.equals(selectedKey)
                 || KEY_RECENT.equals(selectedKey) || KEY_AZ.equals(selectedKey) || selectedKey.startsWith(L_PREFIX)
                 || KEY_QF.equals(selectedKey) || selectedKey.startsWith(Q_PREFIX);
         List<Channel> list;
@@ -349,6 +354,7 @@ public final class Library {
         }
         if (KEY_FAV.equals(key)) return favCount;
         if (KEY_OFF.equals(key)) return offlineList.size();
+        if (KEY_ON.equals(key)) return onlineList.size();
         if (KEY_QF.equals(key)) return qualityCount;
         List<Channel> l = key.startsWith(Q_PREFIX) ? byQuality.get(key.substring(Q_PREFIX.length()))
                 : listForKey.get(key);
@@ -364,6 +370,7 @@ public final class Library {
             return l != null ? l : new ArrayList<>();
         }
         if (KEY_OFF.equals(key)) return new ArrayList<>(offlineList);
+        if (KEY_ON.equals(key)) return onlineList;
         if (KEY_FAV.equals(key)) {
             List<Channel> out = new ArrayList<>();
             for (Channel c : all) if (isFav(c)) out.add(c);
