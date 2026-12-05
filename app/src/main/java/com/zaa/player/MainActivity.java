@@ -275,6 +275,12 @@ public class MainActivity extends Activity {
         } else {
             loadSources(sources, false, false);
         }
+        // once a day: is there a newer abah2jer? (a few seconds in, so the list shows first)
+        if (savedInstanceState == null) {
+            getWindow().getDecorView().postDelayed(() -> {
+                if (!isFinishing()) Updater.checkDaily(this);
+            }, 4000);
+        }
     }
 
     @Override
@@ -2230,6 +2236,17 @@ public class MainActivity extends Activity {
                 on -> Store.setPipEnabled(this, on));
         settingsSwitch(pb, "Block DRM-protected channels", "Off: always try to play", Store.drmBlock(this),
                 on -> Store.setDrmBlock(this, on));
+        settingsRow(pb, 0, "Ad breaks", AD_BREAK_NAMES[Store.adBreakMode(this)], false, this::showAdBreakModes);
+        settingsSwitch(pb, "Skip intros automatically", "Once an intro is marked for a show", Store.autoSkipIntro(this),
+                on -> Store.setAutoSkipIntro(this, on));
+
+        // YOUTUBE
+        android.widget.LinearLayout yt = settingsSection("YOUTUBE", false);
+        settingsRow(yt, 0, "SponsorBlock: skip", sponsorSummary(), false, this::showSponsorCategories);
+        settingsSwitch(yt, "Show likes & dislikes", "Return YouTube Dislike", Store.ytVotes(this),
+                on -> Store.setYtVotes(this, on));
+        settingsSwitch(yt, "Better titles", "DeArrow: community titles instead of clickbait", Store.ytDeArrow(this),
+                on -> Store.setYtDeArrow(this, on));
 
         // CHANNELS
         android.widget.LinearLayout ch = settingsSection("CHANNELS", false);
@@ -2263,6 +2280,10 @@ public class MainActivity extends Activity {
         android.widget.LinearLayout su = settingsSection("SETUP", false);
         settingsRow(su, 0, "Share setup (phone ↔ TV, backup)", "Send / Receive", false, this::showShareSetup);
         settingsRow(su, 0, "Logs", "See / share what happened", false, () -> showLogs(false));
+        settingsRow(su, 0, "Check for updates", "Version " + Updater.currentVersion(this), false,
+                () -> Updater.check(this, true));
+        settingsSwitch(su, "Check for updates automatically", "Once a day, when the app opens",
+                Store.autoUpdateCheck(this), on -> Store.setAutoUpdateCheck(this, on));
     }
 
     /** A section title and its rounded card; returns the card to add rows to. */
@@ -2361,6 +2382,54 @@ public class MainActivity extends Activity {
             sw.setChecked(on);
             change.set(on);
         });
+    }
+
+    private String sponsorSummary() {
+        String csv = Store.sponsorCategories(this);
+        if (csv.isEmpty()) return "Off";
+        int n = csv.split(",").length;
+        return n == 1 ? YtExtras.categoryName(csv) : n + " kinds";
+    }
+
+    private void showSponsorCategories() {
+        final String[] ids = YtExtras.CATEGORIES;
+        final boolean[] on = new boolean[ids.length];
+        java.util.Set<String> current = new java.util.HashSet<>(
+                java.util.Arrays.asList(Store.sponsorCategories(this).split(",")));
+        for (int i = 0; i < ids.length; i++) on[i] = current.contains(ids[i]);
+        new AlertDialog.Builder(this)
+                .setTitle("SponsorBlock: skip these in YouTube videos")
+                .setMultiChoiceItems(YtExtras.CATEGORY_NAMES, on, (d, which, checked) -> on[which] = checked)
+                .setPositiveButton("Save", (d, w) -> {
+                    StringBuilder b = new StringBuilder();
+                    for (int i = 0; i < ids.length; i++) {
+                        if (!on[i]) continue;
+                        if (b.length() > 0) b.append(',');
+                        b.append(ids[i]);
+                    }
+                    Store.setSponsorCategories(this, b.toString());
+                    Toast.makeText(this, "SponsorBlock: " + sponsorSummary(), Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    static final String[] AD_BREAK_NAMES = {"Leave alone", "Mute", "Mute and dim"};
+
+    private void showAdBreakModes() {
+        String[] labels = {
+                AD_BREAK_NAMES[0] + "\nPlay breaks as normal",
+                AD_BREAK_NAMES[1] + "\nSilence breaks the channel marks",
+                AD_BREAK_NAMES[2] + "\nSilence and darken the picture during breaks"};
+        new AlertDialog.Builder(this)
+                .setTitle("Ad breaks (live channels that mark them)")
+                .setSingleChoiceItems(labels, Store.adBreakMode(this), (d, which) -> {
+                    Store.setAdBreakMode(this, which);
+                    Toast.makeText(this, "Ad breaks: " + AD_BREAK_NAMES[which], Toast.LENGTH_SHORT).show();
+                    d.dismiss();
+                })
+                .setNegativeButton("Close", null)
+                .show();
     }
 
     private void showBufferModes() {
