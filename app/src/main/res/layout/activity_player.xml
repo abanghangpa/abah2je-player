@@ -13,6 +13,14 @@
         app:show_buffering="always"
         app:use_controller="false" />
 
+    <!-- Darkens the picture during a marked ad break ("Mute and dim") -->
+    <View
+        android:id="@+id/adDim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#E6000000"
+        android:visibility="gone" />
+
     <!-- On-screen controls: shown on tap / OK, hidden again after a few seconds while playing -->
     <FrameLayout
         android:id="@+id/controls"
@@ -277,6 +285,43 @@
         android:padding="14dp"
         android:textColor="#FFFFFF"
         android:textSize="16sp"
+        android:visibility="gone" />
+
+    <!-- Shown while a marked ad break is muted -->
+    <TextView
+        android:id="@+id/adBadge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_marginEnd="24dp"
+        android:layout_marginTop="24dp"
+        android:background="#B3000000"
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp"
+        android:textColor="#FFFFFF"
+        android:textSize="15sp"
+        android:visibility="gone" />
+
+    <!-- Skip intro / Skip credits (episodes with marks) -->
+    <TextView
+        android:id="@+id/skipButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="32dp"
+        android:layout_marginBottom="120dp"
+        android:background="@drawable/ctl_live_bg"
+        android:focusable="true"
+        android:clickable="true"
+        android:paddingStart="22dp"
+        android:paddingEnd="22dp"
+        android:paddingTop="12dp"
+        android:paddingBottom="12dp"
+        android:textColor="#FFFFFF"
+        android:textSize="17sp"
+        android:textStyle="bold"
         android:visibility="gone" />
 
     <TextView

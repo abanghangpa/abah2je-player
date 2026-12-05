@@ -35,7 +35,6 @@ public final class ChannelLoader {
         if (!refresh) {
             List<Channel> cached = ChannelCache.read(cache);
             if (cached != null && !cached.isEmpty()) {
-                KeyStore.apply(keyFile(ctx), cached); // keys harvested from upstreams earlier
                 return cached;
             }
         }
@@ -50,7 +49,6 @@ public final class ChannelLoader {
             }
         }
         if (list.isEmpty()) throw new IOException("No channels found in this playlist");
-        KeyStore.apply(keyFile(ctx), list); // keys harvested from upstreams earlier
         try {
             ChannelCache.write(cache, list);
         } catch (IOException ignored) {
@@ -58,51 +56,9 @@ public final class ChannelLoader {
         return list;
     }
 
-    private static File keyFile(Context ctx) {
-        return new File(ctx.getFilesDir(), "harvested-keys.txt");
-    }
-
-    /**
-     * The playlist stripped the keys but its companion file says where the channel came from:
-     * fetch that upstream list and take over its key material for this channel.
-     */
-    static boolean harvestKeys(Context ctx, Source s, Channel target) {
-        try {
-            String companion = Upstreams.companionUrl(s.url);
-            String text = readSmall(ctx, companion, s.userAgent);
-            if (text == null) return false;
-            String upstream = Upstreams.parse(text).get(target.url);
-            if (upstream == null) return false;
-            List<Channel> others;
-            try (InputStream in = Http.open(ctx, upstream, s.userAgent)) {
-                others = M3uParser.parse(new InputStreamReader(in, StandardCharsets.UTF_8));
-            }
-            for (Channel x : others) {
-                if (x.url.equals(target.url) && (x.drmLicense != null || x.hlsKey != null)) {
-                    target.adoptKeysFrom(x);
-                    if (target.drmLicense != null || target.hlsKey != null) {
-                        KeyStore.remember(keyFile(ctx), target);
-                        return true;
-                    }
-                }
-            }
-        } catch (Exception ignored) {
-        }
-        return false;
-    }
-
-    /** Small text file next to the playlist (the companion source hints), or null. */
-    private static String readSmall(Context ctx, String url, String userAgent) {
-        try (InputStream in = Http.open(ctx, url, userAgent)) {
-            byte[] buf = new byte[8 * 1024 * 1024];
-            int total = 0, n;
-            while (total < buf.length && (n = in.read(buf, total, buf.length - total)) != -1) {
-                total += n;
-            }
-            return new String(buf, 0, total, StandardCharsets.UTF_8);
-        } catch (Exception e) {
-            return null;
-        }
+    /** Removes the key file older versions kept (keys taken from other lists are not used). */
+    public static void deleteOldKeyFile(Context ctx) {
+        new File(ctx.getFilesDir(), "harvested-keys.txt").delete();
     }
 
     /** Downloads each picked list and merges them; each list's channels are grouped under its name. */
@@ -120,7 +76,7 @@ public final class ChannelLoader {
                     for (Channel c : M3uParser.parse(new InputStreamReader(in, StandardCharsets.UTF_8))) {
                         String g = M3uParser.NO_GROUP.equals(c.group) ? label : label + " · " + c.group;
                         got.add(new Channel(c.name, c.url, g, c.logo, c.tvgId, c.headers, c.drm,
-                                c.drmType, c.drmLicense, c.hlsKey));
+                                c.drmType, c.drmLicense));
                     }
                 }
                 return got;

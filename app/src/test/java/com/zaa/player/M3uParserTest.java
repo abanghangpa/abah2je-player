@@ -2,6 +2,7 @@ package com.zaa.player;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.StringReader;
@@ -60,7 +61,8 @@ public class M3uParserTest {
                 + "#EXTINF:-1,Protected\nhttp://h/a.mpd\n");
         Channel c = l.get(0);
         assertEquals(key, c.drmLicense);
-        assertNotNull(InlineKey.parse(c.drmLicense));
+        assertTrue(c.drm);
+        assertNull(c.licenseServer()); // a raw key isn't a licence server: the channel stays protected
     }
 
     @Test

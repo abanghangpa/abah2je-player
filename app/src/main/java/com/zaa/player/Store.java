@@ -171,6 +171,40 @@ public final class Store {
         prefs(c).edit().putBoolean("drmBlock", on).apply();
     }
 
+    /** Ad breaks a channel marks (SCTE-35): 0 = leave alone, 1 = mute, 2 = mute and dim. Default mute. */
+    public static int adBreakMode(Context c) {
+        return Math.max(0, Math.min(2, prefs(c).getInt("adBreakMode", 1)));
+    }
+
+    public static void setAdBreakMode(Context c, int mode) {
+        prefs(c).edit().putInt("adBreakMode", mode).apply();
+    }
+
+    /** Skip a show's intro by itself once it has been marked (default off: show a button). */
+    public static boolean autoSkipIntro(Context c) {
+        return prefs(c).getBoolean("autoSkipIntro", false);
+    }
+
+    public static void setAutoSkipIntro(Context c, boolean on) {
+        prefs(c).edit().putBoolean("autoSkipIntro", on).apply();
+    }
+
+    /** Intro/credits marks for a show (see {@link IntroSkip}); never null. */
+    public static IntroSkip.Marks introMarks(Context c, String showKey) {
+        if (showKey == null) return new IntroSkip.Marks();
+        return IntroSkip.Marks.decode(introPrefs(c).getString(showKey, null));
+    }
+
+    public static void setIntroMarks(Context c, String showKey, IntroSkip.Marks m) {
+        if (showKey == null) return;
+        if (m == null || m.isEmpty()) introPrefs(c).edit().remove(showKey).apply();
+        else introPrefs(c).edit().putString(showKey, m.encode()).apply();
+    }
+
+    private static SharedPreferences introPrefs(Context c) {
+        return c.getSharedPreferences("intro-marks", Context.MODE_PRIVATE);
+    }
+
     /** Show captions automatically when a stream has them (default on). */
     public static boolean captionsOn(Context c) {
         return prefs(c).getBoolean("captionsOn", true);

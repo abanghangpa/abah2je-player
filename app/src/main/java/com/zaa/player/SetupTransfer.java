@@ -67,6 +67,8 @@ public final class SetupTransfer {
         settings.put("resumeLast", Store.resumeLast(c));
         settings.put("pip", Store.pipEnabled(c));
         settings.put("drmBlock", Store.drmBlock(c));
+        settings.put("adBreakMode", Store.adBreakMode(c));
+        settings.put("autoSkipIntro", Store.autoSkipIntro(c));
         String lang = Store.audioLanguage(c);
         if (lang != null) settings.put("audioLanguage", lang);
         o.put("settings", settings);
@@ -133,6 +135,8 @@ public final class SetupTransfer {
             if (st.has("resumeLast")) Store.setResumeLast(c, st.getBoolean("resumeLast"));
             if (st.has("pip")) Store.setPipEnabled(c, st.getBoolean("pip"));
             if (st.has("drmBlock")) Store.setDrmBlock(c, st.getBoolean("drmBlock"));
+            if (st.has("adBreakMode")) Store.setAdBreakMode(c, st.getInt("adBreakMode"));
+            if (st.has("autoSkipIntro")) Store.setAutoSkipIntro(c, st.getBoolean("autoSkipIntro"));
             if (st.has("audioLanguage")) Store.setAudioLanguage(c, st.getString("audioLanguage"));
         }
         if (Store.current(c) == null && !Store.sources(c).isEmpty()) {
