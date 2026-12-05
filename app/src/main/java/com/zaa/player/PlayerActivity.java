@@ -1792,12 +1792,60 @@ public class PlayerActivity extends Activity {
                         lockForScreenTime();
                     }
                 })
+                .setNeutralButton("Forgot PIN?", (d, w) -> {
+                    screenLockDialog = null;
+                    askRecoveryCode();
+                })
                 .setNegativeButton("Back", (d, w) -> {
                     screenLockDialog = null;
                     lockForScreenTime();
                 })
                 .show();
         e.requestFocus();
+    }
+
+    /** Forgotten PIN at the lock: the recovery code also lets a parent allow more time. */
+    private void askRecoveryCode() {
+        if (Store.recoveryHash(this) == null) {
+            screenLockDialog = new AlertDialog.Builder(this)
+                    .setTitle("Forgot PIN")
+                    .setMessage("This PIN has no recovery code. The only way to remove it is Android Settings → "
+                            + "Apps → abah2jer → Storage → Clear data, which also deletes your playlists and settings.")
+                    .setCancelable(false)
+                    .setPositiveButton("Back", (d, w) -> {
+                        screenLockDialog = null;
+                        lockForScreenTime();
+                    })
+                    .show();
+            return;
+        }
+        final android.widget.EditText code = new android.widget.EditText(this);
+        code.setSingleLine(true);
+        code.setHint("e.g. K7M2-Q9XP");
+        code.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        screenLockDialog = new AlertDialog.Builder(this)
+                .setTitle("Enter your recovery code")
+                .setView(code)
+                .setCancelable(false)
+                .setPositiveButton("OK", (d, w) -> {
+                    screenLockDialog = null;
+                    if (Store.checkRecovery(this, code.getText().toString())) {
+                        Toast.makeText(this, "To choose a new PIN: Settings → PIN lock → Change PIN → Forgot PIN?",
+                                Toast.LENGTH_LONG).show();
+                        offerMoreTime();
+                    } else {
+                        Toast.makeText(this, "That recovery code isn't right", Toast.LENGTH_SHORT).show();
+                        lockForScreenTime();
+                    }
+                })
+                .setNegativeButton("Back", (d, w) -> {
+                    screenLockDialog = null;
+                    lockForScreenTime();
+                })
+                .show();
+        code.requestFocus();
     }
 
     private void offerMoreTime() {

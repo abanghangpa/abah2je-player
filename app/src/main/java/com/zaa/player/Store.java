@@ -362,6 +362,40 @@ public final class Store {
         return h != null && h.equals(hashPin(pin));
     }
 
+    // ---------- PIN recovery code (for a forgotten PIN) ----------
+
+    public static String recoveryHash(Context c) {
+        return prefs(c).getString("pinRecovery", null);
+    }
+
+    public static void setRecoveryHash(Context c, String hash) {
+        prefs(c).edit().putString("pinRecovery", hash).apply();
+    }
+
+    private static String normaliseRecovery(String code) {
+        return code == null ? "" : code.toUpperCase(java.util.Locale.US).replaceAll("[^A-Z0-9]", "");
+    }
+
+    /** Makes a new recovery code (replacing any old one) and returns it, e.g. "K7M2-Q9XP". Only its hash is kept. */
+    public static String newRecoveryCode(Context c) {
+        final String abc = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I/L
+        java.security.SecureRandom rnd = new java.security.SecureRandom();
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < 8; i++) {
+            if (i == 4) b.append('-');
+            b.append(abc.charAt(rnd.nextInt(abc.length())));
+        }
+        String code = b.toString();
+        setRecoveryHash(c, hashPin("recovery:" + normaliseRecovery(code)));
+        return code;
+    }
+
+    public static boolean checkRecovery(Context c, String code) {
+        String h = recoveryHash(c);
+        String n = normaliseRecovery(code);
+        return h != null && n.length() == 8 && h.equals(hashPin("recovery:" + n));
+    }
+
     public static void setFavourites(Context c, Set<String> favs) {
         prefs(c).edit().putStringSet(KEY_FAVS, new HashSet<>(favs)).apply();
     }

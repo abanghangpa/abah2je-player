@@ -1147,16 +1147,79 @@ public class MainActivity extends Activity {
                         Toast.makeText(this, "Wrong PIN", Toast.LENGTH_SHORT).show();
                     }
                 })
+                .setNeutralButton("Forgot PIN?", (d, w) -> forgotPin(onSuccess))
                 .setNegativeButton("Cancel", null)
                 .show();
         e.requestFocus();
+    }
+
+    /** Forgotten PIN: the recovery code lets you choose a new one without losing anything. */
+    private void forgotPin(final Runnable onSuccess) {
+        if (Store.recoveryHash(this) == null) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Forgot PIN")
+                    .setMessage("This PIN has no recovery code.\n\nThe only way to remove it is Android Settings → "
+                            + "Apps → abah2jer → Storage → Clear data. That also deletes your playlists, "
+                            + "favourites and settings.")
+                    .setPositiveButton("OK", null)
+                    .show();
+            return;
+        }
+        final EditText code = new EditText(this);
+        code.setSingleLine(true);
+        code.setHint("e.g. K7M2-Q9XP");
+        code.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        new AlertDialog.Builder(this)
+                .setTitle("Enter your recovery code")
+                .setMessage("The 8-character code shown when the PIN was set.")
+                .setView(code)
+                .setPositiveButton("Next", (d, w) -> {
+                    if (Store.checkRecovery(this, code.getText().toString())) {
+                        AppLog.i("pin", "PIN reset with the recovery code");
+                        setNewPin(() -> {
+                            unlocked = true;
+                            if (onSuccess != null) onSuccess.run();
+                        });
+                    } else {
+                        Toast.makeText(this, "That recovery code isn't right", Toast.LENGTH_LONG).show();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+        code.requestFocus();
+    }
+
+    /** Shows a fresh recovery code once; only its hash is kept, so it can't be shown again. */
+    private void showRecoveryCode(final Runnable then) {
+        String c = Store.newRecoveryCode(this);
+        TextView v = new TextView(this);
+        v.setText(c);
+        v.setTextSize(34);
+        v.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+        v.setTextIsSelectable(true);
+        v.setGravity(android.view.Gravity.CENTER);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        v.setPadding(pad, pad, pad, pad);
+        new AlertDialog.Builder(this)
+                .setTitle("Your PIN recovery code")
+                .setMessage("Write it down and keep it away from the kids. If you forget the PIN, tap "
+                        + "\"Forgot PIN?\" and enter this code to choose a new PIN.\n\n"
+                        + "It won't be shown again. Any older code no longer works.")
+                .setView(v)
+                .setCancelable(false)
+                .setPositiveButton("I've written it down", (d, w) -> {
+                    if (then != null) then.run();
+                })
+                .show();
     }
 
     private void setNewPin(final Runnable then) {
         final EditText first = pinField();
         new AlertDialog.Builder(this)
                 .setTitle("Choose a PIN")
-                .setMessage("You'll need it to open locked groups.")
+                .setMessage("You'll need it to open locked groups and to change the screen time limit.")
                 .setView(first)
                 .setPositiveButton("Next", (d, w) -> {
                     final String pin = first.getText().toString();
@@ -1175,7 +1238,7 @@ public class MainActivity extends Activity {
                                 }
                                 Store.setPinHash(this, Store.hashPin(pin));
                                 Toast.makeText(this, "PIN saved", Toast.LENGTH_SHORT).show();
-                                if (then != null) then.run();
+                                showRecoveryCode(then);
                             })
                             .setNegativeButton("Cancel", null)
                             .show();
@@ -1216,7 +1279,8 @@ public class MainActivity extends Activity {
     private void showPinSettings() {
         boolean hasPin = Store.pinHash(this) != null;
         String[] items = hasPin
-                ? new String[]{"Lock now", "Change PIN", "Locked groups (" + Store.locked(this).size() + ")…"}
+                ? new String[]{"Lock now", "Change PIN", "Locked groups (" + Store.locked(this).size() + ")…",
+                        "Make a new recovery code (for a forgotten PIN)"}
                 : new String[]{"Set a PIN (nothing is locked yet)"};
         new AlertDialog.Builder(this)
                 .setTitle("PIN lock")
@@ -1230,8 +1294,10 @@ public class MainActivity extends Activity {
                         Toast.makeText(this, "Locked", Toast.LENGTH_SHORT).show();
                     } else if (which == 1) {
                         askPin(() -> setNewPin(null));
-                    } else {
+                    } else if (which == 2) {
                         askPin(this::showLockedManager);
+                    } else {
+                        askPin(() -> showRecoveryCode(null));
                     }
                 })
                 .setNegativeButton("Close", null)
