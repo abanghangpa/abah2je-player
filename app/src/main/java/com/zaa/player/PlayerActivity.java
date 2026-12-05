@@ -132,36 +132,6 @@ public class PlayerActivity extends Activity {
     private android.widget.ImageButton ctlPause;
     private View ctlRewind, ctlLive;
     private LogoView ctlLogo;
-
-    // ---------- ad breaks (SCTE-35 cues) and skip intro / credits ----------
-    private View adDim;
-    private TextView adBadge, skipButton;
-    private List<long[]> adBreaks = new ArrayList<>();
-    private boolean inAdBreak;
-    /** The viewer unmuted the current break: leave breaks alone until this wall-clock time. */
-    private long unmutedUntilMs;
-    /** Show this episode belongs to (for intro/credits marks), or null when it isn't an episode. */
-    private String showKey;
-    private IntroSkip.Marks marks = new IntroSkip.Marks();
-    private int skipOffer = IntroSkip.NONE;
-    private boolean introAutoSkipped;
-    // ---------- YouTube ----------
-    private int ytToken;
-    private YouTube.Resolved ytNow;
-    private String ytTitle;   // title to show (DeArrow's when it has one), null when not YouTube
-    private String ytLine = "";
-    private List<YtExtras.Segment> ytSegments = new ArrayList<>();
-    private final java.util.Set<Integer> ytSkipped = new java.util.HashSet<>();
-
-    private final Runnable playbackTick = new Runnable() {
-        @Override
-        public void run() {
-            updateAdBreak();
-            updateSkip();
-            updateSponsorSkip();
-            handler.postDelayed(this, 500);
-        }
-    };
     private final Runnable controlsTick = new Runnable() {
         @Override
         public void run() {
@@ -208,6 +178,8 @@ public class PlayerActivity extends Activity {
     private boolean backupOffered;
     /** Links already tried for the current channel (other copies of the same channel). */
     private final java.util.Set<String> triedLinks = new java.util.HashSet<>();
+    private final java.util.Set<String> refreshTried = new java.util.HashSet<>();
+    private final java.util.Set<String> upstreamTried = new java.util.HashSet<>();
     private boolean keepTried;
     private long startRequestedAt;
     private boolean hasBeenReadyLogged;
@@ -290,12 +262,7 @@ public class PlayerActivity extends Activity {
         playerView = findViewById(R.id.player);
         info = findViewById(R.id.info);
         error = findViewById(R.id.error);
-        adDim = findViewById(R.id.adDim);
-        adBadge = findViewById(R.id.adBadge);
-        skipButton = findViewById(R.id.skipButton);
-        skipButton.setOnClickListener(v -> doSkip());
         setUpControls();
-        handler.post(playbackTick);
 
         final GestureDetector gestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
             @Override
@@ -504,7 +471,6 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        handler.removeCallbacks(playbackTick);
         netExec.shutdownNow();
     }
 
@@ -663,11 +629,6 @@ public class PlayerActivity extends Activity {
         }
 
         @Override
-        public void onTimelineChanged(androidx.media3.common.Timeline timeline, int reason) {
-            refreshAdBreaks(); // a live playlist update may add or end a break
-        }
-
-        @Override
         public void onTracksChanged(Tracks tracks) {
             if (info.getVisibility() == View.VISIBLE) updateInfoText();
         }
@@ -814,7 +775,6 @@ public class PlayerActivity extends Activity {
             }
         }
         usingHls = asHls;
-        resetBreaksAndSkip(c);
         startRequestedAt = System.currentTimeMillis();
         Source src = PlaybackQueue.sourceFor(c);
         AppLog.i("play", "▶ " + c.name + (src != null && !src.name.isEmpty() ? " · " + src.name : "")
@@ -845,25 +805,16 @@ public class PlayerActivity extends Activity {
         resizeIdx = rememberedResize >= 0 && rememberedResize < RESIZE_MODES.length ? rememberedResize : 0;
         playerView.setResizeMode(RESIZE_MODES[resizeIdx]);
 
-        ytToken++; // forget any YouTube lookup still running for the previous item
-        ytNow = null;
-        ytTitle = null;
-        ytLine = "";
-        ytSegments = new ArrayList<>();
-        ytSkipped.clear();
-        if (YouTube.isPlayable(c.url)) {
-            startYouTube(c);
-            return;
-        }
-
         // Every request (playlist, segments, keys) carries the stream's headers, like a browser would.
+        // StreamKeys also serves data: keys and adds the channel list's #EXT-X-KEY to playlists
         Map<String, String> headers = new HashMap<>(
                 StreamHeaders.forChannel(c, sourceUa(c)));
         String ua = headers.remove(Channel.UA);
         OkHttpDataSource.Factory http = new OkHttpDataSource.Factory(httpClient()).setUserAgent(ua)
                 .setTransferListener(meter); // counts every byte downloaded (data meter)
         if (!headers.isEmpty()) http.setDefaultRequestProperties(headers);
-        DataSource.Factory dataSource = new DefaultDataSource.Factory(this, http);
+        DataSource.Factory dataSource = StreamKeys.wrap(
+                new DefaultDataSource.Factory(this, http), c.hlsKey);
 
         MediaItem.Builder item = new MediaItem.Builder().setUri(c.url);
         if (asHls) item.setMimeType(MimeTypes.APPLICATION_M3U8);
@@ -872,14 +823,16 @@ public class PlayerActivity extends Activity {
             item.setLiveConfiguration(new MediaItem.LiveConfiguration.Builder()
                     .setTargetOffsetMs(liveOffset).build());
         }
-        // Licensed DRM: the provider's licence server issues the keys (as in their own apps)
+        // Licensed DRM: the provider's licence server issues the keys (as in their own apps);
+        // a key written straight into the playlist is used directly instead
         MediaItem.DrmConfiguration drmConfig = drmConfigFor(c);
         if (drmConfig != null) {
             item.setDrmConfiguration(drmConfig);
             AppLog.i("play", "DRM: " + drmName(drmConfig.scheme)
-                    + " · licence " + AppLog.safe(String.valueOf(drmConfig.licenseUri)));
+                    + (c.inlineKey() != null ? " · key written in the playlist (no licence server)"
+                    : " · licence " + AppLog.safe(String.valueOf(drmConfig.licenseUri))));
         } else if (c.drm) {
-            AppLog.w("play", "DRM: flagged protected but no licence server was given");
+            AppLog.w("play", "DRM: flagged protected but no key or licence was found");
         }
         MediaSource media = new DefaultMediaSourceFactory(dataSource)
                 .setDrmSessionManagerProvider(drmSessionManagerProvider(c, http))
@@ -976,15 +929,29 @@ public class PlayerActivity extends Activity {
     }
 
     private void showDrmMessage(Channel c) {
+        if (tryKeyedAlternative()) return; // a version with keys may exist in another playlist
+        if (tryUpstreamKeys(c)) return;    // or the list reveals where its keys come from
         showError("🔒 \"" + c.name + "\" is encrypted (DRM)\n\n"
                 + "It can only be played in the broadcaster's own app, so abah2jer can't play it.\n"
                 + "This isn't a problem with your internet or the app.\n\nPress ▲/▼ or swipe to change channel");
         offerBackup("is encrypted", false); // maybe another version isn't
     }
 
-    /** DRM session manager: licences come from the provider's licence server. */
+    /**
+     * DRM session manager: ClearKey answered from the playlist's own key when one is written
+     * there, otherwise the usual licence-server session manager.
+     */
     private androidx.media3.exoplayer.drm.DrmSessionManagerProvider drmSessionManagerProvider(
             Channel c, DataSource.Factory http) {
+        InlineKey inline = c.inlineKey();
+        if (inline != null) {
+            androidx.media3.exoplayer.drm.DrmSessionManager local =
+                    new androidx.media3.exoplayer.drm.DefaultDrmSessionManager.Builder()
+                            .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID,
+                                    androidx.media3.exoplayer.drm.FrameworkMediaDrm.DEFAULT_PROVIDER)
+                            .build(new InlineClearKeyCallback(inline));
+            return item -> local;
+        }
         androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider provider =
                 new androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider();
         provider.setDrmHttpDataSourceFactory(http);
@@ -993,6 +960,10 @@ public class PlayerActivity extends Activity {
 
     /** Licence settings for a channel: from the playlist line, else from the playlist's settings. */
     private MediaItem.DrmConfiguration drmConfigFor(Channel c) {
+        if (c.inlineKey() != null) {
+            // Key written straight into the playlist: ClearKey, answered locally (no server)
+            return new MediaItem.DrmConfiguration.Builder(C.CLEARKEY_UUID).build();
+        }
         String server = c.licenseServer();
         String type = c.drmType;
         Map<String, String> headers = c.licenseHeaders();
@@ -1033,8 +1004,10 @@ public class PlayerActivity extends Activity {
         if (isDrmError(e)) {
             Channel c = list.get(index);
             if (MainActivity.hasLicence(c, PlaybackQueue.sourceFor(c))) {
+                if (tryKeyedAlternative()) return;   // another playlist may have fresher keys
+                if (refreshSourceAndRetry(c)) return; // or the keys rotated: re-download and retry
                 showError("🔒 Couldn't decrypt this channel\n" + e.getErrorCodeName()
-                        + "\n\nCheck the licence details from your provider (playlist settings), "
+                        + "\n\nCheck the licence details or key from your provider (playlist settings), "
                         + "or that your subscription covers this channel.\n\nPress ▲/▼ to change channel");
                 return;
             }
@@ -1057,7 +1030,7 @@ public class PlayerActivity extends Activity {
             return;
         }
         Channel c = list.get(index);
-        if (!triedHls && !usingHls && !looksHls(c.url) && !YouTube.isPlayable(c.url)
+        if (!triedHls && !usingHls && !looksHls(c.url)
                 && e.errorCode != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
             triedHls = true;
             AppLog.w("play", "retrying as HLS");
@@ -1073,12 +1046,6 @@ public class PlayerActivity extends Activity {
             handler.postDelayed(() -> {
                 if (forIndex == index) startChannel(hls);
             }, 2000L * retries);
-            return;
-        }
-        if (YouTube.isPlayable(c.url)) {
-            showError("Can't play this YouTube video\n" + e.getErrorCodeName()
-                    + "\n\nIf every YouTube video fails, YouTube has changed something and the app needs an update."
-                    + "\n\nPress ▲/▼ or swipe to change channel");
             return;
         }
         showError("Checking your connection…");
@@ -1099,6 +1066,7 @@ public class PlayerActivity extends Activity {
                 }
                 if (probe == StreamProbe.PROTECTED) {
                     if (MainActivity.hasLicence(failing, PlaybackQueue.sourceFor(failing))) {
+                        if (tryKeyedAlternative()) return;
                         showError("🔒 Couldn't get a licence for this channel\n\nCheck the licence details "
                                 + "from your provider, or that your subscription covers it.\n\nPress ▲/▼ to change channel");
                         return;
@@ -1321,6 +1289,94 @@ public class PlayerActivity extends Activity {
             return true;
         }
         return false;
+    }
+
+    /**
+     * The list stripped the keys but its companion file (Name/URL/Source) reveals the upstream
+     * playlist the channel came from: fetch that list and take over its keys — automatically.
+     */
+    private boolean tryUpstreamKeys(Channel c) {
+        final Source s = PlaybackQueue.sourceFor(c);
+        if (s == null || !upstreamTried.add(c.url)) return false;
+        showError("🔒 \"" + c.name + "\" is encrypted and this list carries no keys.\n\n"
+                + "Fetching keys from the upstream list…");
+        netExec.execute(() -> {
+            final boolean got = ChannelLoader.harvestKeys(getApplicationContext(), s, c);
+            handler.post(() -> {
+                if (player == null || index >= list.size() || !list.get(index).url.equals(c.url)) return;
+                if (got) {
+                    startChannel(usingHls);
+                } else {
+                    showError("🔒 \"" + c.name + "\" is encrypted (DRM)\n\n"
+                            + "It can only be played in the broadcaster's own app, so abah2jer can't play it.\n"
+                            + "This isn't a problem with your internet or the app.\n\n"
+                            + "Press ▲/▼ or swipe to change channel");
+                    offerBackup("is encrypted", false);
+                }
+            });
+        });
+        return true;
+    }
+
+    /** Silently switches to a version of this channel that has key material (another playlist). */
+    private boolean tryKeyedAlternative() {
+        Channel cur = list.get(index);
+        List<Channel> pool = PlaybackQueue.versionsIndex != null
+                ? PlaybackQueue.versionsIndex.get(cur.baseName())
+                : (PlaybackQueue.allChannels != null ? PlaybackQueue.allChannels : list);
+        for (Channel alt : ChannelMatch.alternatives(cur, pool)) {
+            if (triedLinks.contains(Dedupe.urlKey(alt))) continue;
+            if (!MainActivity.hasLicence(alt, PlaybackQueue.sourceFor(alt))) continue;
+            Source s = PlaybackQueue.sourceFor(alt);
+            Toast.makeText(this, "Trying the version with keys"
+                    + (s != null && !s.name.isEmpty() ? " from " + s.name : "") + "…",
+                    Toast.LENGTH_SHORT).show();
+            triedLinks.add(Dedupe.urlKey(cur));
+            triedLinks.add(Dedupe.urlKey(alt));
+            keepTried = true;
+            originals.put(alt, originalOf(cur));
+            playAlternative(alt);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * The keys may have rotated: re-download the channel's playlist (fresh keys land in the
+     * cache too), swap in the re-parsed channel and try again — once per link per session.
+     */
+    private boolean refreshSourceAndRetry(Channel c) {
+        final Source s = PlaybackQueue.sourceFor(c);
+        if (s == null || !refreshTried.add(c.url)) return false;
+        showError("🔒 Couldn't decrypt \"" + c.name + "\" — the keys may have changed.\n\n"
+                + "Updating the playlist and retrying…");
+        netExec.execute(() -> {
+            Channel updated = null;
+            try {
+                for (Channel x : ChannelLoader.load(getApplicationContext(), s, true)) {
+                    if (x.url.equals(c.url)) {
+                        updated = x;
+                        break;
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            final Channel fresh = updated;
+            handler.post(() -> {
+                if (player == null || index >= list.size()) return;
+                if (!list.get(index).url.equals(c.url)) return; // user moved on
+                if (fresh == null) {
+                    showError("🔒 Couldn't decrypt \"" + c.name + "\"\n\nCouldn't update the playlist "
+                            + "to check for new keys — use Refresh in the channel list.\n\n"
+                            + "Press ▲/▼ to change channel");
+                    return;
+                }
+                originals.put(fresh, originalOf(c));
+                list.set(index, fresh);
+                startChannel(usingHls);
+            });
+        });
+        return true;
     }
 
     private void playAlternative(Channel alt) {
@@ -1703,9 +1759,7 @@ public class PlayerActivity extends Activity {
 
     private void updateInfoText() {
         Channel c = list.get(index);
-        StringBuilder t = new StringBuilder().append(channelNumber(index)).append("   ")
-                .append(ytTitle != null ? ytTitle : c.name).append('\n').append(c.group);
-        if (!ytLine.isEmpty()) t.append('\n').append(ytLine);
+        StringBuilder t = new StringBuilder().append(channelNumber(index)).append("   ").append(c.name).append('\n').append(c.group);
         if (player != null) {
             Format f = player.getVideoFormat();
             if (f != null) {
@@ -1804,7 +1858,7 @@ public class PlayerActivity extends Activity {
     private void updateControls() {
         if (list == null || list.isEmpty()) return;
         Channel c = list.get(index);
-        ctlName.setText(ytTitle != null ? ytTitle : c.name);
+        ctlName.setText(c.name);
         String group = c.group == null ? "" : c.group;
         ctlSub.setText("CH " + channelNumber(index) + (group.isEmpty() ? "" : " · " + group));
         String initial = "?";
@@ -2020,288 +2074,6 @@ public class PlayerActivity extends Activity {
                 .show();
     }
 
-    // ---------- YouTube ----------
-
-    private void startYouTube(final Channel c) {
-        final int token = ytToken;
-        final int forIndex = index;
-        player.stop();
-        showError("Loading from YouTube…");
-        final int maxHeight = QualityCap.maxHeight(qualityCap);
-        final String categories = Store.sponsorCategories(this);
-        final boolean votesOn = Store.ytVotes(this), deArrowOn = Store.ytDeArrow(this);
-        netExec.execute(() -> {
-            YouTube.Resolved got = null;
-            Exception failure = null;
-            try {
-                got = YouTube.resolve(c.url, maxHeight);
-            } catch (Exception e) {
-                failure = e;
-            }
-            List<YtExtras.Segment> segs = new ArrayList<>();
-            long[] votes = null;
-            String better = null;
-            if (got != null) {
-                if (!got.live) segs = YtExtras.segments(got.videoId, categories);
-                if (votesOn) votes = YtExtras.votes(got.videoId);
-                if (deArrowOn) better = YtExtras.betterTitle(got.videoId);
-            }
-            final YouTube.Resolved r = got;
-            final Exception err = failure;
-            final List<YtExtras.Segment> fSegs = segs;
-            final long[] fVotes = votes;
-            final String fBetter = better;
-            handler.post(() -> {
-                if (player == null || token != ytToken || forIndex != index) return; // moved on
-                if (r == null) {
-                    AppLog.e("youtube", c.name + ": " + (err == null ? "no result" : err.getClass().getSimpleName()
-                            + " · " + err.getMessage()));
-                    showError(youTubeErrorText(err));
-                    return;
-                }
-                ytNow = r;
-                ytSegments = fSegs;
-                ytTitle = fBetter != null ? fBetter : (r.title != null && !r.title.isEmpty() ? r.title : null);
-                StringBuilder line = new StringBuilder("▶ YouTube");
-                if (r.uploader != null && !r.uploader.isEmpty()) line.append(" · ").append(r.uploader);
-                line.append(" · ").append(r.quality);
-                if (fVotes != null) {
-                    line.append("\n👍 ").append(YtExtras.shortCount(fVotes[0]))
-                            .append("   👎 ").append(YtExtras.shortCount(fVotes[1]));
-                }
-                if (fBetter != null) line.append("\nTitle from DeArrow");
-                if (!fSegs.isEmpty()) line.append("\nSponsorBlock: ").append(fSegs.size())
-                        .append(fSegs.size() == 1 ? " part" : " parts").append(" will be skipped");
-                ytLine = line.toString();
-                AppLog.i("youtube", "resolved " + (r.live ? "live" : r.quality)
-                        + (fSegs.isEmpty() ? "" : " · " + fSegs.size() + " SponsorBlock segments"));
-                try {
-                    OkHttpDataSource.Factory http = new OkHttpDataSource.Factory(httpClient())
-                            .setUserAgent(YtDownloader.USER_AGENT).setTransferListener(meter);
-                    MediaSource media = YouTube.mediaSource(r, new DefaultDataSource.Factory(this, http), meter,
-                            BufferMode.liveOffsetMs(bufferMode));
-                    player.setMediaSource(media);
-                    player.prepare();
-                    player.setPlayWhenReady(true);
-                    firstFrameSeen = false;
-                    scheduleNoVideoWatchdog();
-                    if (controls.getVisibility() == View.VISIBLE) updateControls();
-                    if (info.getVisibility() == View.VISIBLE) updateInfoText();
-                } catch (Exception e) {
-                    AppLog.e("youtube", "couldn't build the player source: " + e.getMessage());
-                    showError(youTubeErrorText(e));
-                }
-            });
-        });
-    }
-
-    private static String youTubeErrorText(Exception e) {
-        String what = e == null ? "" : e.getClass().getSimpleName();
-        String msg = e == null || e.getMessage() == null ? "" : e.getMessage();
-        String why;
-        if (what.contains("NotBot")) why = "YouTube wants to check this connection isn't a bot. Try again later.";
-        else if (what.contains("AgeRestricted")) why = "This video is age-restricted and needs a YouTube sign-in.";
-        else if (what.contains("Private")) why = "This video is private.";
-        else if (what.contains("Geographic")) why = "This video isn't available in your country.";
-        else if (what.contains("Paid") || what.contains("YoutubeMusicPremium")) why = "This video needs a paid YouTube subscription.";
-        else if (msg.contains("isn't live")) why = "This channel isn't live right now.";
-        else if (what.contains("ContentNotAvailable")) why = "This video isn't available.";
-        else why = "YouTube may have changed something; if every video fails, the app needs an update.\n(" + what + ")";
-        return "▶ Couldn't play this YouTube video\n\n" + why
-                + "\n\nHold the screen (or MENU) → Open in another YouTube app, e.g. NewPipe or SmartTube"
-                + "\nPress ▲/▼ or swipe to change channel";
-    }
-
-    /** Hands a YouTube link to another app (NewPipe, SmartTube, YouTube…) — e.g. while YouTube is broken here. */
-    private void openInOtherApp(String url) {
-        Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-        try {
-            Intent chooser = Intent.createChooser(view, "Open with");
-            if (Build.VERSION.SDK_INT >= 24) {
-                chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,
-                        new android.content.ComponentName[]{new android.content.ComponentName(this, PlayerActivity.class)});
-            }
-            startActivity(chooser);
-        } catch (Exception e) {
-            Toast.makeText(this, "No other app can open YouTube links. Install NewPipe or SmartTube.",
-                    Toast.LENGTH_LONG).show();
-        }
-    }
-
-    /** SponsorBlock: jump over each chosen segment once (seeking back into it later plays it). */
-    private void updateSponsorSkip() {
-        if (player == null || ytSegments.isEmpty() || !player.isPlaying()) return;
-        long pos = player.getCurrentPosition();
-        for (int i = 0; i < ytSegments.size(); i++) {
-            YtExtras.Segment s = ytSegments.get(i);
-            if (pos >= s.startMs && pos < s.endMs - 500 && !ytSkipped.contains(i)) {
-                ytSkipped.add(i);
-                player.seekTo(s.endMs);
-                AppLog.i("youtube", "skipped " + s.category + " (" + ((s.endMs - s.startMs) / 1000) + "s)");
-                Toast.makeText(this, "Skipped: " + YtExtras.categoryName(s.category)
-                        + " (" + ((s.endMs - s.startMs) / 1000) + "s)", Toast.LENGTH_SHORT).show();
-                return;
-            }
-        }
-    }
-
-    // ---------- ad breaks ----------
-
-    /** Re-reads the break markers from the latest live playlist. */
-    private void refreshAdBreaks() {
-        List<long[]> found = new ArrayList<>();
-        Object m = player != null ? player.getCurrentManifest() : null;
-        if (m instanceof androidx.media3.exoplayer.hls.HlsManifest) {
-            androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist p =
-                    ((androidx.media3.exoplayer.hls.HlsManifest) m).mediaPlaylist;
-            if (p != null && !p.hasEndTag) { // live only
-                long[] starts = new long[p.segments.size()];
-                for (int i = 0; i < starts.length; i++) starts[i] = p.segments.get(i).relativeStartTimeUs;
-                found = AdBreaks.find(p.tags, starts, p.durationUs, p.hasProgramDateTime ? p.startTimeUs : -1);
-            }
-        }
-        adBreaks = found;
-    }
-
-    private void updateAdBreak() {
-        if (player == null) return;
-        int mode = Store.adBreakMode(this);
-        long[] b = null;
-        if (mode != 0 && !adBreaks.isEmpty() && player.isCurrentMediaItemLive()
-                && System.currentTimeMillis() >= unmutedUntilMs) {
-            b = AdBreaks.at(adBreaks, player.getCurrentPosition() * 1000L);
-        }
-        if (b == null) {
-            if (inAdBreak) endAdBreak();
-            return;
-        }
-        if (!inAdBreak) {
-            inAdBreak = true;
-            AppLog.i("play", "ad break marked by the channel: " + (mode == 2 ? "muted and dimmed" : "muted"));
-        }
-        player.setVolume(0f);
-        adDim.setVisibility(mode == 2 ? View.VISIBLE : View.GONE);
-        long left = (b[1] / 1000 - player.getCurrentPosition()) / 1000;
-        adBadge.setText("🔇 Ad break" + (left > 0 && left < 600 ? " · " + left + "s" : ""));
-        adBadge.setVisibility(View.VISIBLE);
-    }
-
-    private void endAdBreak() {
-        if (inAdBreak) AppLog.i("play", "ad break over: sound back on");
-        inAdBreak = false;
-        if (player != null) player.setVolume(1f);
-        adDim.setVisibility(View.GONE);
-        adBadge.setVisibility(View.GONE);
-    }
-
-    private void unmuteThisBreak() {
-        if (player == null) return;
-        long[] b = AdBreaks.at(adBreaks, player.getCurrentPosition() * 1000L);
-        long left = b != null ? Math.max(0, b[1] / 1000 - player.getCurrentPosition()) : 60_000;
-        unmutedUntilMs = System.currentTimeMillis() + left + 2_000;
-        endAdBreak();
-    }
-
-    // ---------- skip intro / credits ----------
-
-    private void resetBreaksAndSkip(Channel c) {
-        adBreaks = new ArrayList<>();
-        unmutedUntilMs = 0;
-        endAdBreak();
-        showKey = IntroSkip.showKey(c.name);
-        marks = Store.introMarks(this, showKey);
-        introAutoSkipped = false;
-        hideSkip();
-    }
-
-    private void updateSkip() {
-        if (player == null || showKey == null || player.isCurrentMediaItemLive()) {
-            hideSkip();
-            return;
-        }
-        long dur = player.getDuration();
-        if (dur == C.TIME_UNSET) {
-            hideSkip();
-            return;
-        }
-        int o = IntroSkip.offer(marks, player.getCurrentPosition(), dur);
-        if (o == IntroSkip.SKIP_INTRO && !introAutoSkipped && Store.autoSkipIntro(this)) {
-            introAutoSkipped = true;
-            player.seekTo(marks.introEndMs);
-            Toast.makeText(this, "Skipped the intro", Toast.LENGTH_SHORT).show();
-            hideSkip();
-            return;
-        }
-        if (o == skipOffer) return;
-        skipOffer = o;
-        if (o == IntroSkip.NONE) {
-            skipButton.setVisibility(View.GONE);
-            return;
-        }
-        skipButton.setText(o == IntroSkip.SKIP_INTRO ? "Skip intro  ⏭"
-                : nextEpisodeIndex() >= 0 ? "Next episode  ⏭" : "Skip credits  ⏭");
-        skipButton.setVisibility(View.VISIBLE);
-        if (controls.getVisibility() != View.VISIBLE) skipButton.requestFocus();
-    }
-
-    private void hideSkip() {
-        skipOffer = IntroSkip.NONE;
-        if (skipButton != null) skipButton.setVisibility(View.GONE);
-    }
-
-    private void doSkip() {
-        if (player == null) return;
-        int o = skipOffer;
-        hideSkip();
-        if (o == IntroSkip.SKIP_INTRO) {
-            introAutoSkipped = true;
-            player.seekTo(marks.introEndMs);
-        } else if (o == IntroSkip.SKIP_CREDITS) {
-            int next = nextEpisodeIndex();
-            if (next >= 0) playNow(next);
-            else player.seekTo(Math.max(0, player.getDuration() - 500));
-        }
-    }
-
-    /** The next item in the list when it's another episode of the same show, else -1. */
-    private int nextEpisodeIndex() {
-        int n = index + 1;
-        if (showKey == null || n >= list.size()) return -1;
-        return showKey.equals(IntroSkip.showKey(list.get(n).name)) ? n : -1;
-    }
-
-    /** which: 0 intro start, 1 intro end, 2 credits start, -1 clear all. */
-    private void saveMark(int which, long posMs) {
-        if (showKey == null || player == null) return;
-        String msg;
-        if (which == -1) {
-            marks = new IntroSkip.Marks();
-            msg = "Intro and credits marks cleared";
-        } else if (which == 0) {
-            marks.introStartMs = posMs;
-            msg = "Intro starts at " + clock(posMs) + (marks.introEndMs > posMs ? "" : "\nNow mark where it ends");
-        } else if (which == 1) {
-            if (marks.introStartMs >= posMs) marks.introStartMs = -1; // start after end: forget it
-            marks.introEndMs = posMs;
-            msg = "Intro ends at " + clock(posMs);
-        } else {
-            long dur = player.getDuration();
-            if (dur == C.TIME_UNSET || posMs >= dur) return;
-            marks.creditsFromEndMs = dur - posMs;
-            msg = "Credits start " + clock(dur - posMs) + " before the end";
-        }
-        Store.setIntroMarks(this, showKey, marks);
-        skipOffer = -1; // redraw the button with the new marks
-        updateSkip();
-        Toast.makeText(this, msg + "\nUsed for every episode of this show", Toast.LENGTH_LONG).show();
-    }
-
-    private static String clock(long ms) {
-        long t = Math.max(0, ms / 1000);
-        return t >= 3600 ? String.format(Locale.US, "%d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60)
-                : String.format(Locale.US, "%d:%02d", t / 60, t % 60);
-    }
-
     private void showPlayerMenu() {
         if (player == null) return;
         final List<String> labels = new ArrayList<>();
@@ -2313,27 +2085,6 @@ public class PlayerActivity extends Activity {
             actions.add(() -> seekBy(-30_000));
             labels.add("🔴 Go to live");
             actions.add(this::goLive);
-        }
-        if (YouTube.isPlayable(list.get(index).url)) {
-            labels.add("▶ Open in another YouTube app…");
-            actions.add(() -> openInOtherApp(list.get(index).url));
-        }
-        if (inAdBreak) {
-            labels.add("🔊 Unmute this ad break");
-            actions.add(this::unmuteThisBreak);
-        }
-        if (showKey != null && canSeek() && !player.isCurrentMediaItemLive()) {
-            final long pos = player.getCurrentPosition();
-            labels.add("⏮ Intro starts here (" + clock(pos) + ")");
-            actions.add(() -> saveMark(0, pos));
-            labels.add("⏭ Intro ends here (" + clock(pos) + ")");
-            actions.add(() -> saveMark(1, pos));
-            labels.add("🎬 Credits start here (" + clock(pos) + ")");
-            actions.add(() -> saveMark(2, pos));
-            if (!marks.isEmpty()) {
-                labels.add("🗑 Clear intro & credits marks for this show");
-                actions.add(() -> saveMark(-1, 0));
-            }
         }
         labels.add("💬 Captions…");
         actions.add(this::showCaptionMenu);
@@ -2393,10 +2144,6 @@ public class PlayerActivity extends Activity {
                 case KeyEvent.KEYCODE_DPAD_CENTER:
                 case KeyEvent.KEYCODE_ENTER:
                     if (event.getRepeatCount() > 0) return true;
-                    if (skipButton.getVisibility() == View.VISIBLE && controls.getVisibility() != View.VISIBLE) {
-                        doSkip(); // "Skip intro" / "Skip credits" is on screen: OK presses it
-                        return true;
-                    }
                     if (controls.getVisibility() == View.VISIBLE) togglePause();
                     else showInfo();
                     return true;
