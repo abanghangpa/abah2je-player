@@ -86,6 +86,15 @@ public class HelpersTest {
     }
 
     @Test
+    public void geoBlockedNames() {
+        assertTrue(Channel.isGeoBlockedName("51 Radio TV 480p Geoblocked"));
+        assertTrue(Channel.isGeoBlockedName("ABC News [Geo-blocked]"));
+        assertTrue(Channel.isGeoBlockedName("RTP 1 (Geo Restricted)"));
+        assertTrue(!Channel.isGeoBlockedName("Geography Channel"));
+        assertTrue(!Channel.isGeoBlockedName("24 News HD"));
+    }
+
+        @Test
     public void hlsStreamFiles() {
         assertTrue(RepoLists.isHlsStream("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nlow/index.m3u8\n"));
         assertTrue(RepoLists.isHlsStream("#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nseg1.ts\n"));
