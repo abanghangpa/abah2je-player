@@ -2017,111 +2017,233 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------- Settings: full screen, grouped, with switches ----------
+
+    private android.app.Dialog settingsDialog;
+    private android.widget.LinearLayout settingsBody;
+
     private void showSettings() {
-        final boolean sweep = Store.sweepEnabled(this);
-        final boolean resume = Store.resumeLast(this);
-        final boolean pip = Store.pipEnabled(this);
-        final boolean afr = Store.matchFrameRate(this);
-        final boolean level = Store.levelVolume(this);
-        final boolean cc = Store.captionsOn(this);
-        final boolean dup = Store.hideDuplicates(this);
-        final boolean drm = Store.drmBlock(this);
-        String[] items = {
-                "Quality: " + QualityCap.NAMES[Store.qualityCap(this)],
-                "Buffer: " + BufferMode.NAMES[Store.bufferMode(this)],
-                (afr ? "✓ " : "✗ ") + "Match TV refresh rate (smooth motion)",
-                (level ? "✓ " : "✗ ") + "Even out volume between channels",
-                (cc ? "✓ " : "✗ ") + "Show captions when available",
-                (dup ? "✓ " : "✗ ") + "Merge duplicate channels (one row per channel)",
-                "Undo all \"don't merge\" choices (" + Store.neverMerge(this).size() + ")",
-                (sweep ? "✓ " : "✗ ") + "Check all channels in the background",
-                "Re-check all channels (forget saved \"online\" results)",
-                "Hidden playlists, lists & groups (" + Store.hidden(this).size() + ")…",
-                (resume ? "✓ " : "✗ ") + "Open the last channel when the app starts",
-                "🔒 PIN lock…",
-                "📲 Share setup (phone ↔ TV, backup)…",
-                (pip ? "✓ " : "✗ ") + "Picture-in-picture on phone (keep watching in a small window)",
-                (drm ? "✓ " : "✗ ") + "🔒 Block DRM-protected channels (off: always try to play)",
-                "📝 Logs (see / share what happened)…",
-                "⏱ Screen time limit for kids: " + ScreenTime.label(ScreenTime.limitMinutes(this)) + "…"};
-        new AlertDialog.Builder(this)
-                .setTitle("Settings")
-                .setItems(items, (d, which) -> {
-                    switch (which) {
-                        case 0: showQualityCaps(); return;
-                        case 1: showBufferModes(); return;
-                        case 2: Store.setMatchFrameRate(this, !afr); break;
-                        case 3: Store.setLevelVolume(this, !level); break;
-                        case 4: Store.setCaptionsOn(this, !cc); break;
-                        case 5:
-                            Store.setHideDuplicates(this, !dup);
-                            rebuildGroups();
-                            break;
-                        case 6:
-                            Store.clearNeverMerge(this);
-                            rebuildGroups();
-                            break;
-                        case 7:
-                            Store.setSweepEnabled(this, !sweep);
-                            if (sweep) stopSweep();
-                            else startSweep();
-                            break;
-                        case 9:
-                            showHiddenManager();
-                            return;
-                        case 10:
-                            Store.setResumeLast(this, !resume);
-                            break;
-                        case 11:
-                            showPinSettings();
-                            return;
-                        case 12:
-                            showShareSetup();
-                            return;
-                        case 13:
-                            Store.setPipEnabled(this, !pip);
-                            break;
-                        case 14: {
-                            Store.setDrmBlock(this, !drm);
-                            Toast.makeText(this, drm
-                                    ? "DRM channels won't be blocked — everything will be tried"
-                                    : "DRM channels will be blocked up front with the 🔒 message",
-                                    Toast.LENGTH_SHORT).show();
-                            break;
-                        }
-                        case 15:
-                            showLogs(false);
-                            return;
-                        case 16:
-                            if (Store.pinHash(this) == null) {
-                                new AlertDialog.Builder(this)
-                                        .setTitle("Screen time limit")
-                                        .setMessage("First choose a parent PIN, so the limit can't be changed "
-                                                + "or skipped without you.")
-                                        .setPositiveButton("Choose PIN", (d2, w2) -> setNewPin(this::showScreenTimeLimits))
-                                        .setNegativeButton("Cancel", null)
-                                        .show();
-                            } else {
-                                askPin(this::showScreenTimeLimits);
-                            }
-                            return;
-                        default: {
-                            final android.content.Context app = getApplicationContext();
-                            stopSweep();
-                            modelExec.execute(() -> {
-                                StatusStore.get(app).clearOnline();
-                                StatusStore.get(app).save();
-                            });
-                            sweptNow.set(0);
-                            rebuildGroups(); // the sweep restarts once the list is rebuilt
-                            Toast.makeText(this, "All channels will be checked again", Toast.LENGTH_SHORT).show();
-                            break;
-                        }
+        if (settingsDialog != null && settingsDialog.isShowing()) return;
+        settingsDialog = new android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setBackgroundResource(R.color.bg);
+        scroll.setFillViewport(true);
+        settingsBody = new android.widget.LinearLayout(this);
+        settingsBody.setOrientation(android.widget.LinearLayout.VERTICAL);
+        settingsBody.setPadding(dp(16), dp(12), dp(16), dp(24));
+        int maxW = dp(720);
+        android.widget.FrameLayout centre = new android.widget.FrameLayout(this);
+        android.widget.FrameLayout.LayoutParams clp = new android.widget.FrameLayout.LayoutParams(-1, -2,
+                android.view.Gravity.CENTER_HORIZONTAL);
+        centre.addView(settingsBody, clp);
+        scroll.addView(centre);
+        settingsBody.post(() -> {
+            if (settingsBody.getWidth() > maxW) {
+                settingsBody.getLayoutParams().width = maxW;
+                settingsBody.requestLayout();
+            }
+        });
+        settingsDialog.setContentView(scroll);
+        // values change in the small menus opened from here: refresh when we're back on top
+        scroll.getViewTreeObserver().addOnWindowFocusChangeListener(has -> {
+            if (has && settingsDialog != null && settingsDialog.isShowing()) renderSettings();
+        });
+        renderSettings();
+        settingsDialog.show();
+    }
+
+    private void renderSettings() {
+        final android.widget.LinearLayout b = settingsBody;
+        b.removeAllViews();
+
+        android.widget.LinearLayout head = new android.widget.LinearLayout(this);
+        head.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        android.widget.ImageButton back = new android.widget.ImageButton(this);
+        back.setImageResource(R.drawable.ic_back);
+        back.setBackgroundResource(R.drawable.rail_button_bg);
+        back.setContentDescription("Close settings");
+        back.setOnClickListener(v -> settingsDialog.dismiss());
+        head.addView(back, new android.widget.LinearLayout.LayoutParams(dp(44), dp(44)));
+        TextView title = new TextView(this);
+        title.setText("Settings");
+        title.setTextColor(0xFFFFFFFF);
+        title.setTextSize(26);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        title.setPadding(dp(8), 0, 0, 0);
+        head.addView(title);
+        b.addView(head);
+
+        // FAMILY
+        android.widget.LinearLayout fam = settingsSection("FAMILY", true);
+        settingsRow(fam, R.drawable.ic_timer, "Screen time limit",
+                ScreenTime.enabled(this) ? ScreenTime.label(ScreenTime.limitMinutes(this)) + " a day" : "Off", true, () -> {
+                    if (Store.pinHash(this) == null) {
+                        new AlertDialog.Builder(this)
+                                .setTitle("Screen time limit")
+                                .setMessage("First choose a parent PIN, so the limit can't be changed or skipped without you.")
+                                .setPositiveButton("Choose PIN", (d2, w2) -> setNewPin(this::showScreenTimeLimits))
+                                .setNegativeButton("Cancel", null)
+                                .show();
+                    } else {
+                        askPin(this::showScreenTimeLimits);
                     }
-                    showSettings(); // reopen to show the new value
-                })
-                .setNegativeButton("Close", null)
-                .show();
+                });
+        settingsRow(fam, R.drawable.ic_lock, "PIN lock & recovery code", Store.pinHash(this) != null ? "On" : "Off", true,
+                this::showPinSettings);
+
+        // PLAYLISTS
+        android.widget.LinearLayout pl = settingsSection("PLAYLISTS", false);
+        settingsRow(pl, 0, "Manage playlists", String.valueOf(Store.sources(this).size()), false, this::showPlaylists);
+        settingsRow(pl, 0, "Hidden playlists, lists & groups", String.valueOf(Store.hidden(this).size()), false,
+                this::showHiddenManager);
+
+        // PLAYBACK
+        android.widget.LinearLayout pb = settingsSection("PLAYBACK", false);
+        settingsRow(pb, 0, "Quality", QualityCap.NAMES[Store.qualityCap(this)], false, this::showQualityCaps);
+        settingsRow(pb, 0, "Buffer", BufferMode.NAMES[Store.bufferMode(this)], false, this::showBufferModes);
+        settingsSwitch(pb, "Match TV refresh rate", "Smooth motion", Store.matchFrameRate(this),
+                on -> Store.setMatchFrameRate(this, on));
+        settingsSwitch(pb, "Even out volume", "Between channels", Store.levelVolume(this),
+                on -> Store.setLevelVolume(this, on));
+        settingsSwitch(pb, "Show captions when available", null, Store.captionsOn(this),
+                on -> Store.setCaptionsOn(this, on));
+        settingsSwitch(pb, "Open the last channel at start", null, Store.resumeLast(this),
+                on -> Store.setResumeLast(this, on));
+        settingsSwitch(pb, "Picture-in-picture on phone", "Keep watching in a small window", Store.pipEnabled(this),
+                on -> Store.setPipEnabled(this, on));
+        settingsSwitch(pb, "Block DRM-protected channels", "Off: always try to play", Store.drmBlock(this),
+                on -> Store.setDrmBlock(this, on));
+
+        // CHANNELS
+        android.widget.LinearLayout ch = settingsSection("CHANNELS", false);
+        settingsSwitch(ch, "Merge duplicate channels", "One row per channel", Store.hideDuplicates(this), on -> {
+            Store.setHideDuplicates(this, on);
+            rebuildGroups();
+        });
+        settingsSwitch(ch, "Check channels in the background", null, Store.sweepEnabled(this), on -> {
+            Store.setSweepEnabled(this, on);
+            if (on) startSweep();
+            else stopSweep();
+        });
+        settingsRow(ch, 0, "Re-check all channels", "Forget online results", false, () -> {
+            final android.content.Context app = getApplicationContext();
+            stopSweep();
+            modelExec.execute(() -> {
+                StatusStore.get(app).clearOnline();
+                StatusStore.get(app).save();
+            });
+            sweptNow.set(0);
+            rebuildGroups(); // the sweep restarts once the list is rebuilt
+            Toast.makeText(this, "All channels will be checked again", Toast.LENGTH_SHORT).show();
+        });
+        settingsRow(ch, 0, "Undo all \"don't merge\" choices", String.valueOf(Store.neverMerge(this).size()), false, () -> {
+            Store.clearNeverMerge(this);
+            rebuildGroups();
+            renderSettings();
+        });
+
+        // SETUP
+        android.widget.LinearLayout su = settingsSection("SETUP", false);
+        settingsRow(su, 0, "Share setup (phone ↔ TV, backup)", "Send / Receive", false, this::showShareSetup);
+        settingsRow(su, 0, "Logs", "See / share what happened", false, () -> showLogs(false));
+    }
+
+    /** A section title and its rounded card; returns the card to add rows to. */
+    private android.widget.LinearLayout settingsSection(String name, boolean family) {
+        TextView t = new TextView(this);
+        t.setText(name);
+        t.setTextColor(0xFF8A94A3);
+        t.setTextSize(12);
+        t.setLetterSpacing(0.12f);
+        t.setTypeface(null, android.graphics.Typeface.BOLD);
+        t.setPadding(dp(6), dp(20), 0, dp(6));
+        settingsBody.addView(t);
+        android.widget.LinearLayout card = new android.widget.LinearLayout(this);
+        card.setOrientation(android.widget.LinearLayout.VERTICAL);
+        android.graphics.drawable.GradientDrawable bg = rounded(family ? 0xFF1A1508 : 0xFF151A21, 16);
+        if (family) bg.setStroke(dp(1), getResources().getColor(R.color.star));
+        card.setBackground(bg);
+        card.setClipToOutline(true);
+        card.setTag(family ? "family" : null);
+        settingsBody.addView(card);
+        return card;
+    }
+
+    private android.widget.LinearLayout settingsRowBase(android.widget.LinearLayout card) {
+        if (card.getChildCount() > 0) {
+            View div = new View(this);
+            div.setBackgroundColor("family".equals(card.getTag()) ? 0xFF3A3018 : 0xFF1E242C);
+            card.addView(div, new android.widget.LinearLayout.LayoutParams(-1, 1));
+        }
+        android.widget.LinearLayout row = new android.widget.LinearLayout(this);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(52));
+        row.setPadding(dp(16), dp(8), dp(12), dp(8));
+        row.setBackgroundResource(R.drawable.list_selector);
+        row.setFocusable(true);
+        row.setClickable(true);
+        card.addView(row, new android.widget.LinearLayout.LayoutParams(-1, -2));
+        return row;
+    }
+
+    private TextView settingsLabel(String label, String sub) {
+        TextView t = new TextView(this);
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder(label);
+        if (sub != null) {
+            int st = sb.length();
+            sb.append('\n').append(sub);
+            sb.setSpan(new android.text.style.ForegroundColorSpan(0xFF9AA4B2), st, sb.length(), 0);
+            sb.setSpan(new android.text.style.RelativeSizeSpan(0.85f), st, sb.length(), 0);
+        }
+        t.setText(sb);
+        t.setTextColor(0xFFF2F5F8);
+        t.setTextSize(15);
+        return t;
+    }
+
+    private void settingsRow(android.widget.LinearLayout card, int icon, String label, String value,
+                             boolean family, final Runnable action) {
+        android.widget.LinearLayout row = settingsRowBase(card);
+        if (family) {
+            ImageView iv = new ImageView(this);
+            iv.setImageResource(icon != 0 ? icon : R.drawable.ic_star);
+            iv.setColorFilter(getResources().getColor(R.color.star));
+            android.widget.LinearLayout.LayoutParams ilp = new android.widget.LinearLayout.LayoutParams(dp(20), dp(20));
+            ilp.rightMargin = dp(12);
+            row.addView(iv, ilp);
+        }
+        TextView t = settingsLabel(label, null);
+        if (family) t.setTypeface(null, android.graphics.Typeface.BOLD);
+        row.addView(t, new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
+        if (value != null) {
+            TextView v = new TextView(this);
+            v.setText(value);
+            v.setTextSize(14);
+            v.setTextColor(family ? getResources().getColor(R.color.star) : 0xFF9AA4B2);
+            if (family) v.setTypeface(null, android.graphics.Typeface.BOLD);
+            v.setPadding(dp(8), 0, 0, 0);
+            row.addView(v);
+        }
+        row.setOnClickListener(v -> action.run());
+    }
+
+    private interface OnToggle { void set(boolean on); }
+
+    private void settingsSwitch(android.widget.LinearLayout card, String label, String sub, boolean checked,
+                                final OnToggle change) {
+        android.widget.LinearLayout row = settingsRowBase(card);
+        row.addView(settingsLabel(label, sub), new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
+        final android.widget.Switch sw = new android.widget.Switch(this);
+        sw.setChecked(checked);
+        sw.setFocusable(false);
+        sw.setClickable(false); // the whole row toggles it (works with a TV remote too)
+        sw.setContentDescription(label);
+        row.addView(sw);
+        row.setOnClickListener(v -> {
+            boolean on = !sw.isChecked();
+            sw.setChecked(on);
+            change.set(on);
+        });
     }
 
     private void showBufferModes() {
