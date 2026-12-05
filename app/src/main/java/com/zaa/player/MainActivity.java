@@ -246,6 +246,14 @@ public class MainActivity extends Activity {
             @Override
             public void onNothingSelected(AdapterView<?> p) {}
         });
+        // swipe a playlist or GitHub list left/right to delete it (other groups: hide)
+        SwipeRows.attach(groupList, pos -> pos >= 0 && pos < groupKeys.size() && isUserRow(groupKeys.get(pos)),
+                pos -> {
+                    if (pos >= groupKeys.size()) return;
+                    String k = groupKeys.get(pos);
+                    if (canDelete(k)) guardedDelete(k);
+                    else offerHide(k);
+                });
         groupList.setOnItemLongClickListener((p, v, pos, id) -> {
             if (pos >= 0 && pos < groupKeys.size()) showRowMenu(groupKeys.get(pos));
             return true;
@@ -1637,18 +1645,143 @@ public class MainActivity extends Activity {
         final boolean isLocked = Store.locked(this).contains(key);
         final boolean isPlaylist = key.startsWith(P_PREFIX);
         List<String> items = new ArrayList<>();
+        final List<Runnable> actions = new ArrayList<>();
         items.add("Hide \"" + name + "\"…");
+        actions.add(() -> offerHide(key));
         items.add(isLocked ? "🔓 Remove PIN lock" : "🔒 Lock with PIN");
-        if (isPlaylist) items.add("✎ Rename playlist…");
+        actions.add(() -> {
+            if (isLocked) askPin(() -> setLock(key, name, false));
+            else lockRow(key, name);
+        });
+        if (isPlaylist) {
+            items.add("✎ Rename playlist…");
+            actions.add(() -> renamePlaylist(key.substring(P_PREFIX.length())));
+        }
+        if (canDelete(key)) {
+            items.add(isPlaylist ? "🗑 Delete playlist…" : "🗑 Delete this list…");
+            actions.add(() -> guardedDelete(key));
+        }
         new AlertDialog.Builder(this)
                 .setTitle(name)
-                .setItems(items.toArray(new String[0]), (d, which) -> {
-                    if (which == 0) offerHide(key);
-                    else if (which == 2) renamePlaylist(key.substring(P_PREFIX.length()));
-                    else if (isLocked) askPin(() -> setLock(key, name, false));
-                    else lockRow(key, name);
-                })
+                .setItems(items.toArray(new String[0]), (d, which) -> actions.get(which).run())
                 .setNegativeButton("Close", null)
+                .show();
+    }
+
+    // ---------- deleting playlists and GitHub lists ----------
+
+    /** Playlist, list and group rows (not Favourites, A–Z, Quality and the like). */
+    private boolean isUserRow(String key) {
+        return key != null && (key.startsWith(P_PREFIX) || key.startsWith(F_PREFIX) || key.startsWith(G_PREFIX));
+    }
+
+    /** A playlist, or one whole list picked from a GitHub repo, can really be deleted. */
+    private boolean canDelete(String key) {
+        if (key == null) return false;
+        return key.startsWith(P_PREFIX) || repoListLabel(key) != null;
+    }
+
+    /** For a row that is one whole list of a "GitHub lists" playlist, that list's name; otherwise null. */
+    private String repoListLabel(String key) {
+        if (key == null || !(key.startsWith(F_PREFIX) || key.startsWith(G_PREFIX))) return null;
+        String sid = sourceIdOfKey(key);
+        Source s = sid == null ? null : sourcesById.get(sid);
+        if (s == null || !Source.TYPE_REPO.equals(s.type)) return null;
+        String name = key.substring(2 + sid.length() + 1);
+        if (key.startsWith(G_PREFIX) && name.contains(Library.SEP)) return null; // a group inside a list
+        for (String[] p : s.parts) if (p[0].equals(name)) return name;
+        return null;
+    }
+
+    /** Deleting something locked needs the PIN, so kids can't remove what a parent locked. */
+    private void guardedDelete(final String key) {
+        Set<String> l = Store.locked(this);
+        boolean locked = false;
+        for (String k = key; k != null && !locked; k = lib.parentOf.get(k)) locked = l.contains(k);
+        if (locked && Store.pinHash(this) != null) askPin(() -> askDelete(key));
+        else askDelete(key);
+    }
+
+    private void askDelete(final String key) {
+        if (key.startsWith(P_PREFIX)) {
+            askDeletePlaylist(key.substring(P_PREFIX.length()));
+            return;
+        }
+        final String label = repoListLabel(key);
+        if (label == null) {
+            offerHide(key); // a group inside an online list can't be removed from that file
+            return;
+        }
+        final String sid = sourceIdOfKey(key);
+        final Source s = Store.source(this, sid);
+        if (s == null) return;
+        int others = 0;
+        for (String[] p : s.parts) if (!label.equals(p[0])) others++;
+        if (others == 0) { // its only list: that's the whole playlist
+            askDeletePlaylist(sid);
+            return;
+        }
+        String pl = s.name.isEmpty() ? "this playlist" : "\"" + s.name + "\"";
+        new AlertDialog.Builder(this)
+                .setTitle("Delete \"" + label + "\"?")
+                .setMessage(String.format(Locale.US, "Removes this list and its %,d channels from %s. It won't be "
+                        + "downloaded again, even when the playlist refreshes.\n\nTo add it back: Playlists → edit %s "
+                        + "→ Find playlists.", groupCount(key), pl, pl))
+                .setPositiveButton("Delete", (d, w) -> deleteRepoList(sid, label))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void deleteRepoList(String sid, String label) {
+        Source s = Store.source(this, sid);
+        if (s == null) return;
+        List<String[]> keep = new ArrayList<>();
+        for (String[] p : s.parts) if (!label.equals(p[0])) keep.add(p);
+        s.parts = keep;
+        Store.saveSource(this, s);
+        setSources(Store.sources(this));
+        final String inside = label + Library.SEP;
+        List<Channel> old = channelsBySource.get(sid);
+        if (old != null) { // drop its channels now, no need to download the rest again
+            final List<Channel> left = new ArrayList<>();
+            for (Channel c : old) {
+                if (c.group == null || !(c.group.equals(label) || c.group.startsWith(inside))) left.add(c);
+            }
+            channelsBySource.put(sid, left);
+            final File cache = Store.cacheFile(this, sid);
+            modelExec.execute(() -> {
+                try {
+                    ChannelCache.write(cache, left);
+                } catch (java.io.IOException ignored) {
+                }
+            });
+        }
+        String g = G_PREFIX + sid + "|";
+        if (selectedKey != null && (selectedKey.equals(F_PREFIX + sid + "|" + label)
+                || selectedKey.equals(g + label) || selectedKey.startsWith(g + inside))) {
+            selectedKey = KEY_ALL;
+        }
+        rebuildGroups();
+        Toast.makeText(this, "Deleted: " + label, Toast.LENGTH_SHORT).show();
+    }
+
+    private void askDeletePlaylist(final String sid) {
+        final Source s = Store.source(this, sid);
+        if (s == null) return;
+        final String name = s.name.isEmpty() ? "this playlist" : s.name;
+        List<Channel> l = channelsBySource.get(sid);
+        new AlertDialog.Builder(this)
+                .setTitle("Delete playlist \"" + name + "\"?")
+                .setMessage((l != null ? String.format(Locale.US, "Its %,d channels", l.size()) : "Its channels")
+                        + ", and its favourites, hidden and locked rows, are removed from the app.\n\n"
+                        + "You can add it again later with its link.")
+                .setPositiveButton("Delete", (d, w) -> {
+                    Store.deleteSource(this, sid);
+                    if (selectedKey != null && sid.equals(sourceIdOfKey(selectedKey))) selectedKey = KEY_ALL;
+                    reloadEverything();
+                    Toast.makeText(this, "Deleted: " + name, Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
                 .show();
     }
 
@@ -2244,7 +2377,7 @@ public class MainActivity extends Activity {
         items[list.size()] = "+ Add playlist";
         items[list.size() + 1] = "⚙ Settings";
         final AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle(list.isEmpty() ? "Playlists" : "Playlists (tap to edit, hold to rename)")
+                .setTitle(list.isEmpty() ? "Playlists" : "Playlists (tap to edit, hold to rename, swipe to delete)")
                 .setItems(items, (d, which) -> {
                     if (which == list.size()) openSourceEditor(null);
                     else if (which == list.size() + 1) showSettings();
@@ -2252,6 +2385,10 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Close", null)
                 .show();
+        SwipeRows.attach(dlg.getListView(), pos -> pos >= 0 && pos < list.size(), pos -> {
+            dlg.dismiss();
+            guardedDelete(P_PREFIX + list.get(pos).id);
+        });
         dlg.getListView().setOnItemLongClickListener((p, v, pos, id) -> {
             if (pos >= list.size()) return false;
             dlg.dismiss();
