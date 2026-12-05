@@ -176,34 +176,101 @@ public final class SetupTransfer {
         return null;
     }
 
+    /** 8 characters (no 0/O, 1/I/L), shown as "K7M2-Q9XP": about 850 billion possibilities. */
     public static String newCode() {
-        return String.valueOf(1000 + new SecureRandom().nextInt(9000));
+        final String abc = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+        SecureRandom rnd = new SecureRandom();
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < 8; i++) {
+            if (i == 4) b.append('-');
+            b.append(abc.charAt(rnd.nextInt(abc.length())));
+        }
+        return b.toString();
+    }
+
+    static String normaliseCode(String code) {
+        return code == null ? "" : code.toUpperCase(java.util.Locale.US).replaceAll("[^A-Z0-9]", "");
+    }
+
+    /** Wrong codes before the TV stops listening. */
+    public static final int MAX_WRONG = 5;
+    private static final String MAGIC = "ABJ1:";
+    private static final int ITERATIONS = 120_000;
+
+    private static javax.crypto.SecretKey keyFor(String code, byte[] salt) throws Exception {
+        javax.crypto.SecretKeyFactory f = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1");
+        byte[] k = f.generateSecret(new javax.crypto.spec.PBEKeySpec(normaliseCode(code).toCharArray(), salt,
+                ITERATIONS, 256)).getEncoded();
+        return new javax.crypto.spec.SecretKeySpec(k, "AES");
+    }
+
+    /** The setup is encrypted with the code, so nothing readable (logins, PIN hashes) crosses the network. */
+    static String encrypt(String json, String code) throws Exception {
+        SecureRandom rnd = new SecureRandom();
+        byte[] salt = new byte[16], iv = new byte[12];
+        rnd.nextBytes(salt);
+        rnd.nextBytes(iv);
+        javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+        c.init(javax.crypto.Cipher.ENCRYPT_MODE, keyFor(code, salt), new javax.crypto.spec.GCMParameterSpec(128, iv));
+        byte[] ct = c.doFinal(json.getBytes(StandardCharsets.UTF_8));
+        byte[] all = new byte[salt.length + iv.length + ct.length];
+        System.arraycopy(salt, 0, all, 0, 16);
+        System.arraycopy(iv, 0, all, 16, 12);
+        System.arraycopy(ct, 0, all, 28, ct.length);
+        return MAGIC + android.util.Base64.encodeToString(all, android.util.Base64.NO_WRAP);
+    }
+
+    /** Returns the setup, or null when the code is wrong (or it was tampered with). */
+    static String decrypt(String payload, String code) {
+        try {
+            if (payload == null || !payload.startsWith(MAGIC)) return null;
+            byte[] all = android.util.Base64.decode(payload.substring(MAGIC.length()).trim(), android.util.Base64.DEFAULT);
+            if (all.length < 28 + 16) return null;
+            byte[] salt = java.util.Arrays.copyOfRange(all, 0, 16);
+            byte[] iv = java.util.Arrays.copyOfRange(all, 16, 28);
+            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(javax.crypto.Cipher.DECRYPT_MODE, keyFor(code, salt), new javax.crypto.spec.GCMParameterSpec(128, iv));
+            return new String(c.doFinal(all, 28, all.length - 28), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     public interface Received {
-        void onSetup(String json);
+        /** A setup arrived with the right code; ask before using it. */
+        void onSetup(String json, String from);
+
+        /** Too many wrong codes: the TV stopped listening. */
+        void onGaveUp();
     }
 
     /** Waits for a phone to send its setup. Close the returned socket to stop. */
     public static ServerSocket receive(final String code, final Received callback) throws Exception {
         final ServerSocket server = new ServerSocket(PORT);
         Thread t = new Thread(() -> {
+            int wrong = 0;
             while (!server.isClosed()) {
                 try (Socket s = server.accept()) {
                     s.setSoTimeout(15000);
-                    String body = readRequest(s.getInputStream(), code);
+                    String body = readRequest(s.getInputStream());
                     OutputStream out = s.getOutputStream();
-                    if (body == null) {
+                    String json = body == null ? null : decrypt(body, code);
+                    if (json == null) {
+                        wrong++;
                         out.write("HTTP/1.1 403 Forbidden\r\nContent-Length: 10\r\nConnection: close\r\n\r\nWrong code"
                                 .getBytes(StandardCharsets.UTF_8));
                         out.flush();
+                        if (wrong >= MAX_WRONG) {
+                            server.close();
+                            callback.onGaveUp();
+                        }
                         continue;
                     }
                     out.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
                             .getBytes(StandardCharsets.UTF_8));
                     out.flush();
-                    callback.onSetup(body);
                     server.close();
+                    callback.onSetup(json, s.getInetAddress().getHostAddress());
                 } catch (Exception ignored) {
                     // a bad request or the server was closed; keep waiting unless closed
                 }
@@ -214,8 +281,8 @@ public final class SetupTransfer {
         return server;
     }
 
-    /** Reads a POST /setup?code=XXXX request; returns its body, or null if the code is wrong. */
-    private static String readRequest(InputStream in, String code) throws Exception {
+    /** Reads a POST /setup request and returns its (encrypted) body, or null for anything else. */
+    private static String readRequest(InputStream in) throws Exception {
         // headers end at a blank line; read them byte by byte so the body length (in bytes) is exact
         java.io.ByteArrayOutputStream head = new java.io.ByteArrayOutputStream();
         int b, matched = 0;
@@ -227,7 +294,7 @@ public final class SetupTransfer {
             if (head.size() > 16_384) return null;
         }
         String[] lines = head.toString("UTF-8").split("\r\n");
-        if (lines.length == 0 || !lines[0].startsWith("POST ") || !lines[0].contains("code=" + code)) return null;
+        if (lines.length == 0 || !(lines[0].startsWith("POST /setup ") || lines[0].startsWith("POST /setup?"))) return null;
         int length = 0;
         for (String line : lines) {
             int colon = line.indexOf(':');
@@ -251,21 +318,21 @@ public final class SetupTransfer {
         String a = address.trim();
         if (a.startsWith("http://")) a = a.substring(7);
         if (!a.contains(":")) a = a + ":" + PORT;
-        byte[] data = export(c).getBytes(StandardCharsets.UTF_8);
-        HttpURLConnection con = (HttpURLConnection) new URL("http://" + a + "/setup?code=" + code.trim())
-                .openConnection();
+        byte[] data = encrypt(export(c), code).getBytes(StandardCharsets.UTF_8);
+        HttpURLConnection con = (HttpURLConnection) new URL("http://" + a + "/setup").openConnection();
         con.setConnectTimeout(8000);
         con.setReadTimeout(15000);
         con.setDoOutput(true);
         con.setRequestMethod("POST");
-        con.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+        con.setRequestProperty("Content-Type", "text/plain; charset=utf-8");
         con.setFixedLengthStreamingMode(data.length);
         try (OutputStream out = con.getOutputStream()) {
             out.write(data);
         }
         int status = con.getResponseCode();
         con.disconnect();
-        if (status == 403) throw new Exception("Wrong code. Check the code shown on the TV.");
+        if (status == 403) throw new Exception("Wrong code. Check the code shown on the TV "
+                + "(both devices need this version of abah2jer).");
         if (status != 200) throw new Exception("The TV replied " + status);
     }
 }
