@@ -588,7 +588,7 @@ public class SourceActivity extends Activity {
             labels[k] = display.get(folderKeys.get(k)) + "  (" + picked + " / " + idx.size() + ")";
             all[k] = was[k] = picked == idx.size();
         }
-        new AlertDialog.Builder(this)
+        final AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("Choose folders: each one you tick adds all its files")
                 .setMultiChoiceItems(labels, all, (d, which, isChecked) -> all[which] = isChecked)
                 .setPositiveButton("Done", (d, w) -> {
@@ -598,8 +598,32 @@ public class SourceActivity extends Activity {
                     }
                     after.run();
                 })
+                .setNeutralButton("Select all", null) // set below so it doesn't close the dialog
                 .setNegativeButton("Cancel", null)
-                .show();
+                .create();
+        dlg.setOnShowListener(x -> {
+            final Button b = dlg.getButton(AlertDialog.BUTTON_NEUTRAL);
+            final Runnable label = () -> {
+                boolean every = true;
+                for (boolean v : all) every &= v;
+                b.setText(every ? "Clear all" : "Select all");
+            };
+            label.run();
+            b.setOnClickListener(v -> {
+                boolean every = true;
+                for (boolean f : all) every &= f;
+                for (int k = 0; k < all.length; k++) {
+                    all[k] = !every;
+                    dlg.getListView().setItemChecked(k, !every);
+                }
+                label.run();
+            });
+            dlg.getListView().setOnItemClickListener((parent, view, pos, id) -> {
+                all[pos] = dlg.getListView().isItemChecked(pos);
+                label.run();
+            });
+        });
+        dlg.show();
     }
 
     private void toast(String msg) {
