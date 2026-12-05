@@ -50,7 +50,8 @@ jobs:
         run: gradle testReleaseUnitTest --stacktrace
 
       - name: Lint
-        run: gradle lintRelease
+        run: |
+          gradle lintRelease || { f=$(ls app/build/reports/lint-results*.txt 2>/dev/null | head -1); [ -n "$f" ] && grep -E ": Error: " "$f"; exit 1; }
 
       - name: Build release APK
         env:
