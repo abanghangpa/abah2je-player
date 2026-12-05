@@ -397,6 +397,15 @@ public final class Store {
         prefs(c).edit().putString("recent", new JSONArray(l).toString()).apply();
     }
 
+    public static void removeRecent(Context c, String key) {
+        List<String> l = recent(c);
+        if (l.remove(key)) prefs(c).edit().putString("recent", new JSONArray(l).toString()).apply();
+    }
+
+    public static void clearRecent(Context c) {
+        prefs(c).edit().putString("recent", "[]").apply();
+    }
+
     /** Reopen the last channel when the app starts. */
     public static boolean resumeLast(Context c) {
         return prefs(c).getBoolean("resumeLast", false);
