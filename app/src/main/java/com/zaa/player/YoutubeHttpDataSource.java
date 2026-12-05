@@ -74,6 +74,7 @@ import java.util.zip.GZIPInputStream;
  * SonarQube warnings were also suppressed for the same reason.
  */
 @SuppressWarnings({"squid:S3011", "squid:S4738"})
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class) // Media3 APIs marked unstable, used on purpose
 public final class YoutubeHttpDataSource extends BaseDataSource implements HttpDataSource {
 
     /**

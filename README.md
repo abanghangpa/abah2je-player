@@ -1,0 +1,50 @@
+# abah2jer
+
+An ad-free IPTV player for Android phones, tablets, Android TV and TV boxes.
+
+abah2jer **does not provide any channels**. It plays the playlists you add yourself: M3U links or files, Xtream Codes logins, or playlists kept in a GitHub repository.
+
+## Features
+
+- **All your playlists in one place.** Every playlist loads together. Browse by Favourites, Recently watched, All, Online, Offline, A–Z, Quality, or by playlist and group.
+- **Channel checking.** Channels are checked in the background and marked online, offline or DRM-protected. Offline channels are re-checked less and less often.
+- **Player.** Rewind live TV where the stream allows it, switch to another version of a channel (HD, SD or backup), pick audio and captions, match the TV's refresh rate, even out volume, and use picture-in-picture on phones.
+- **Keys and headers from playlists.** Reads ClearKey and Widevine licence details and HTTP headers written in M3U tags (`#KODIPROP`, `#EXTVLCOPT`, `#EXTHTTP`, `|Header=` suffixes). Supports `tvg-chno` channel numbers.
+- **Family.** A parent PIN with a recovery code locks playlists, lists or groups. A daily screen-time limit (30 minutes to 4 hours) locks the player until a parent enters the PIN.
+- **Share setup.** Send playlists, favourites and settings from a phone to a TV box over Wi-Fi. The transfer is encrypted with the code shown on the TV. You can also save the setup as a backup file.
+
+## Install
+
+1. Download the latest `abah2jer-x.y.z.apk` from [Releases](https://github.com/abanghangpa/abah2je-player/releases).
+2. Open it on the device. Android asks you to allow installing apps from that source. If Play Protect warns about an unknown app, choose **Install anyway**.
+3. Open abah2jer and add a playlist: **Settings → Playlists → Manage playlists → + Add playlist**.
+
+Updates install over the old version and keep your playlists and settings. Requires Android 5.0 or newer.
+
+## Building
+
+The app is built by GitHub Actions (`.github/workflows/build.yml`) on every push and pull request. Each build runs:
+
+1. a check that the signing key is abah2jer's (by certificate fingerprint);
+2. unit tests (`gradle testReleaseUnitTest`);
+3. lint (`gradle lintRelease`), where errors fail the build;
+4. a signed release APK, uploaded as a build artifact.
+
+**Publishing a release** happens only when you ask: go to **Actions → Build APK → Run workflow** on `main`. The release is tagged `v1.0.<run number>`.
+
+**Signing** needs two repository secrets:
+
+| Secret | What it is |
+| --- | --- |
+| `KEYSTORE_BASE64` | The signing keystore, base64-encoded |
+| `KEYSTORE_PASSWORD` | Its store and key password (alias `tonton`) |
+
+Keep an offline backup of the keystore. Without it, the app can never be updated again.
+
+## Tests
+
+Unit tests for the parsing code live in `app/src/test`. They cover playlists, inline keys, Xtream links, GitHub repo links, upstream hints and quality tiers. Run them with:
+
+```
+gradle testReleaseUnitTest
+```

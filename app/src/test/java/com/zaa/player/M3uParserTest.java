@@ -1,0 +1,74 @@
+package com.zaa.player;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import java.io.StringReader;
+import java.util.List;
+
+import org.junit.Test;
+
+public class M3uParserTest {
+    private static List<Channel> parse(String text) throws Exception {
+        return M3uParser.parse(new StringReader(text));
+    }
+
+    @Test
+    public void attributesNamesAndGroups() throws Exception {
+        List<Channel> l = parse("#EXTM3U\n"
+                + "#EXTINF:-1 tvg-id=\"tv3.my\" tvg-logo=\"http://l/tv3.png\" tvg-chno=\"103\" group-title=\"News\",TV3 HD\n"
+                + "http://host/tv3.m3u8\n"
+                + "#EXTINF:-1 group-title=\"Sports\",Sukan\n"
+                + "http://host/sukan.ts\n");
+        assertEquals(2, l.size());
+        Channel a = l.get(0);
+        assertEquals("TV3 HD", a.name);
+        assertEquals("News", a.group);
+        assertEquals("http://l/tv3.png", a.logo);
+        assertEquals("tv3.my", a.tvgId);
+        assertEquals(103, a.chno);
+        assertEquals("http://host/tv3.m3u8", a.url);
+        assertEquals(0, l.get(1).chno);
+        assertEquals("Sports", l.get(1).group);
+    }
+
+    @Test
+    public void commaInsideAttributeDoesNotSplitTheTitle() throws Exception {
+        List<Channel> l = parse("#EXTM3U\n#EXTINF:-1 group-title=\"Movies, Drama\",Filem Klasik\nhttp://h/x\n");
+        assertEquals("Filem Klasik", l.get(0).name);
+        assertEquals("Movies, Drama", l.get(0).group);
+    }
+
+    @Test
+    public void headersFromVlcOptAndUrlSuffix() throws Exception {
+        List<Channel> l = parse("#EXTM3U\n"
+                + "#EXTINF:-1,One\n#EXTVLCOPT:http-user-agent=MyUA\nhttp://h/one\n"
+                + "#EXTINF:-1,Two\nhttp://h/two.ts|Referer=http://ref/&User-Agent=Other\n");
+        assertEquals("MyUA", l.get(0).header("User-Agent"));
+        assertEquals("http://h/two.ts", l.get(1).url);
+        assertEquals("http://ref/", l.get(1).header("Referer"));
+        assertEquals("Other", l.get(1).header("User-Agent"));
+    }
+
+    @Test
+    public void kodiClearKey() throws Exception {
+        String key = "0123456789abcdef0123456789abcdef:fedcba9876543210fedcba9876543210";
+        List<Channel> l = parse("#EXTM3U\n"
+                + "#KODIPROP:inputstream.adaptive.license_type=clearkey\n"
+                + "#KODIPROP:inputstream.adaptive.license_key=" + key + "\n"
+                + "#EXTINF:-1,Protected\nhttp://h/a.mpd\n");
+        Channel c = l.get(0);
+        assertEquals(key, c.drmLicense);
+        assertTrue(c.drm);
+        assertNull(c.licenseServer()); // a raw key isn't a licence server: the channel stays protected
+    }
+
+    @Test
+    public void blankLinesAndMissingHeaderAreTolerated() throws Exception {
+        List<Channel> l = parse("\n\n#EXTINF:-1,Solo\n\nhttp://h/solo\n");
+        assertEquals(1, l.size());
+        assertTrue(l.get(0).url.startsWith("http://h/solo"));
+    }
+}

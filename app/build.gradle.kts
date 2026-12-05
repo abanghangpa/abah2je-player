@@ -48,8 +48,10 @@ android {
     }
 
     lint {
-        abortOnError = false
-        checkReleaseBuilds = false
+        // errors stop the build; warnings are reported but don't
+        abortOnError = true
+        checkReleaseBuilds = true
+        textReport = true
     }
 }
 
@@ -68,4 +70,8 @@ dependencies {
     // videos stop playing, bumping this version is usually the fix.
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
+
+    // unit tests for the parsing layer (plain JVM; the real org.json replaces Android's stub)
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

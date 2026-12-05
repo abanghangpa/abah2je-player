@@ -55,6 +55,7 @@ import java.util.regex.Pattern;
  * Extractor (no Google libraries, no YouTube API key). YouTube changes often: when playback breaks,
  * the fix is usually a newer NewPipe Extractor version in app/build.gradle.kts.
  */
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class) // Media3 APIs marked unstable, used on purpose
 public final class YouTube {
 
     private static boolean initialised;
