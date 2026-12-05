@@ -59,6 +59,34 @@ public final class Store {
         writeSources(c, list);
     }
 
+    /** Folds every YouTube-only playlist into the first one, called "YouTube". True when something changed. */
+    public static boolean mergeYouTubeSources(Context c) {
+        List<Source> yt = new ArrayList<>();
+        for (Source s : sources(c)) {
+            if (Source.TYPE_URL.equals(s.type) && YouTube.isYouTubeLinks(s.url)) yt.add(s);
+        }
+        if (yt.size() < 2) return false;
+        Source keep = yt.get(0);
+        List<String> links = YouTube.links(keep.url);
+        for (int i = 1; i < yt.size(); i++) {
+            for (String l : YouTube.links(yt.get(i).url)) if (!links.contains(l)) links.add(l);
+        }
+        keep.url = android.text.TextUtils.join("\n", links);
+        if (ChannelLoader.isAutoName(keep.name)) keep.name = "YouTube";
+        saveSource(c, keep);
+        cacheFile(c, keep.id).delete();
+        for (int i = 1; i < yt.size(); i++) deleteSource(c, yt.get(i).id);
+        return true;
+    }
+
+    /** The YouTube folder, or null if there isn't one yet. */
+    public static Source youTubeSource(Context c) {
+        for (Source s : sources(c)) {
+            if (Source.TYPE_URL.equals(s.type) && YouTube.isYouTubeLinks(s.url)) return s;
+        }
+        return null;
+    }
+
     public static void deleteSource(Context c, String id) {
         List<Source> list = sources(c);
         List<Source> keep = new ArrayList<>();

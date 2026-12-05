@@ -141,6 +141,51 @@ public final class YouTube {
     // Resolving (background thread: network)
     // ---------------------------------------------------------------------------------------
 
+    /** The links in a playlist's address field, one per line ("https://" added where missing). */
+    public static List<String> links(String text) {
+        List<String> out = new ArrayList<>();
+        if (text == null) return out;
+        for (String line : text.split("[\\r\\n]+")) {
+            String t = line.trim();
+            if (t.isEmpty()) continue;
+            if (!t.contains("://")) t = "https://" + t;
+            if (!out.contains(t)) out.add(t);
+        }
+        return out;
+    }
+
+    /** True when every line is a YouTube link: such a playlist is the one "YouTube" folder. */
+    public static boolean isYouTubeLinks(String text) {
+        List<String> l = links(text);
+        if (l.isEmpty()) return false;
+        for (String u : l) if (!isYouTube(u)) return false;
+        return true;
+    }
+
+    /** Error text for a live stream that has ended and whose replay isn't ready yet. */
+    public static final String JUST_ENDED = "live stream just ended, replay not ready";
+
+    /** Who made a video and what it's called, for naming playlists and rows. */
+    public static final class Meta {
+        public String channel, title;
+        public boolean live;
+    }
+
+    /** One look-up of a single video or live link: channel name, title, live or not. */
+    public static Meta meta(String url) throws Exception {
+        init();
+        String target = url;
+        if (videoId(url) == null && isChannelLive(url)) target = currentLive(url);
+        StreamInfo info = StreamInfo.getInfo(ServiceList.YouTube, target);
+        Meta m = new Meta();
+        m.channel = info.getUploaderName();
+        m.title = info.getName();
+        StreamType t = info.getStreamType();
+        m.live = t == StreamType.LIVE_STREAM || t == StreamType.AUDIO_LIVE_STREAM
+                || url.contains("/live/") || isChannelLive(url);
+        return m;
+    }
+
     public static Resolved resolve(String url, int maxHeight) throws Exception {
         init();
         String target = url;
@@ -176,7 +221,14 @@ public final class YouTube {
         }
         if (r.video == null) {
             r.audio = pickAudio(info.getAudioStreams());
-            if (r.audio == null) throw new IOException("YouTube gave no playable stream for this video");
+            if (r.audio == null) {
+                // a live stream that has just ended has nothing to play until YouTube finishes the replay
+                if (type == StreamType.POST_LIVE_STREAM || type == StreamType.POST_LIVE_AUDIO_STREAM
+                        || url.contains("/live/")) {
+                    throw new IOException(JUST_ENDED);
+                }
+                throw new IOException("YouTube gave no playable stream for this video");
+            }
             r.quality = "Audio only";
         } else {
             r.quality = r.video.getHeight() > 0 ? r.video.getHeight() + "p" : r.video.getResolution();

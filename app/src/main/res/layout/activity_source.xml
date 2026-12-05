@@ -66,9 +66,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:hint="Playlist link (http://…) or YouTube playlist / channel link"
-            android:inputType="textUri"
-            android:singleLine="true" />
+            android:hint="Playlist link (http://…), or YouTube links (one per line)"
+            android:inputType="textUri|textMultiLine"
+            android:maxLines="6" />
 
         <LinearLayout
             android:id="@+id/repoGroup"
