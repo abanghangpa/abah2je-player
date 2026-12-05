@@ -148,6 +148,10 @@ public class PlayerActivity extends Activity {
     // ---------- YouTube ----------
     private int ytToken;
     private YouTube.Resolved ytNow;
+    /** Quality chosen in the player for this session (overrides the Settings cap); -1 = use Settings. */
+    private int sessionMaxHeight = -1;
+    /** Where to continue after reloading a YouTube video at another quality. */
+    private long pendingSeekMs;
     private String ytTitle;   // title to show (DeArrow's when it has one), null when not YouTube
     private String ytLine = "";
     private List<YtExtras.Segment> ytSegments = new ArrayList<>();
@@ -545,7 +549,7 @@ public class PlayerActivity extends Activity {
                 .build();
 
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
-                .setMaxVideoSize(Integer.MAX_VALUE, QualityCap.maxHeight(qualityCap))
+                .setMaxVideoSize(Integer.MAX_VALUE, effectiveMaxHeight())
                 .build());
         String audioLang = Store.audioLanguage(this);
         if (audioLang != null) {
@@ -838,7 +842,7 @@ public class PlayerActivity extends Activity {
         String lang = Store.rememberedAudio(this, memKey);
         if (lang == null) lang = Store.audioLanguage(this);
         androidx.media3.common.TrackSelectionParameters.Builder tsp = player.getTrackSelectionParameters().buildUpon()
-                .setMaxVideoSize(Integer.MAX_VALUE, QualityCap.maxHeight(qualityCap))
+                .setMaxVideoSize(Integer.MAX_VALUE, effectiveMaxHeight())
                 .clearOverridesOfType(C.TRACK_TYPE_AUDIO);
         if (lang != null) tsp.setPreferredAudioLanguages(lang);
         player.setTrackSelectionParameters(tsp.build());
@@ -1889,6 +1893,7 @@ public class PlayerActivity extends Activity {
         ctlTile = findViewById(R.id.ctlTile);
         ctlScreen = findViewById(R.id.ctlScreen);
         ctlQuality = findViewById(R.id.ctlQuality);
+        ctlQuality.setOnClickListener(v -> showQualityMenu()); // tap the quality badge to change it
         ctlBehind = findViewById(R.id.ctlBehind);
         ctlProgress = findViewById(R.id.ctlProgress);
         ctlPause = findViewById(R.id.ctlPause);
@@ -1983,6 +1988,98 @@ public class PlayerActivity extends Activity {
             if (n != null) return n;
         }
         return i + 1;
+    }
+
+    // ---------- quality picker ----------
+
+    private int effectiveMaxHeight() {
+        return sessionMaxHeight >= 0 ? sessionMaxHeight : QualityCap.maxHeight(qualityCap);
+    }
+
+    private String qualityLabel() {
+        Format f = player != null ? player.getVideoFormat() : null;
+        String now = f != null && f.height > 0 ? f.height + "p" : "…";
+        return sessionMaxHeight < 0 ? QualityCap.NAMES[QualityCap.clamp(qualityCap)] + " · " + now
+                : (sessionMaxHeight == Integer.MAX_VALUE ? "Auto · " + now : now);
+    }
+
+    /** Lists the qualities this stream really offers and switches to the chosen one. */
+    private void showQualityMenu() {
+        if (player == null || list == null || list.isEmpty()) return;
+        final boolean ytVideo = ytNow != null && !ytNow.live;
+        final List<Integer> hs = new ArrayList<>();
+        if (ytVideo) {
+            hs.addAll(ytNow.heights);
+        } else {
+            for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
+                if (g.getType() != C.TRACK_TYPE_VIDEO) continue;
+                for (int i = 0; i < g.length; i++) {
+                    int h = g.getTrackFormat(i).height;
+                    if (g.isTrackSupported(i) && h > 0 && !hs.contains(h)) hs.add(h);
+                }
+            }
+            Collections.sort(hs, Collections.reverseOrder());
+        }
+        Format now = player.getVideoFormat();
+        final int playing = now != null ? now.height : 0;
+        if (hs.size() <= 1) {
+            Toast.makeText(this, "This stream has only one quality" + (playing > 0 ? " (" + playing + "p)" : ""),
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] items = new String[hs.size() + 1];
+        items[0] = "Auto (best your connection can take)" + (sessionMaxHeight == Integer.MAX_VALUE ? "  ✓" : "");
+        for (int i = 0; i < hs.size(); i++) {
+            int h = hs.get(i);
+            items[i + 1] = h + "p" + (h >= 2160 ? " (4K)" : h >= 1080 ? " (Full HD)" : h >= 720 ? " (HD)" : "")
+                    + (h == playing ? "  ● playing" : "");
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Quality")
+                .setItems(items, (d, which) -> {
+                    int target = which == 0 ? Integer.MAX_VALUE : hs.get(which - 1);
+                    sessionMaxHeight = target;
+                    AppLog.i("play", "quality chosen: " + (which == 0 ? "Auto" : target + "p"));
+                    if (ytVideo) {
+                        // a YouTube video is one fixed stream: load it again at the new quality, same spot
+                        pendingSeekMs = Math.max(0, player.getCurrentPosition());
+                        playNow(index);
+                    } else {
+                        applyVideoQuality(target);
+                    }
+                    Toast.makeText(this, "Quality: " + (which == 0 ? "Auto" : target + "p"), Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** Adaptive streams (HLS/DASH, YouTube live): pick that height right away, or let it adapt (Auto). */
+    private void applyVideoQuality(int height) {
+        androidx.media3.common.TrackSelectionParameters.Builder b = player.getTrackSelectionParameters().buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                .setMaxVideoSize(Integer.MAX_VALUE, height);
+        if (height != Integer.MAX_VALUE) {
+            outer:
+            for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
+                if (g.getType() != C.TRACK_TYPE_VIDEO) continue;
+                for (int i = 0; i < g.length; i++) {
+                    if (g.isTrackSupported(i) && g.getTrackFormat(i).height == height) {
+                        b.setOverrideForType(new TrackSelectionOverride(g.getMediaTrackGroup(), i));
+                        break outer;
+                    }
+                }
+            }
+        }
+        player.setTrackSelectionParameters(b.build());
+    }
+
+    /** Keeps a link that was played on its own. */
+    private void saveThisLink(boolean favourite) {
+        Channel c = originalOf(list.get(index));
+        String name = ytTitle != null ? ytTitle : c.name;
+        String where = LinkSaver.save(this, LinkSaver.linkOf(c), name, favourite);
+        Toast.makeText(this, "Saved to " + where + (favourite ? " and favourites" : "")
+                + ". It shows in your list when you go back.", Toast.LENGTH_LONG).show();
     }
 
     private static String formatBehind(long ms) {
@@ -2142,7 +2239,7 @@ public class PlayerActivity extends Activity {
         final int forIndex = index;
         player.stop();
         showError("Loading from YouTube…");
-        final int maxHeight = QualityCap.maxHeight(qualityCap);
+        final int maxHeight = effectiveMaxHeight();
         final String categories = Store.sponsorCategories(this);
         final boolean votesOn = Store.ytVotes(this), deArrowOn = Store.ytDeArrow(this);
         netExec.execute(() -> {
@@ -2196,6 +2293,8 @@ public class PlayerActivity extends Activity {
                     MediaSource media = YouTube.mediaSource(r, new DefaultDataSource.Factory(this, http), meter,
                             BufferMode.liveOffsetMs(bufferMode));
                     player.setMediaSource(media);
+                    if (pendingSeekMs > 0 && !r.live) player.seekTo(pendingSeekMs); // same spot, new quality
+                    pendingSeekMs = 0;
                     player.prepare();
                     player.setPlayWhenReady(true);
                     firstFrameSeen = false;
@@ -2470,6 +2569,15 @@ public class PlayerActivity extends Activity {
                 Toast.makeText(this, "\"" + cur.name + "\" won't be merged or swapped any more",
                         Toast.LENGTH_LONG).show();
             });
+        }
+        labels.add("🎞 Quality: " + qualityLabel() + " (tap to change)");
+        actions.add(this::showQualityMenu);
+        if (PlaybackQueue.sourceFor(list.get(index)) == null) {
+            // a link played on its own (pasted into search): offer to keep it
+            labels.add("＋ Save this link to a playlist");
+            actions.add(() -> saveThisLink(false));
+            labels.add("★ Save this link and add to favourites");
+            actions.add(() -> saveThisLink(true));
         }
         labels.add("📺 Picture: " + RESIZE_NAMES[resizeIdx] + " (tap to change)");
         actions.add(this::cycleResize);

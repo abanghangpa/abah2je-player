@@ -89,6 +89,9 @@ public final class ChannelLoader {
             list = loadXtream(ctx, s);
         } else if (Source.TYPE_REPO.equals(s.type)) {
             list = loadRepoParts(ctx, s);
+        } else if (Source.TYPE_LINKS.equals(s.type)) {
+            // links saved one by one: the M3U text lives in the playlist itself
+            list = M3uParser.parse(new java.io.StringReader(s.url == null ? "" : s.url));
         } else if (YouTube.isYouTubeLinks(s.url)) {
             // the YouTube folder: every link (video, live, channel or YouTube playlist), grouped by channel
             list = loadYouTube(s);

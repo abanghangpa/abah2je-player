@@ -227,6 +227,16 @@ public class SourceActivity extends Activity {
             source.type = Source.TYPE_FILE;
             source.url = fileUri;
         } else {
+            if (editing && Source.TYPE_LINKS.equals(source.type)) {
+                // Saved links: the box holds the playlist itself (M3U text), not an address
+                source.url = url.getText().toString().trim() + "\n";
+                if (source.name.isEmpty()) source.name = "Saved links";
+                Store.saveSource(this, source);
+                Store.cacheFile(this, source.id).delete();
+                setResult(RESULT_OK);
+                finish();
+                return;
+            }
             String link = text(url);
             if (link.isEmpty()) {
                 toast("Enter the playlist link");

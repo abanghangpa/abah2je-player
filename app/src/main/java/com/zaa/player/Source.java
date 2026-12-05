@@ -14,6 +14,8 @@ public final class Source {
     public static final String TYPE_FILE = "file";
     public static final String TYPE_XTREAM = "xtream";
     public static final String TYPE_REPO = "repo";
+    /** Links saved one by one (from search or the player), kept as M3U text in {@link #url}. */
+    public static final String TYPE_LINKS = "links";
 
     public String id = UUID.randomUUID().toString();
     public String name = "";

@@ -152,6 +152,7 @@ public class MainActivity extends Activity {
     private View chipScroll, continueBox, headerLogo, clock;
     private TextView screenChip;
     private TextView playLink;
+    private View playLinkRow;
     private final Map<String, View[]> navItems = new LinkedHashMap<>();
     /** Channel numbers that don't change with sorting: the playlist's own number, else its position there. */
     private Map<Channel, Integer> chNumber = new java.util.IdentityHashMap<>();
@@ -190,7 +191,9 @@ public class MainActivity extends Activity {
         clock = findViewById(R.id.clock);
         screenChip = findViewById(R.id.screenChip);
         playLink = findViewById(R.id.playLink);
+        playLinkRow = findViewById(R.id.playLinkRow);
         playLink.setOnClickListener(v -> playPastedLink(search.getText().toString()));
+        findViewById(R.id.saveLink).setOnClickListener(v -> saveLinkDialog(search.getText().toString().trim()));
         search.setOnEditorActionListener((v, actionId, ev) -> {
             String t = search.getText().toString();
             if (!looksLikeLink(t)) return false;
@@ -325,6 +328,7 @@ public class MainActivity extends Activity {
         handler.postDelayed(periodicCheck, 1500);
         startSweep();
         updateScreenChip();
+        if (LinkSaver.takeChanged()) reloadEverything(); // a link was saved from the player
         // the player saves a still as it closes; pick it up once it's written
         handler.removeCallbacks(refreshContinue);
         handler.postDelayed(refreshContinue, 700);
@@ -770,13 +774,73 @@ public class MainActivity extends Activity {
         if (playLink == null) return;
         String t = search.getText().toString().trim();
         if (!looksLikeLink(t)) {
-            playLink.setVisibility(View.GONE);
+            playLinkRow.setVisibility(View.GONE);
             return;
         }
         playLink.setText(YouTube.isYouTube(withScheme(t)) ? "▶  Play this YouTube link" : "▶  Play this link");
         playLink.setActivated(true);
         playLink.setTextColor(getResources().getColor(R.color.on_accent));
-        playLink.setVisibility(View.VISIBLE);
+        playLinkRow.setVisibility(View.VISIBLE);
+    }
+
+    /** Saves a pasted link to a playlist (YouTube folder or Saved links), optionally as a favourite. */
+    private void saveLinkDialog(String text) {
+        if (!looksLikeLink(text)) return;
+        final String link = withScheme(text);
+        final boolean yt = YouTube.isYouTube(link.split("\\|")[0]);
+        final EditText nameBox = new EditText(this);
+        String host = "Link";
+        try {
+            String h = android.net.Uri.parse(link.split("\\|")[0]).getHost();
+            if (h != null && !h.isEmpty()) host = h;
+        } catch (Exception ignored) {
+        }
+        nameBox.setText(host);
+        nameBox.setSelectAllOnFocus(true);
+        nameBox.setSingleLine(true);
+        nameBox.setHint("Name for this channel");
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle("Save this link")
+                .setMessage(yt ? "It goes into your YouTube playlist, named after its channel."
+                        : "It goes into your Saved links playlist.")
+                .setPositiveButton("Save", (d, w) -> doSaveLink(link, yt ? null : nameBox.getText().toString(), false))
+                .setNeutralButton("Save + ★ Favourite",
+                        (d, w) -> doSaveLink(link, yt ? null : nameBox.getText().toString(), true))
+                .setNegativeButton("Cancel", null);
+        if (!yt) {
+            android.widget.FrameLayout box = new android.widget.FrameLayout(this);
+            box.setPadding(dp(20), dp(8), dp(20), 0);
+            box.addView(nameBox);
+            b.setView(box);
+        }
+        b.show();
+    }
+
+    private void doSaveLink(String link, String name, boolean favourite) {
+        String where = LinkSaver.save(this, link, name, favourite);
+        LinkSaver.takeChanged(); // reloading here and now
+        search.setText("");
+        hideKeyboard();
+        Toast.makeText(this, "Saved to " + where + (favourite ? " and favourites" : ""), Toast.LENGTH_SHORT).show();
+        reloadEverything();
+    }
+
+    /** A link saved "with favourite" gets its star once its playlist has loaded and the row has its name. */
+    private void applyPendingFavourite() {
+        String url = Store.pendingFavourite(this);
+        if (url == null) return;
+        for (Channel c : lib.all) {
+            if (c.key != null && url.equals(c.url)) {
+                if (!favs.contains(c.key)) {
+                    Store.toggleFavourite(this, c.key);
+                    favs = Store.favourites(this);
+                    favCount++;
+                }
+                Store.setPendingFavourite(this, null);
+                AppLog.i("link", "favourite added: " + c.name);
+                return;
+            }
+        }
     }
 
     private static String withScheme(String t) {
@@ -1068,6 +1132,7 @@ public class MainActivity extends Activity {
             resumeLastPending = false; // reopen the channel you watched last
             openChannel(lib.recentList, 0);
         }
+        applyPendingFavourite();
         buildGroupKeys();
         rebuildNumbers();
         rebuildContinue();

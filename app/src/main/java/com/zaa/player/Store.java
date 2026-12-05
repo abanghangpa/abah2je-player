@@ -79,6 +79,21 @@ public final class Store {
         return true;
     }
 
+    /** The "Saved links" playlist, or null if nothing was saved yet. */
+    public static Source savedLinksSource(Context c) {
+        for (Source s : sources(c)) if (Source.TYPE_LINKS.equals(s.type)) return s;
+        return null;
+    }
+
+    /** A saved link to star once its playlist has loaded (its row name isn't known before that). */
+    public static void setPendingFavourite(Context c, String url) {
+        prefs(c).edit().putString("pendingFavUrl", url).apply();
+    }
+
+    public static String pendingFavourite(Context c) {
+        return prefs(c).getString("pendingFavUrl", null);
+    }
+
     /** The YouTube folder, or null if there isn't one yet. */
     public static Source youTubeSource(Context c) {
         for (Source s : sources(c)) {
