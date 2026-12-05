@@ -70,8 +70,11 @@ public final class Channel {
 
     private static String pool(String s) {
         if (s == null) return null;
-        String p = GROUP_POOL.putIfAbsent(s, s);
-        return p != null ? p : s;
+        // (putIfAbsent needs Android 7; this works on 5 and 6 too)
+        String p = GROUP_POOL.get(s);
+        if (p != null) return p;
+        GROUP_POOL.put(s, s);
+        return s;
     }
 
     private static Map<String, String> sharedHeaders(Map<String, String> h) {

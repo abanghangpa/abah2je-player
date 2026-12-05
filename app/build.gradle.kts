@@ -39,8 +39,10 @@ android {
     }
 
     lint {
-        abortOnError = false
-        checkReleaseBuilds = false
+        // errors stop the build; warnings are reported but don't
+        abortOnError = true
+        checkReleaseBuilds = true
+        textReport = true
     }
 }
 
@@ -55,4 +57,8 @@ dependencies {
     implementation("androidx.media3:media3-datasource-okhttp:$media3")
     // FFmpeg audio decoders (Dolby AC3/E-AC3, DTS, …) for boxes that can't play them natively
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1")
+
+    // unit tests for the parsing layer (plain JVM; the real org.json replaces Android's stub)
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }
