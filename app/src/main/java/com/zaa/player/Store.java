@@ -119,7 +119,7 @@ public final class Store {
     static String sourceIdIn(String key) {
         String k = key;
         if (k.startsWith("p:")) return k.substring(2);
-        if (k.startsWith("f:") || k.startsWith("g:")) k = k.substring(2);
+        if (k.startsWith("f:") || k.startsWith("g:") || k.startsWith("h:")) k = k.substring(2);
         int bar = k.indexOf('|');
         return bar > 0 ? k.substring(0, bar) : null;
     }

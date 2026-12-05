@@ -10,6 +10,8 @@ import java.util.Map;
 
 import org.junit.Test;
 
+import java.util.List;
+
 /** Xtream links, GitHub repo links, upstream hints and quality tiers. */
 public class HelpersTest {
 
@@ -85,7 +87,28 @@ public class HelpersTest {
         assertEquals("111 TV 720p", RepoLists.streamName("BugsfreeStreams/111_tv_720p_940290f4.m3u8"));
     }
 
+    /** Layouts of other public repos, so a change made for one can't quietly break another. */
     @Test
+    public void otherRepoLayouts() {
+        // iptv-org style: one list per country code, sometimes with a provider after "_"
+        assertEquals("Malaysia", RepoLists.label("streams/my.m3u"));
+        assertEquals("United States · Pluto", RepoLists.label("streams/us_pluto.m3u"));
+        assertEquals("United Kingdom", RepoLists.label("streams/uk.m3u"));
+        assertEquals("HD", RepoLists.label("lists/hd.m3u")); // not a country
+        // Free-TV style: one generated playlist at the top, named .m3u8 but a real playlist
+        assertEquals("Playlist", RepoLists.label("playlist.m3u8"));
+        assertTrue(Channel.isGeoBlockedName("France 2 \u24BC"));
+        assertTrue(Channel.isGeoBlockedName("Some TV (GeoIP)"));
+        // a folder only *may* be one-stream-per-file; the app confirms by opening two files
+        List<String> many = new java.util.ArrayList<>();
+        for (int i = 0; i < 25; i++) many.add("playlists/country_" + i + ".m3u8");
+        assertTrue(RepoLists.maybeStreamFolder(many));
+        assertTrue(!RepoLists.maybeStreamFolder(many.subList(0, 10)));
+        // LiveTVCollector style (see repoListNames for more)
+        assertEquals("Malaysia", RepoLists.label("LiveTV/Malaysia/LiveTV.m3u"));
+    }
+
+        @Test
     public void geoBlockedNames() {
         assertTrue(Channel.isGeoBlockedName("51 Radio TV 480p Geoblocked"));
         assertTrue(Channel.isGeoBlockedName("ABC News [Geo-blocked]"));
