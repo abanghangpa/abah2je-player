@@ -36,7 +36,7 @@ public class HelpersTest {
         assertNull(RepoLists.parse("not a repo"));
         assertTrue(RepoLists.isPlaylist("x/Y.M3U8"));
         assertEquals("Malaysia", RepoLists.label("LiveTV/Malaysia/LiveTV.m3u"));
-        assertEquals("sports", RepoLists.label("lists/sports.m3u"));
+        assertEquals("Sports", RepoLists.label("lists/sports.m3u"));
     }
 
     @Test
