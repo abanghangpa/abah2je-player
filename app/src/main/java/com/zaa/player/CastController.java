@@ -83,6 +83,7 @@ final class CastController {
 
     private static volatile TvTarget current;
     private static volatile String nowTitle;
+    private static volatile String nowUrl;
     private static volatile boolean paused;
 
     static TvTarget current() {
@@ -95,6 +96,11 @@ final class CastController {
 
     static String nowTitle() {
         return nowTitle;
+    }
+
+    /** Is the TV already playing this channel? (Coming back to the player shouldn't re-send it.) */
+    static boolean isPlaying(Channel c) {
+        return current != null && c != null && c.url.equals(nowUrl);
     }
 
     static boolean isPaused() {
@@ -112,6 +118,7 @@ final class CastController {
                 tv.play(m);
                 current = tv;
                 nowTitle = ch.name;
+                nowUrl = ch.url;
                 paused = false;
                 MAIN.post(() -> RelayService.start(app, tv.name()));
             } catch (CantCast e) {
@@ -182,6 +189,7 @@ final class CastController {
         final TvTarget tv = current;
         current = null;
         nowTitle = null;
+        nowUrl = null;
         paused = false;
         final Context app = c.getApplicationContext();
         WORK.execute(() -> {

@@ -447,7 +447,8 @@ public class PlayerActivity extends Activity {
         }
         registerNetworkCallback();
         createPlayer();
-        startChannel(false);
+        if (!list.isEmpty() && CastController.isPlaying(list.get(index))) showCasting(); // already on the TV
+        else startChannel(false);
         showInfo();
         handler.removeCallbacks(meterTick);
         handler.postDelayed(meterTick, 5000);
