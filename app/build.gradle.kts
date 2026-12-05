@@ -39,8 +39,11 @@ android {
     }
 
     lint {
-        abortOnError = false
-        checkReleaseBuilds = false
+        // errors stop the build; warnings are reported but don't
+        abortOnError = true
+        checkReleaseBuilds = true
+        textReport = true
+        textOutput = file("stdout")
     }
 }
 

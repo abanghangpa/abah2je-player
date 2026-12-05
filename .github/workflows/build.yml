@@ -49,6 +49,9 @@ jobs:
       - name: Unit tests
         run: gradle testReleaseUnitTest --stacktrace
 
+      - name: Lint
+        run: gradle lintRelease
+
       - name: Build release APK
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
