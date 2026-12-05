@@ -151,6 +151,7 @@ public class MainActivity extends Activity {
     private android.widget.LinearLayout rail, bottomNav, chipRow, continueRow;
     private View chipScroll, continueBox, headerLogo, clock;
     private TextView screenChip;
+    private TextView playLink;
     private final Map<String, View[]> navItems = new LinkedHashMap<>();
     /** Channel numbers that don't change with sorting: the playlist's own number, else its position there. */
     private Map<Channel, Integer> chNumber = new java.util.IdentityHashMap<>();
@@ -188,6 +189,14 @@ public class MainActivity extends Activity {
         headerLogo = findViewById(R.id.headerLogo);
         clock = findViewById(R.id.clock);
         screenChip = findViewById(R.id.screenChip);
+        playLink = findViewById(R.id.playLink);
+        playLink.setOnClickListener(v -> playPastedLink(search.getText().toString()));
+        search.setOnEditorActionListener((v, actionId, ev) -> {
+            String t = search.getText().toString();
+            if (!looksLikeLink(t)) return false;
+            playPastedLink(t);
+            return true;
+        });
         buildBars();
         applyLayoutMode();
 
@@ -247,6 +256,7 @@ public class MainActivity extends Activity {
                 handler.removeCallbacks(runFilter);
                 handler.postDelayed(runFilter, SEARCH_DELAY_MS);
                 updateContinueVisibility();
+                updatePlayLink();
             }
         });
 
@@ -741,6 +751,70 @@ public class MainActivity extends Activity {
     private int numberOf(Channel c, int fallbackPos) {
         Integer n = chNumber.get(c);
         return n != null ? n : fallbackPos + 1;
+    }
+
+    // ---------- paste a link into search to play it ----------
+
+    /** A web/stream address or a YouTube link (with or without http://). */
+    static boolean looksLikeLink(String text) {
+        String t = text == null ? "" : text.trim();
+        if (t.isEmpty() || t.contains(" ")) return false;
+        String l = t.toLowerCase(Locale.ROOT);
+        return l.startsWith("http://") || l.startsWith("https://") || l.startsWith("rtmp://") || l.startsWith("rtsp://")
+                || l.startsWith("udp://") || l.startsWith("youtu.be/") || l.startsWith("youtube.com/")
+                || l.startsWith("www.youtube.com/") || l.startsWith("m.youtube.com/");
+    }
+
+    private void updatePlayLink() {
+        if (playLink == null) return;
+        String t = search.getText().toString().trim();
+        if (!looksLikeLink(t)) {
+            playLink.setVisibility(View.GONE);
+            return;
+        }
+        playLink.setText(YouTube.isYouTube(withScheme(t)) ? "▶  Play this YouTube link" : "▶  Play this link");
+        playLink.setActivated(true);
+        playLink.setTextColor(getResources().getColor(R.color.on_accent));
+        playLink.setVisibility(View.VISIBLE);
+    }
+
+    private static String withScheme(String t) {
+        String l = t.toLowerCase(Locale.ROOT);
+        return l.contains("://") ? t : "https://" + t;
+    }
+
+    /** Plays a pasted address once, without adding a playlist. "url|User-Agent=…" headers work too. */
+    private void playPastedLink(String text) {
+        String t = withScheme(text.trim());
+        String name = "Link";
+        if (YouTube.isYouTube(t)) {
+            name = "YouTube";
+        } else {
+            try {
+                String host = android.net.Uri.parse(t.split("\\|")[0]).getHost();
+                if (host != null && !host.isEmpty()) name = host;
+            } catch (Exception ignored) {
+            }
+        }
+        List<Channel> one;
+        try {
+            one = M3uParser.parse(new java.io.StringReader("#EXTM3U\n#EXTINF:-1 group-title=\"Link\"," + name + "\n" + t + "\n"));
+        } catch (Exception e) {
+            one = new ArrayList<>();
+        }
+        if (one.isEmpty()) {
+            Toast.makeText(this, "That doesn't look like a playable link", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        AppLog.i("link", "playing a pasted link: " + AppLog.safe(t));
+        hideKeyboard();
+        openChannel(new ArrayList<>(one), 0);
+    }
+
+    private void hideKeyboard() {
+        android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) imm.hideSoftInputFromWindow(search.getWindowToken(), 0);
     }
 
     private void openDrawer() {

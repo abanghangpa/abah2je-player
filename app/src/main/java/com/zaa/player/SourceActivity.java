@@ -248,7 +248,8 @@ public class SourceActivity extends Activity {
             }
         }
         if (source.name.isEmpty()) {
-            source.name = Source.TYPE_XTREAM.equals(source.type) ? source.username + " (Xtream)" : "My playlist";
+            source.name = Source.TYPE_XTREAM.equals(source.type) ? source.username + " (Xtream)"
+                    : YouTube.isYouTube(source.url) ? "YouTube" : "My playlist";
         }
         Store.saveSource(this, source);
         Store.cacheFile(this, source.id).delete();

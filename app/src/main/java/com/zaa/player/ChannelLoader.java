@@ -30,6 +30,19 @@ public final class ChannelLoader {
 
     private ChannelLoader() {}
 
+    /** Names the app gives a playlist by itself; these get replaced by the YouTube channel's name. */
+    static boolean isAutoName(String name) {
+        return name == null || name.trim().isEmpty() || name.equals("My playlist") || name.equals("YouTube");
+    }
+
+    /** A YouTube playlist the viewer didn't name takes the channel's (or YouTube playlist's) name. */
+    private static void autoName(Context ctx, Source s, String name) {
+        if (name == null || name.trim().isEmpty() || !isAutoName(s.name) || name.equals(s.name)) return;
+        s.name = name.trim();
+        Store.saveSource(ctx, s);
+        AppLog.i("playlist", "named after YouTube: " + s.name);
+    }
+
     public static List<Channel> load(Context ctx, Source s, boolean refresh) throws Exception {
         File cache = Store.cacheFile(ctx, s.id);
         if (!refresh) {
@@ -47,10 +60,23 @@ public final class ChannelLoader {
         } else if (YouTube.isList(s.url)) {
             // a YouTube playlist or channel: its videos (and anything live) become the rows
             list = YouTube.loadList(s.url, 500);
+            if (!list.isEmpty()) autoName(ctx, s, list.get(0).group);
         } else if (YouTube.isPlayable(s.url)) {
+            // one video or live stream: name it after the YouTube channel (unless the viewer named it)
+            String channel = null, row = null;
+            try {
+                YouTube.Meta m = YouTube.meta(s.url);
+                channel = m.channel;
+                row = m.live ? m.channel : m.title;
+            } catch (Exception e) {
+                AppLog.w("youtube", "couldn't read the video's name: " + e.getClass().getSimpleName());
+            }
+            boolean auto = isAutoName(s.name);
+            String name = !auto ? s.name : (row != null && !row.isEmpty() ? row : "YouTube");
             list = new ArrayList<>();
-            list.add(new Channel(s.name == null || s.name.isEmpty() ? "YouTube" : s.name, s.url, "YouTube",
+            list.add(new Channel(name, s.url, channel != null && !channel.isEmpty() ? channel : "YouTube",
                     null, null, java.util.Collections.<String, String>emptyMap()));
+            autoName(ctx, s, channel);
         } else {
             try (InputStream in = Http.open(ctx, s.url, s.userAgent)) {
                 list = M3uParser.parse(new InputStreamReader(in, StandardCharsets.UTF_8));

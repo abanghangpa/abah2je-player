@@ -2220,6 +2220,10 @@ public class PlayerActivity extends Activity {
         else if (what.contains("Geographic")) why = "This video isn't available in your country.";
         else if (what.contains("Paid") || what.contains("YoutubeMusicPremium")) why = "This video needs a paid YouTube subscription.";
         else if (msg.contains("isn't live")) why = "This channel isn't live right now.";
+        else if (msg.equals(YouTube.JUST_ENDED)) {
+            return "▶ This live stream has just ended\n\nYouTube is preparing the replay; try again later."
+                    + "\n\nPress ▲/▼ or swipe to change channel";
+        }
         else if (what.contains("ContentNotAvailable")) why = "This video isn't available.";
         else why = "YouTube may have changed something; if every video fails, the app needs an update.\n(" + what + ")";
         return "▶ Couldn't play this YouTube video\n\n" + why
