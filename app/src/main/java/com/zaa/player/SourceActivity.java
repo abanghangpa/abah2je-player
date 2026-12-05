@@ -380,9 +380,14 @@ public class SourceActivity extends Activity {
             lastCount.put(last, lastCount.containsKey(last) ? lastCount.get(last) + 1 : 1);
         }
         java.util.Map<String, String> out = new java.util.HashMap<>();
+        java.util.Map<String, Integer> titleCount = new java.util.HashMap<>();
         for (String folder : folders) {
-            String last = folder.substring(folder.lastIndexOf('/') + 1);
-            out.put(folder, lastCount.get(last) > 1 ? folder : RepoLists.folderDisplay(last));
+            String t = "(top)".equals(folder) ? "Top of the repo" : RepoLists.folderTitle(folder, 1);
+            out.put(folder, t);
+            titleCount.put(t, titleCount.containsKey(t) ? titleCount.get(t) + 1 : 1);
+        }
+        for (String folder : folders) { // two folders share a name: show one more level
+            if (titleCount.get(out.get(folder)) > 1) out.put(folder, RepoLists.folderTitle(folder, 2));
         }
         return out;
     }
@@ -427,8 +432,10 @@ public class SourceActivity extends Activity {
             } else {
                 for (int i : e.getValue()) {
                     String[] f = foundLists.get(i);
-                    PickRow r = new PickRow("(top)".equals(e.getKey()) || f[0].equals(name) ? f[0] : f[0] + "  ·  " + name,
-                            f[0] + " " + name + " " + e.getKey());
+                    String top = f.length > 2 ? RepoLists.topFolder(f[2]) : "";
+                    // the list's name, plus the repo section it's in when that adds something
+                    PickRow r = new PickRow(top.isEmpty() || f[0].equals(top) || f[0].contains(top) ? f[0]
+                            : f[0] + "  ·  " + top, f[0] + " " + name + " " + e.getKey());
                     r.items.add(i);
                     listRows.add(r);
                 }
@@ -491,8 +498,21 @@ public class SourceActivity extends Activity {
         lv.setChoiceMode(android.widget.ListView.CHOICE_MODE_MULTIPLE);
         final List<String> texts = new ArrayList<>();
         final List<PickRow> shown = new ArrayList<>();
-        final ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_list_item_multiple_choice, texts);
+        final ArrayAdapter<String> adapter = new ArrayAdapter<String>(this,
+                android.R.layout.simple_list_item_multiple_choice, texts) {
+            @Override
+            public View getView(int position, View convertView, android.view.ViewGroup parent) {
+                TextView tv = (TextView) super.getView(position, convertView, parent);
+                // rows grow to fit two lines instead of cutting text off
+                tv.setLayoutParams(new android.widget.AbsListView.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+                tv.setMinHeight((int) (48 * dp));
+                tv.setPadding(tv.getPaddingLeft(), (int) (8 * dp), tv.getPaddingRight(), (int) (8 * dp));
+                tv.setMaxLines(2);
+                tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                return tv;
+            }
+        };
         lv.setAdapter(adapter);
         int h = (int) (getResources().getDisplayMetrics().heightPixels * 0.5f);
         box.addView(lv, new android.widget.LinearLayout.LayoutParams(
