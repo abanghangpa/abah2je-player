@@ -1,0 +1,8 @@
+[submodule "MediaServiceCore"]
+	path = MediaServiceCore
+	url = https://github.com/yashoncode/MediaServiceCore
+	shallow = true
+[submodule "SharedModules"]
+	path = SharedModules
+	url = https://github.com/yashoncode/SharedModules
+	shallow = true

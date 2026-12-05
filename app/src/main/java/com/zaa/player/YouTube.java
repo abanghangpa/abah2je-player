@@ -77,6 +77,49 @@ public final class YouTube {
         public String quality = "";
         /** Heights this video offers (highest first), for the in-player quality picker. */
         public List<Integer> heights = new ArrayList<>();
+        /** Set when the YouTube engine (Android 7+) answered; then quality is chosen while playing. */
+        public com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo engine;
+    }
+
+    /** The same video without share-link extras ("?feature=shared", "?si=…", "&pp=…"). */
+    public static String canonical(String url) {
+        String id = videoId(url);
+        return id == null ? url : "https://www.youtube.com/watch?v=" + id;
+    }
+
+    /**
+     * Resolves a video or live link: the YouTube engine first (Android 7+), NewPipe Extractor if that
+     * fails or on older Android. Only the bare video id / a clean address is used either way.
+     */
+    public static Resolved resolveAny(android.content.Context c, String url, int maxHeight) throws Exception {
+        String id = videoId(url);
+        if (id == null && isChannelLive(url)) {
+            try {
+                id = videoId(currentLive(url)); // a channel's /live address: its current live video
+            } catch (Exception ignored) {
+            }
+        }
+        Exception engineFailure = null;
+        if (id != null && YtEngine.available()) {
+            try {
+                long t0 = System.currentTimeMillis();
+                Resolved r = new Resolved();
+                YtEngine.fill(r, YtEngine.formatInfo(c, id));
+                AppLog.i("youtube", "engine answered in " + (System.currentTimeMillis() - t0) + " ms"
+                        + (r.live ? " (live)" : ""));
+                return r;
+            } catch (Throwable e) { // also a missing library method (Error): never crash, use the backup
+                engineFailure = e instanceof Exception ? (Exception) e : new Exception(e);
+                AppLog.w("youtube", "engine couldn't play " + id + " (" + e.getClass().getSimpleName() + ": "
+                        + e.getMessage() + "); trying NewPipe");
+            }
+        }
+        try {
+            return resolve(id != null ? "https://www.youtube.com/watch?v=" + id : url, maxHeight);
+        } catch (Exception e) {
+            if (engineFailure != null) AppLog.w("youtube", "NewPipe couldn't either: " + e.getMessage());
+            throw e;
+        }
     }
 
     static synchronized void init() {
@@ -318,6 +361,12 @@ public final class YouTube {
 
     public static MediaSource mediaSource(Resolved r, DataSource.Factory liveData, TransferListener meter,
                                           long liveOffsetMs) throws Exception {
+        return mediaSource(null, r, liveData, meter, liveOffsetMs);
+    }
+
+    public static MediaSource mediaSource(android.content.Context c, Resolved r, DataSource.Factory liveData,
+                                          TransferListener meter, long liveOffsetMs) throws Exception {
+        if (r.engine != null && c != null) return YtEngine.mediaSource(c, r.engine, liveData);
         if (r.live) {
             MediaItem.Builder item = new MediaItem.Builder().setUri(r.liveUrl)
                     .setMimeType(r.liveIsDash ? MimeTypes.APPLICATION_MPD : MimeTypes.APPLICATION_M3U8);

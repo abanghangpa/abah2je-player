@@ -56,6 +56,10 @@ public final class ChannelLoader {
      * live and after the video otherwise. A link that can't be read still gets a row, so it isn't lost.
      */
     static List<Channel> loadYouTube(Source s) {
+        return loadYouTube(null, s);
+    }
+
+    static List<Channel> loadYouTube(Context ctx, Source s) {
         List<Channel> out = new ArrayList<>();
         java.util.Map<String, String> none = java.util.Collections.emptyMap();
         for (String link : YouTube.links(s.url)) {
@@ -72,6 +76,16 @@ public final class ChannelLoader {
                         row = m.live ? m.channel : m.title;
                     } catch (Exception e) {
                         AppLog.w("youtube", "couldn't read a video's name: " + e.getClass().getSimpleName());
+                    }
+                    if (channel == null && ctx != null && YtEngine.available() && YouTube.videoId(link) != null) {
+                        try { // the YouTube engine (Android 7+) knows the name too
+                            com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo info =
+                                    YtEngine.formatInfo(ctx, YouTube.videoId(link));
+                            channel = info.getAuthor();
+                            row = info.isLive() ? info.getAuthor() : info.getTitle();
+                        } catch (Throwable e) {
+                            AppLog.w("youtube", "engine couldn't read the name either: " + e.getClass().getSimpleName());
+                        }
                     }
                     out.add(new Channel(row != null && !row.isEmpty() ? row : "YouTube video", link,
                             channel != null && !channel.isEmpty() ? channel : "YouTube", null, null, none));
@@ -107,7 +121,7 @@ public final class ChannelLoader {
             list = M3uParser.parse(new java.io.StringReader(s.url == null ? "" : s.url));
         } else if (YouTube.isYouTubeLinks(s.url)) {
             // the YouTube folder: every link (video, live, channel or YouTube playlist), grouped by channel
-            list = loadYouTube(s);
+            list = loadYouTube(ctx, s);
             autoName(ctx, s, "YouTube");
         } else {
             try (InputStream in = Http.open(ctx, s.url, s.userAgent)) {
