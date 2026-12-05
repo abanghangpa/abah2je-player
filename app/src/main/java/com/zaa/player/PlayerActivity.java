@@ -830,7 +830,7 @@ public class PlayerActivity extends Activity {
         if (tryKeyedAlternative()) return; // a version with keys may exist in another playlist
         if (tryUpstreamKeys(c)) return;    // or the list reveals where its keys come from
         showError("🔒 \"" + c.name + "\" is encrypted (DRM)\n\n"
-                + "It can only be played in the broadcaster's own app, so ZAA can't play it.\n"
+                + "It can only be played in the broadcaster's own app, so abah2jer can't play it.\n"
                 + "This isn't a problem with your internet or the app.\n\nPress ▲/▼ or swipe to change channel");
         offerBackup("is encrypted", false); // maybe another version isn't
     }
@@ -1204,7 +1204,7 @@ public class PlayerActivity extends Activity {
                     startChannel(usingHls);
                 } else {
                     showError("🔒 \"" + c.name + "\" is encrypted (DRM)\n\n"
-                            + "It can only be played in the broadcaster's own app, so ZAA can't play it.\n"
+                            + "It can only be played in the broadcaster's own app, so abah2jer can't play it.\n"
                             + "This isn't a problem with your internet or the app.\n\n"
                             + "Press ▲/▼ or swipe to change channel");
                     offerBackup("is encrypted", false);
@@ -1460,12 +1460,12 @@ public class PlayerActivity extends Activity {
     private void showAudioHelp() {
         new AlertDialog.Builder(this)
                 .setTitle("Lip-sync & surround")
-                .setMessage("Lip-sync: ZAA uses the delay that your Bluetooth speaker or headphones report to "
+                .setMessage("Lip-sync: abah2jer uses the delay that your Bluetooth speaker or headphones report to "
                         + "Android, so sound and picture normally line up by themselves. If they don't, the "
                         + "headset is reporting the wrong delay. Try reconnecting it, or the developer option "
                         + "'Disable Bluetooth A2DP hardware offload'.\n\n"
                         + "Surround: when the box is connected over HDMI to a soundbar or receiver that supports "
-                        + "Dolby, ZAA sends Dolby Digital / Digital Plus to it untouched. Check the TV box's "
+                        + "Dolby, abah2jer sends Dolby Digital / Digital Plus to it untouched. Check the TV box's "
                         + "sound settings: set the audio output to 'Auto' or 'Passthrough'.")
                 .setPositiveButton("OK", null)
                 .show();

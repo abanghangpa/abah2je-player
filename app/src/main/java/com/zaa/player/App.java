@@ -25,7 +25,7 @@ public class App extends Application {
             try {
                 StringWriter sw = new StringWriter();
                 PrintWriter pw = new PrintWriter(sw);
-                pw.println("ZAA crash report");
+                pw.println("abah2jer crash report");
                 pw.println("Time: " + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date()));
                 pw.println("App version: " + versionName());
                 pw.println("Device: " + Build.MANUFACTURER + " " + Build.MODEL + " (Android " + Build.VERSION.RELEASE
