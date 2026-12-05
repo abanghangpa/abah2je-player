@@ -129,6 +129,7 @@ public class PlayerActivity extends Activity {
     private android.widget.ProgressBar ctlProgress;
     private android.widget.ImageButton ctlPause;
     private View ctlRewind, ctlLive;
+    private LogoView ctlLogo;
     private final Runnable controlsTick = new Runnable() {
         @Override
         public void run() {
@@ -372,10 +373,17 @@ public class PlayerActivity extends Activity {
             n = -1;
         }
         numberTyped.setLength(0);
-        if (n >= 1 && n <= list.size()) {
-            playNow(n - 1);
+        int at = -1;
+        for (int i = 0; i < list.size() && n >= 1; i++) {
+            if (channelNumber(i) == n) {
+                at = i;
+                break;
+            }
+        }
+        if (at >= 0) {
+            playNow(at);
         } else {
-            Toast.makeText(this, "No channel " + n + " in this list (1–" + list.size() + ")", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "No channel " + n + " in this list", Toast.LENGTH_SHORT).show();
             showInfo();
         }
     }
@@ -1709,7 +1717,7 @@ public class PlayerActivity extends Activity {
 
     private void updateInfoText() {
         Channel c = list.get(index);
-        StringBuilder t = new StringBuilder().append(index + 1).append("   ").append(c.name).append('\n').append(c.group);
+        StringBuilder t = new StringBuilder().append(channelNumber(index)).append("   ").append(c.name).append('\n').append(c.group);
         if (player != null) {
             Format f = player.getVideoFormat();
             if (f != null) {
@@ -1783,6 +1791,8 @@ public class PlayerActivity extends Activity {
         ctlPause = findViewById(R.id.ctlPause);
         ctlRewind = findViewById(R.id.ctlRewind);
         ctlLive = findViewById(R.id.ctlLive);
+        ctlLogo = findViewById(R.id.ctlLogo);
+        ctlLogo.setFallback(ctlTile);
         findViewById(R.id.ctlBack).setOnClickListener(v -> finish());
         findViewById(R.id.ctlVersions).setOnClickListener(v -> offerBackup("", true));
         findViewById(R.id.ctlAudio).setOnClickListener(v -> showAudioMenu());
@@ -1808,7 +1818,7 @@ public class PlayerActivity extends Activity {
         Channel c = list.get(index);
         ctlName.setText(c.name);
         String group = c.group == null ? "" : c.group;
-        ctlSub.setText("CH " + (index + 1) + (group.isEmpty() ? "" : " · " + group));
+        ctlSub.setText("CH " + channelNumber(index) + (group.isEmpty() ? "" : " · " + group));
         String initial = "?";
         for (int i = 0; c.name != null && i < c.name.length(); i++) {
             if (Character.isLetterOrDigit(c.name.charAt(i))) {
@@ -1818,7 +1828,8 @@ public class PlayerActivity extends Activity {
         }
         ctlTile.setText(initial);
         int h = c.name == null ? 0 : c.name.hashCode();
-        ctlTile.setBackground(roundRect(TILE_COLORS[Math.abs(h % TILE_COLORS.length)], 10));
+        ctlTile.setTextColor(TILE_COLORS[Math.abs(h % TILE_COLORS.length)]);
+        if (!java.util.Objects.equals(c.logo, ctlLogo.getTag())) LogoLoader.load(c.logo, ctlLogo);
 
         // quality of what's playing now
         Format f = player != null ? player.getVideoFormat() : null;
@@ -1845,9 +1856,13 @@ public class PlayerActivity extends Activity {
         ctlPause.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
         ctlPause.setContentDescription(playing ? "Pause" : "Play");
 
+        // channels without a rewind window (most .ts streams): no bar, no -30 s, no Go to live; just Pause + LIVE
         boolean seek = canSeek();
-        ctlRewind.setEnabled(seek);
-        ctlRewind.setAlpha(seek ? 1f : 0.4f);
+        int vis = seek ? View.VISIBLE : View.GONE;
+        ctlBehind.setVisibility(vis);
+        ctlProgress.setVisibility(vis);
+        ctlRewind.setVisibility(vis);
+        ctlLive.setVisibility(vis);
         if (seek) {
             long dur = player.getDuration(), pos = player.getCurrentPosition();
             long behind = Math.max(0, dur - pos);
@@ -1855,11 +1870,16 @@ public class PlayerActivity extends Activity {
             boolean atLive = behind < 15_000;
             ctlBehind.setText(atLive ? "Live" : formatBehind(behind) + " behind live");
             ctlLive.setEnabled(!atLive);
-        } else {
-            ctlProgress.setProgress(1000);
-            ctlBehind.setText("Live");
-            ctlLive.setEnabled(false);
         }
+    }
+
+    /** The channel's stable number (same as on the main screen), else its place in this list. */
+    private int channelNumber(int i) {
+        if (PlaybackQueue.numbers != null && i >= 0 && i < list.size()) {
+            Integer n = PlaybackQueue.numbers.get(originalOf(list.get(i)));
+            if (n != null) return n;
+        }
+        return i + 1;
     }
 
     private static String formatBehind(long ms) {

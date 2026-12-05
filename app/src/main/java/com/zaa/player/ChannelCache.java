@@ -40,7 +40,8 @@ public final class ChannelCache {
                 w.write(c.drm ? "1" : "0"); w.write('\t');
                 w.write(clean(c.drmType)); w.write('\t');
                 w.write(clean(c.drmLicense)); w.write('\t');
-                w.write(clean(c.hlsKey));
+                w.write(clean(c.hlsKey)); w.write('\t');
+                w.write(c.chno > 0 ? String.valueOf(c.chno) : "");
                 w.write('\n');
             }
         }
@@ -65,6 +66,12 @@ public final class ChannelCache {
                         f.length > 6 && "1".equals(f[6]),
                         f.length > 7 ? nul(f[7]) : null, f.length > 8 ? nul(f[8]) : null,
                         f.length > 9 ? nul(f[9]) : null));
+                if (f.length > 10 && !f[10].isEmpty()) {
+                    try {
+                        out.get(out.size() - 1).chno = Integer.parseInt(f[10]);
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
             }
             return out;
         } catch (IOException e) {

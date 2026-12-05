@@ -152,6 +152,8 @@ public class MainActivity extends Activity {
     private View chipScroll, continueBox, headerLogo, clock;
     private TextView screenChip;
     private final Map<String, View[]> navItems = new LinkedHashMap<>();
+    /** Channel numbers that don't change with sorting: the playlist's own number, else its position there. */
+    private Map<Channel, Integer> chNumber = new java.util.IdentityHashMap<>();
 
     private final GroupAdapter groupAdapter = new GroupAdapter();
     private final ChannelAdapter channelAdapter = new ChannelAdapter();
@@ -428,7 +430,8 @@ public class MainActivity extends Activity {
     /** Coloured letter tile shown when a channel has no logo (and behind logos that are loading). */
     private void bindTile(TextView tile, String name) {
         tile.setText(initialOf(name));
-        tile.setBackground(rounded(tileColorFor(name), 11));
+        tile.setTextColor(tileColorFor(name));
+        tile.setBackground(rounded(0xFF151A21, 11));
     }
 
     /** Phone: a star you can tap. TV: shown only for favourites (MENU / long-press toggles it). */
@@ -634,22 +637,20 @@ public class MainActivity extends Activity {
             card.setClickable(true);
             card.setContentDescription("Continue watching " + c.name);
             android.widget.FrameLayout art = new android.widget.FrameLayout(this);
-            art.setBackground(rounded(tileColorFor(c.name), 12));
+            art.setBackground(rounded(0xFF151A21, 12));
             TextView letter = new TextView(this);
             letter.setText(initialOf(c.name));
-            letter.setTextSize(28);
+            letter.setTextSize(30);
             letter.setTypeface(null, android.graphics.Typeface.BOLD);
-            letter.setTextColor(getResources().getColor(R.color.on_accent));
+            letter.setTextColor(tileColorFor(c.name));
             letter.setGravity(android.view.Gravity.CENTER);
             art.addView(letter, new android.widget.FrameLayout.LayoutParams(-1, -1));
-            if (c.logo != null && !c.logo.isEmpty()) {
-                ImageView iv = new ImageView(this);
-                iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                iv.setPadding(dp(14), dp(10), dp(14), dp(10));
-                iv.setBackground(rounded(0xFF151A21, 12));
-                art.addView(iv, new android.widget.FrameLayout.LayoutParams(-1, -1));
-                LogoLoader.load(c.logo, iv);
-            }
+            LogoView iv = new LogoView(this);
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            iv.setPadding(dp(16), dp(12), dp(16), dp(12));
+            art.addView(iv, new android.widget.FrameLayout.LayoutParams(-1, -1));
+            iv.setFallback(letter);
+            LogoLoader.load(c.logo, iv);
             String tier = lib.tierOf.get(c);
             if (tier != null) {
                 TextView badge = new TextView(this);
@@ -680,6 +681,24 @@ public class MainActivity extends Activity {
             continueRow.addView(card, lp);
         }
         updateContinueVisibility();
+    }
+
+    private void rebuildNumbers() {
+        Map<Channel, Integer> m = new java.util.IdentityHashMap<>();
+        for (Source s : sources) {
+            List<Channel> l = channelsBySource.get(s.id);
+            if (l == null) continue;
+            for (int i = 0; i < l.size(); i++) {
+                Channel c = l.get(i);
+                m.put(c, c.chno > 0 ? c.chno : i + 1);
+            }
+        }
+        chNumber = m;
+    }
+
+    private int numberOf(Channel c, int fallbackPos) {
+        Integer n = chNumber.get(c);
+        return n != null ? n : fallbackPos + 1;
     }
 
     private void openDrawer() {
@@ -933,6 +952,7 @@ public class MainActivity extends Activity {
             openChannel(lib.recentList, 0);
         }
         buildGroupKeys();
+        rebuildNumbers();
         rebuildContinue();
         requestFilter(true);
         updateStatus();
@@ -1328,6 +1348,7 @@ public class MainActivity extends Activity {
     private void openChannel(List<Channel> list, int pos) {
         PlaybackQueue.list = list;
         PlaybackQueue.index = pos;
+        PlaybackQueue.numbers = chNumber;
         PlaybackQueue.sourceIdOf = lib.sourceIdOf;   // shared, not copied
         PlaybackQueue.sourcesById = new HashMap<>(sourcesById);
         PlaybackQueue.allChannels = lib.all;
@@ -1363,9 +1384,17 @@ public class MainActivity extends Activity {
             n = -1;
         }
         numberTyped.setLength(0);
-        if (n >= 1 && n <= shown.size()) {
+        int at = -1;
+        for (int i = 0; i < shown.size() && n >= 1; i++) {
+            Integer num = chNumber.get(shown.get(i));
+            if (num != null && num == n) {
+                at = i;
+                break;
+            }
+        }
+        if (at >= 0) {
             channelList.requestFocus();
-            channelList.setSelection(n - 1);
+            channelList.setSelection(at);
         } else {
             Toast.makeText(this, "No channel " + n + " here", Toast.LENGTH_SHORT).show();
         }
@@ -2390,7 +2419,7 @@ public class MainActivity extends Activity {
                 h = (Holder) v.getTag();
             }
             Channel c = shown.get(pos);
-            h.num.setText(String.valueOf(pos + 1));
+            h.num.setText(String.valueOf(numberOf(c, pos)));
             h.num.setVisibility(compact ? View.GONE : View.VISIBLE);
             bindTile(h.tile, c.name);
             List<Channel> copies = view.copies.get(c);
@@ -2439,9 +2468,8 @@ public class MainActivity extends Activity {
                     h.quality.setTextColor(0xFF9AA4B2);
                 }
             }
-            boolean hasLogo = c.logo != null && !c.logo.isEmpty();
-            h.logo.setVisibility(hasLogo ? View.VISIBLE : View.GONE);
-            LogoLoader.load(hasLogo ? c.logo : null, h.logo);
+            ((LogoView) h.logo).setFallback(h.tile);
+            LogoLoader.load(c.logo, h.logo);
             return v;
         }
     }
