@@ -37,7 +37,7 @@ public final class SetupTransfer {
 
     public static String export(Context c) throws Exception {
         JSONObject o = new JSONObject();
-        o.put("format", "zaa-setup");
+        o.put("format", "abah2jer-setup");
         o.put("version", 1);
         JSONArray src = new JSONArray();
         for (Source s : Store.sources(c)) src.put(s.toJson());
@@ -74,7 +74,8 @@ public final class SetupTransfer {
     /** Merges a setup into this device. Returns a short summary. */
     public static String importSetup(Context c, String json) throws Exception {
         JSONObject o = new JSONObject(json.trim());
-        if (!"zaa-setup".equals(o.optString("format"))) throw new Exception("This isn't a ZAA setup file");
+        String fmt = o.optString("format");
+        if (!"abah2jer-setup".equals(fmt) && !"zaa-setup".equals(fmt)) throw new Exception("This isn't an abah2jer setup file");
 
         int added = 0;
         JSONArray src = o.optJSONArray("sources");

@@ -46,7 +46,7 @@ public final class AppLog {
             version = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
         } catch (Exception ignored) {
         }
-        write(INFO, "app", "ZAA " + version + " started on " + Build.MANUFACTURER + " " + Build.MODEL
+        write(INFO, "app", "abah2jer " + version + " started on " + Build.MANUFACTURER + " " + Build.MODEL
                 + " (Android " + Build.VERSION.RELEASE + ")");
     }
 

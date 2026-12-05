@@ -41,15 +41,15 @@ jobs:
         run: rm -f app/release.keystore
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk ZAA-1.0.${{ github.run_number }}.apk
+        run: cp app/build/outputs/apk/release/app-release.apk abah2jer-1.0.${{ github.run_number }}.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ZAA-apk
-          path: ZAA-*.apk
+          name: abah2jer-apk
+          path: abah2jer-*.apk
 
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
-          name: ZAA 1.0.${{ github.run_number }}
-          files: ZAA-*.apk
+          name: abah2jer 1.0.${{ github.run_number }}
+          files: abah2jer-*.apk

@@ -1393,7 +1393,7 @@ public class MainActivity extends Activity {
         try {
             File dir = new File(getCacheDir(), "shared");
             dir.mkdirs();
-            File f = new File(dir, "ZAA-setup.json");
+            File f = new File(dir, "abah2jer-setup.json");
             try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
                 out.write(SetupTransfer.export(this).getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
@@ -1402,7 +1402,7 @@ public class MainActivity extends Activity {
             Intent send = new Intent(Intent.ACTION_SEND);
             send.setType("application/json");
             send.putExtra(Intent.EXTRA_STREAM, uri);
-            send.putExtra(Intent.EXTRA_SUBJECT, "ZAA setup");
+            send.putExtra(Intent.EXTRA_SUBJECT, "abah2jer setup");
             send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(send, "Save or send setup (contains your playlist logins)"));
         } catch (Exception e) {
@@ -1455,9 +1455,9 @@ public class MainActivity extends Activity {
             List<String> lines = AppLog.lines(false, 20000);
             File dir = new File(getCacheDir(), "shared");
             dir.mkdirs();
-            File f = new File(dir, "ZAA-log.txt");
+            File f = new File(dir, "abah2jer-log.txt");
             try (java.io.FileWriter w = new java.io.FileWriter(f)) {
-                w.write("ZAA log · " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL
+                w.write("abah2jer log · " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL
                         + " · Android " + android.os.Build.VERSION.RELEASE + "\n"
                         + "(links are shortened: no logins, passwords or tokens)\n\n");
                 for (String l : lines) w.write(l + "\n");
@@ -1466,7 +1466,7 @@ public class MainActivity extends Activity {
             Intent send = new Intent(Intent.ACTION_SEND);
             send.setType("text/plain");
             send.putExtra(Intent.EXTRA_STREAM, uri);
-            send.putExtra(Intent.EXTRA_SUBJECT, "ZAA log");
+            send.putExtra(Intent.EXTRA_SUBJECT, "abah2jer log");
             send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(send, "Share log"));
         } catch (Exception e) {
@@ -1488,12 +1488,12 @@ public class MainActivity extends Activity {
         }
         final String text = report;
         new AlertDialog.Builder(this)
-                .setTitle("ZAA closed unexpectedly last time")
+                .setTitle("abah2jer closed unexpectedly last time")
                 .setMessage("A crash report was saved. Sharing it helps get the problem fixed.")
                 .setPositiveButton("Share report", (d, w) -> {
                     Intent send = new Intent(Intent.ACTION_SEND);
                     send.setType("text/plain");
-                    send.putExtra(Intent.EXTRA_SUBJECT, "ZAA crash report");
+                    send.putExtra(Intent.EXTRA_SUBJECT, "abah2jer crash report");
                     send.putExtra(Intent.EXTRA_TEXT, text);
                     try {
                         startActivity(Intent.createChooser(send, "Share crash report"));
