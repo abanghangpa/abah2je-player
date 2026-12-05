@@ -69,6 +69,9 @@ public final class SetupTransfer {
         settings.put("drmBlock", Store.drmBlock(c));
         settings.put("adBreakMode", Store.adBreakMode(c));
         settings.put("autoSkipIntro", Store.autoSkipIntro(c));
+        settings.put("sbCategories", Store.sponsorCategories(c));
+        settings.put("ytVotes", Store.ytVotes(c));
+        settings.put("ytDeArrow", Store.ytDeArrow(c));
         String lang = Store.audioLanguage(c);
         if (lang != null) settings.put("audioLanguage", lang);
         o.put("settings", settings);
@@ -137,6 +140,9 @@ public final class SetupTransfer {
             if (st.has("drmBlock")) Store.setDrmBlock(c, st.getBoolean("drmBlock"));
             if (st.has("adBreakMode")) Store.setAdBreakMode(c, st.getInt("adBreakMode"));
             if (st.has("autoSkipIntro")) Store.setAutoSkipIntro(c, st.getBoolean("autoSkipIntro"));
+            if (st.has("sbCategories")) Store.setSponsorCategories(c, st.getString("sbCategories"));
+            if (st.has("ytVotes")) Store.setYtVotes(c, st.getBoolean("ytVotes"));
+            if (st.has("ytDeArrow")) Store.setYtDeArrow(c, st.getBoolean("ytDeArrow"));
             if (st.has("audioLanguage")) Store.setAudioLanguage(c, st.getString("audioLanguage"));
         }
         if (Store.current(c) == null && !Store.sources(c).isEmpty()) {

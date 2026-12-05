@@ -11,6 +11,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // NewPipe Extractor (YouTube) is published through JitPack
+        maven(url = "https://jitpack.io")
     }
 }
 

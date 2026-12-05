@@ -33,6 +33,7 @@ public final class StreamProbe {
     /** @param headers full header set including User-Agent (see {@link StreamHeaders}) */
     public static int check(String url, Map<String, String> headers) {
         if (!url.startsWith("http://") && !url.startsWith("https://")) return ONLINE; // can't probe
+        if (YouTube.isPlayable(url)) return ONLINE; // YouTube pages aren't streams: checked when played
         try {
             Fetched f = fetch(url, headers, LIST_BYTES);
             if (f == null) return OFFLINE;
