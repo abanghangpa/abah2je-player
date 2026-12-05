@@ -7,6 +7,8 @@ import java.util.Map;
 public final class PlaybackQueue {
     public static List<Channel> list;
     public static int index;
+    /** Stable channel numbers (playlist number or playlist order), shared with the main screen. */
+    public static Map<Channel, Integer> numbers;
     /** Every channel of every playlist, for finding copies/other versions. */
     public static List<Channel> allChannels;
     /** Which playlist each channel came from (shared with the main screen, not copied). */

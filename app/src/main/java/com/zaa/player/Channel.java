@@ -22,6 +22,8 @@ public final class Channel {
     public final String group;
     public final String logo;
     public final String tvgId;
+    /** The playlist's own channel number (tvg-chno), 0 when it has none. */
+    public int chno;
     /** Extra HTTP headers the stream needs (User-Agent, Referer, Origin, Cookie, ...). Never null. */
     public final Map<String, String> headers;
     /** The playlist says this stream needs a DRM licence. */

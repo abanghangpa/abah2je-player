@@ -39,6 +39,7 @@ public final class M3uParser {
         List<Channel> out = new ArrayList<>();
 
         String name = null, group = null, logo = null, tvgId = null, extGrp = null;
+        int chno = 0;
         Map<String, String> headers = new LinkedHashMap<>();
         boolean drm = false;
         String drmType = null, drmLicense = null, hlsKey = null;
@@ -56,6 +57,7 @@ public final class M3uParser {
                 String upper = line.toUpperCase(Locale.ROOT);
                 if (upper.startsWith("#EXTINF")) {
                     name = group = logo = tvgId = extGrp = null;
+                    chno = 0;
                     int colon = line.indexOf(':');
                     String body = colon >= 0 ? line.substring(colon + 1) : "";
                     int comma = findTitleComma(body);
@@ -70,6 +72,14 @@ public final class M3uParser {
                             case "group-title": group = val; break;
                             case "tvg-logo": logo = val; break;
                             case "tvg-id": tvgId = val; break;
+                            case "tvg-chno":
+                            case "channel-number":
+                                try {
+                                    chno = Integer.parseInt(val.trim());
+                                } catch (NumberFormatException ignored) {
+                                    chno = 0;
+                                }
+                                break;
                             case "tvg-name": tvgName = val; break;
                             case "user-agent":
                             case "http-user-agent":
@@ -143,6 +153,8 @@ public final class M3uParser {
             String n = notEmpty(name) ? name : url;
             out.add(new Channel(n, url, g, emptyToNull(logo), emptyToNull(tvgId), headers, drm,
                     drmType, emptyToNull(drmLicense), emptyToNull(hlsKey)));
+            if (chno > 0) out.get(out.size() - 1).chno = chno;
+            chno = 0;
 
             name = group = logo = tvgId = extGrp = null;
             headers = new LinkedHashMap<>();

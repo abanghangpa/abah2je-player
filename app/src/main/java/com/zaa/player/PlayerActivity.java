@@ -124,10 +124,27 @@ public class PlayerActivity extends Activity {
     };
     private PlayerView playerView;
     private TextView info, error;
+    private View controls;
+    private TextView ctlName, ctlSub, ctlTile, ctlScreen, ctlQuality, ctlBehind;
+    private android.widget.ProgressBar ctlProgress;
+    private android.widget.ImageButton ctlPause;
+    private View ctlRewind, ctlLive;
+    private LogoView ctlLogo;
+    private final Runnable controlsTick = new Runnable() {
+        @Override
+        public void run() {
+            if (controls == null || controls.getVisibility() != View.VISIBLE) return;
+            updateControls();
+            handler.postDelayed(this, 1000);
+        }
+    };
 
     private ExoPlayer player;
     private final Runnable hideInfo = () -> {
-        if (info != null && (player == null || player.getPlayWhenReady())) info.setVisibility(View.GONE);
+        if (info != null && (player == null || player.getPlayWhenReady())) {
+            info.setVisibility(View.GONE);
+            if (controls != null) controls.setVisibility(View.GONE);
+        }
     };
     private List<Channel> list;
     private int index;
@@ -240,6 +257,7 @@ public class PlayerActivity extends Activity {
         playerView = findViewById(R.id.player);
         info = findViewById(R.id.info);
         error = findViewById(R.id.error);
+        setUpControls();
 
         final GestureDetector gestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
             @Override
@@ -249,7 +267,13 @@ public class PlayerActivity extends Activity {
 
             @Override
             public boolean onSingleTapConfirmed(MotionEvent e) {
-                showInfo();
+                if (controls.getVisibility() == View.VISIBLE) {
+                    handler.removeCallbacks(hideInfo);
+                    controls.setVisibility(View.GONE);
+                    info.setVisibility(View.GONE);
+                } else {
+                    showInfo();
+                }
                 return true;
             }
 
@@ -324,6 +348,7 @@ public class PlayerActivity extends Activity {
         if (inPip) {
             info.setVisibility(View.GONE);
             error.setVisibility(View.GONE);
+            controls.setVisibility(View.GONE);
         }
     }
 
@@ -348,10 +373,17 @@ public class PlayerActivity extends Activity {
             n = -1;
         }
         numberTyped.setLength(0);
-        if (n >= 1 && n <= list.size()) {
-            playNow(n - 1);
+        int at = -1;
+        for (int i = 0; i < list.size() && n >= 1; i++) {
+            if (channelNumber(i) == n) {
+                at = i;
+                break;
+            }
+        }
+        if (at >= 0) {
+            playNow(at);
         } else {
-            Toast.makeText(this, "No channel " + n + " in this list (1–" + list.size() + ")", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "No channel " + n + " in this list", Toast.LENGTH_SHORT).show();
             showInfo();
         }
     }
@@ -1685,7 +1717,7 @@ public class PlayerActivity extends Activity {
 
     private void updateInfoText() {
         Channel c = list.get(index);
-        StringBuilder t = new StringBuilder().append(index + 1).append("   ").append(c.name).append('\n').append(c.group);
+        StringBuilder t = new StringBuilder().append(channelNumber(index)).append("   ").append(c.name).append('\n').append(c.group);
         if (player != null) {
             Format f = player.getVideoFormat();
             if (f != null) {
@@ -1724,9 +1756,136 @@ public class PlayerActivity extends Activity {
     private void showInfo() {
         if (Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode()) return;
         updateInfoText();
-        info.setVisibility(View.VISIBLE);
+        // phone: the controls say enough; TV: the stream details show with them
+        info.setVisibility(isTv() ? View.VISIBLE : View.GONE);
+        controls.setVisibility(View.VISIBLE);
+        updateControls();
+        handler.removeCallbacks(controlsTick);
+        handler.postDelayed(controlsTick, 1000);
         handler.removeCallbacks(hideInfo);
         handler.postDelayed(hideInfo, 4000);
+    }
+
+    /** Stream details on request (phone menu). */
+    private void showDetails() {
+        updateInfoText();
+        info.setVisibility(View.VISIBLE);
+        handler.removeCallbacks(hideInfo);
+        handler.postDelayed(hideInfo, 8000);
+    }
+
+    // ---------- on-screen controls ----------
+
+    private static final int[] TILE_COLORS = {0xFFE4572E, 0xFF3DA9FC, 0xFFFFC94D, 0xFF4ADE80,
+            0xFFF472B6, 0xFFA78BFA, 0xFFFB923C, 0xFF2DD4BF};
+
+    private void setUpControls() {
+        controls = findViewById(R.id.controls);
+        ctlName = findViewById(R.id.ctlName);
+        ctlSub = findViewById(R.id.ctlSub);
+        ctlTile = findViewById(R.id.ctlTile);
+        ctlScreen = findViewById(R.id.ctlScreen);
+        ctlQuality = findViewById(R.id.ctlQuality);
+        ctlBehind = findViewById(R.id.ctlBehind);
+        ctlProgress = findViewById(R.id.ctlProgress);
+        ctlPause = findViewById(R.id.ctlPause);
+        ctlRewind = findViewById(R.id.ctlRewind);
+        ctlLive = findViewById(R.id.ctlLive);
+        ctlLogo = findViewById(R.id.ctlLogo);
+        ctlLogo.setFallback(ctlTile);
+        findViewById(R.id.ctlBack).setOnClickListener(v -> finish());
+        findViewById(R.id.ctlVersions).setOnClickListener(v -> offerBackup("", true));
+        findViewById(R.id.ctlAudio).setOnClickListener(v -> showAudioMenu());
+        findViewById(R.id.ctlCaptions).setOnClickListener(v -> showCaptionMenu());
+        findViewById(R.id.ctlResize).setOnClickListener(v -> {
+            cycleResize();
+            showInfo();
+        });
+        ctlRewind.setOnClickListener(v -> seekBy(-30_000));
+        ctlPause.setOnClickListener(v -> togglePause());
+        ctlLive.setOnClickListener(v -> goLive());
+    }
+
+    private android.graphics.drawable.GradientDrawable roundRect(int color, float radiusDp) {
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(radiusDp * getResources().getDisplayMetrics().density);
+        return g;
+    }
+
+    private void updateControls() {
+        if (list == null || list.isEmpty()) return;
+        Channel c = list.get(index);
+        ctlName.setText(c.name);
+        String group = c.group == null ? "" : c.group;
+        ctlSub.setText("CH " + channelNumber(index) + (group.isEmpty() ? "" : " · " + group));
+        String initial = "?";
+        for (int i = 0; c.name != null && i < c.name.length(); i++) {
+            if (Character.isLetterOrDigit(c.name.charAt(i))) {
+                initial = String.valueOf(Character.toUpperCase(c.name.charAt(i)));
+                break;
+            }
+        }
+        ctlTile.setText(initial);
+        int h = c.name == null ? 0 : c.name.hashCode();
+        ctlTile.setTextColor(TILE_COLORS[Math.abs(h % TILE_COLORS.length)]);
+        if (!java.util.Objects.equals(c.logo, ctlLogo.getTag())) LogoLoader.load(c.logo, ctlLogo);
+
+        // quality of what's playing now
+        Format f = player != null ? player.getVideoFormat() : null;
+        String tier = f != null ? Quality.fromHeight(f.height) : null;
+        if (tier != null) {
+            int col = Quality.UHD.equals(tier) ? 0xFF7B4FD6 : Quality.FHD.equals(tier) ? 0xFF2E7D4F
+                    : Quality.HD.equals(tier) ? 0xFF2D6FA3 : 0xFF3A424D;
+            ctlQuality.setText(Quality.badge(tier));
+            ctlQuality.setBackground(roundRect(col, 6));
+            ctlQuality.setVisibility(View.VISIBLE);
+        } else {
+            ctlQuality.setVisibility(View.GONE);
+        }
+
+        if (ScreenTime.enabled(this)) {
+            long left = ScreenTime.remainingMs(this);
+            ctlScreen.setText(left == Long.MAX_VALUE ? "No limit today" : ScreenTime.formatMs(left) + " left");
+            ctlScreen.setVisibility(View.VISIBLE);
+        } else {
+            ctlScreen.setVisibility(View.GONE);
+        }
+
+        boolean playing = player != null && player.getPlayWhenReady();
+        ctlPause.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
+        ctlPause.setContentDescription(playing ? "Pause" : "Play");
+
+        // channels without a rewind window (most .ts streams): no bar, no -30 s, no Go to live; just Pause + LIVE
+        boolean seek = canSeek();
+        int vis = seek ? View.VISIBLE : View.GONE;
+        ctlBehind.setVisibility(vis);
+        ctlProgress.setVisibility(vis);
+        ctlRewind.setVisibility(vis);
+        ctlLive.setVisibility(vis);
+        if (seek) {
+            long dur = player.getDuration(), pos = player.getCurrentPosition();
+            long behind = Math.max(0, dur - pos);
+            ctlProgress.setProgress((int) (1000L * pos / Math.max(1, dur)));
+            boolean atLive = behind < 15_000;
+            ctlBehind.setText(atLive ? "Live" : formatBehind(behind) + " behind live");
+            ctlLive.setEnabled(!atLive);
+        }
+    }
+
+    /** The channel's stable number (same as on the main screen), else its place in this list. */
+    private int channelNumber(int i) {
+        if (PlaybackQueue.numbers != null && i >= 0 && i < list.size()) {
+            Integer n = PlaybackQueue.numbers.get(originalOf(list.get(i)));
+            if (n != null) return n;
+        }
+        return i + 1;
+    }
+
+    private static String formatBehind(long ms) {
+        long s = ms / 1000;
+        if (s >= 3600) return String.format(java.util.Locale.US, "%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60);
+        return String.format(java.util.Locale.US, "%d:%02d", s / 60, s % 60);
     }
 
     private void cycleResize() {
@@ -1904,6 +2063,8 @@ public class PlayerActivity extends Activity {
         }
         labels.add("📺 Picture: " + RESIZE_NAMES[resizeIdx] + " (tap to change)");
         actions.add(this::cycleResize);
+        labels.add("ℹ Stream details");
+        actions.add(this::showDetails);
         new AlertDialog.Builder(this)
                 .setTitle(list.get(index).name)
                 .setItems(labels.toArray(new String[0]), (d, which) -> actions.get(which).run())
@@ -1941,7 +2102,7 @@ public class PlayerActivity extends Activity {
                 case KeyEvent.KEYCODE_DPAD_CENTER:
                 case KeyEvent.KEYCODE_ENTER:
                     if (event.getRepeatCount() > 0) return true;
-                    if (info.getVisibility() == View.VISIBLE) togglePause();
+                    if (controls.getVisibility() == View.VISIBLE) togglePause();
                     else showInfo();
                     return true;
                 case KeyEvent.KEYCODE_INFO:

@@ -1,14 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
-<TextView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/text"
+<!-- A section / playlist / group row: label on the left, channel count on the right -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="@drawable/group_bg"
-    android:ellipsize="end"
-    android:minHeight="48dp"
     android:gravity="center_vertical"
-    android:paddingStart="14dp"
-    android:paddingEnd="10dp"
-    android:singleLine="true"
-    android:textColor="#FFFFFF"
-    android:textSize="15sp" />
+    android:minHeight="46dp"
+    android:orientation="horizontal"
+    android:paddingStart="12dp"
+    android:paddingEnd="12dp">
+
+    <TextView
+        android:id="@+id/text"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:duplicateParentState="true"
+        android:ellipsize="end"
+        android:singleLine="true"
+        android:textColor="@color/group_text"
+        android:textSize="15sp" />
+
+    <TextView
+        android:id="@+id/count"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:duplicateParentState="true"
+        android:singleLine="true"
+        android:textColor="@color/group_count"
+        android:textSize="13sp" />
+</LinearLayout>
