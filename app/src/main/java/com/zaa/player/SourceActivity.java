@@ -472,8 +472,8 @@ public class SourceActivity extends Activity {
         android.widget.LinearLayout row = new android.widget.LinearLayout(this);
         row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
         final Button tick = new Button(this), untick = new Button(this), folders = new Button(this);
-        tick.setText("Tick all");
-        untick.setText("Clear");
+        tick.setText("Select all");
+        untick.setText("Clear all");
         folders.setText("By folder…");
         for (Button b : new Button[]{tick, untick, folders}) {
             b.setAllCaps(false);
@@ -503,8 +503,9 @@ public class SourceActivity extends Activity {
             for (boolean c : checked) if (c) picked++;
             count.setText(String.format(java.util.Locale.US, "%,d of %,d files picked%s", picked, n,
                     shown.size() < allRows.size() ? String.format(java.util.Locale.US, " · %,d rows shown", shown.size()) : ""));
-            tick.setText(shown.size() < allRows.size() ? "Tick shown" : "Tick all");
-            untick.setText(shown.size() < allRows.size() ? "Untick shown" : "Clear");
+            boolean searching = search.getText().toString().trim().length() > 0;
+            tick.setText(searching ? "Select matches" : "Select all");
+            untick.setText(searching ? "Clear matches" : "Clear all");
         };
         final Runnable refill = () -> {
             String q = search.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
