@@ -2176,6 +2176,9 @@ public class MainActivity extends Activity {
                 on -> Store.setPipEnabled(this, on));
         settingsSwitch(pb, "Block DRM-protected channels", "Off: always try to play", Store.drmBlock(this),
                 on -> Store.setDrmBlock(this, on));
+        settingsRow(pb, 0, "Ad breaks", AD_BREAK_NAMES[Store.adBreakMode(this)], false, this::showAdBreakModes);
+        settingsSwitch(pb, "Skip intros automatically", "Once an intro is marked for a show", Store.autoSkipIntro(this),
+                on -> Store.setAutoSkipIntro(this, on));
 
         // CHANNELS
         android.widget.LinearLayout ch = settingsSection("CHANNELS", false);
@@ -2307,6 +2310,24 @@ public class MainActivity extends Activity {
             sw.setChecked(on);
             change.set(on);
         });
+    }
+
+    static final String[] AD_BREAK_NAMES = {"Leave alone", "Mute", "Mute and dim"};
+
+    private void showAdBreakModes() {
+        String[] labels = {
+                AD_BREAK_NAMES[0] + "\nPlay breaks as normal",
+                AD_BREAK_NAMES[1] + "\nSilence breaks the channel marks",
+                AD_BREAK_NAMES[2] + "\nSilence and darken the picture during breaks"};
+        new AlertDialog.Builder(this)
+                .setTitle("Ad breaks (live channels that mark them)")
+                .setSingleChoiceItems(labels, Store.adBreakMode(this), (d, which) -> {
+                    Store.setAdBreakMode(this, which);
+                    Toast.makeText(this, "Ad breaks: " + AD_BREAK_NAMES[which], Toast.LENGTH_SHORT).show();
+                    d.dismiss();
+                })
+                .setNegativeButton("Close", null)
+                .show();
     }
 
     private void showBufferModes() {

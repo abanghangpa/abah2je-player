@@ -131,6 +131,27 @@ public class PlayerActivity extends Activity {
     private android.widget.ImageButton ctlPause;
     private View ctlRewind, ctlLive;
     private LogoView ctlLogo;
+
+    // ---------- ad breaks (SCTE-35 cues) and skip intro / credits ----------
+    private View adDim;
+    private TextView adBadge, skipButton;
+    private List<long[]> adBreaks = new ArrayList<>();
+    private boolean inAdBreak;
+    /** The viewer unmuted the current break: leave breaks alone until this wall-clock time. */
+    private long unmutedUntilMs;
+    /** Show this episode belongs to (for intro/credits marks), or null when it isn't an episode. */
+    private String showKey;
+    private IntroSkip.Marks marks = new IntroSkip.Marks();
+    private int skipOffer = IntroSkip.NONE;
+    private boolean introAutoSkipped;
+    private final Runnable playbackTick = new Runnable() {
+        @Override
+        public void run() {
+            updateAdBreak();
+            updateSkip();
+            handler.postDelayed(this, 500);
+        }
+    };
     private final Runnable controlsTick = new Runnable() {
         @Override
         public void run() {
@@ -259,7 +280,12 @@ public class PlayerActivity extends Activity {
         playerView = findViewById(R.id.player);
         info = findViewById(R.id.info);
         error = findViewById(R.id.error);
+        adDim = findViewById(R.id.adDim);
+        adBadge = findViewById(R.id.adBadge);
+        skipButton = findViewById(R.id.skipButton);
+        skipButton.setOnClickListener(v -> doSkip());
         setUpControls();
+        handler.post(playbackTick);
 
         final GestureDetector gestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
             @Override
@@ -468,6 +494,7 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        handler.removeCallbacks(playbackTick);
         netExec.shutdownNow();
     }
 
@@ -626,6 +653,11 @@ public class PlayerActivity extends Activity {
         }
 
         @Override
+        public void onTimelineChanged(androidx.media3.common.Timeline timeline, int reason) {
+            refreshAdBreaks(); // a live playlist update may add or end a break
+        }
+
+        @Override
         public void onTracksChanged(Tracks tracks) {
             if (info.getVisibility() == View.VISIBLE) updateInfoText();
         }
@@ -772,6 +804,7 @@ public class PlayerActivity extends Activity {
             }
         }
         usingHls = asHls;
+        resetBreaksAndSkip(c);
         startRequestedAt = System.currentTimeMillis();
         Source src = PlaybackQueue.sourceFor(c);
         AppLog.i("play", "▶ " + c.name + (src != null && !src.name.isEmpty() ? " · " + src.name : "")
@@ -1958,6 +1991,163 @@ public class PlayerActivity extends Activity {
                 .show();
     }
 
+    // ---------- ad breaks ----------
+
+    /** Re-reads the break markers from the latest live playlist. */
+    private void refreshAdBreaks() {
+        List<long[]> found = new ArrayList<>();
+        Object m = player != null ? player.getCurrentManifest() : null;
+        if (m instanceof androidx.media3.exoplayer.hls.HlsManifest) {
+            androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist p =
+                    ((androidx.media3.exoplayer.hls.HlsManifest) m).mediaPlaylist;
+            if (p != null && !p.hasEndTag) { // live only
+                long[] starts = new long[p.segments.size()];
+                for (int i = 0; i < starts.length; i++) starts[i] = p.segments.get(i).relativeStartTimeUs;
+                found = AdBreaks.find(p.tags, starts, p.durationUs, p.hasProgramDateTime ? p.startTimeUs : -1);
+            }
+        }
+        adBreaks = found;
+    }
+
+    private void updateAdBreak() {
+        if (player == null) return;
+        int mode = Store.adBreakMode(this);
+        long[] b = null;
+        if (mode != 0 && !adBreaks.isEmpty() && player.isCurrentMediaItemLive()
+                && System.currentTimeMillis() >= unmutedUntilMs) {
+            b = AdBreaks.at(adBreaks, player.getCurrentPosition() * 1000L);
+        }
+        if (b == null) {
+            if (inAdBreak) endAdBreak();
+            return;
+        }
+        if (!inAdBreak) {
+            inAdBreak = true;
+            AppLog.i("play", "ad break marked by the channel: " + (mode == 2 ? "muted and dimmed" : "muted"));
+        }
+        player.setVolume(0f);
+        adDim.setVisibility(mode == 2 ? View.VISIBLE : View.GONE);
+        long left = (b[1] / 1000 - player.getCurrentPosition()) / 1000;
+        adBadge.setText("🔇 Ad break" + (left > 0 && left < 600 ? " · " + left + "s" : ""));
+        adBadge.setVisibility(View.VISIBLE);
+    }
+
+    private void endAdBreak() {
+        if (inAdBreak) AppLog.i("play", "ad break over: sound back on");
+        inAdBreak = false;
+        if (player != null) player.setVolume(1f);
+        adDim.setVisibility(View.GONE);
+        adBadge.setVisibility(View.GONE);
+    }
+
+    private void unmuteThisBreak() {
+        if (player == null) return;
+        long[] b = AdBreaks.at(adBreaks, player.getCurrentPosition() * 1000L);
+        long left = b != null ? Math.max(0, b[1] / 1000 - player.getCurrentPosition()) : 60_000;
+        unmutedUntilMs = System.currentTimeMillis() + left + 2_000;
+        endAdBreak();
+    }
+
+    // ---------- skip intro / credits ----------
+
+    private void resetBreaksAndSkip(Channel c) {
+        adBreaks = new ArrayList<>();
+        unmutedUntilMs = 0;
+        endAdBreak();
+        showKey = IntroSkip.showKey(c.name);
+        marks = Store.introMarks(this, showKey);
+        introAutoSkipped = false;
+        hideSkip();
+    }
+
+    private void updateSkip() {
+        if (player == null || showKey == null || player.isCurrentMediaItemLive()) {
+            hideSkip();
+            return;
+        }
+        long dur = player.getDuration();
+        if (dur == C.TIME_UNSET) {
+            hideSkip();
+            return;
+        }
+        int o = IntroSkip.offer(marks, player.getCurrentPosition(), dur);
+        if (o == IntroSkip.SKIP_INTRO && !introAutoSkipped && Store.autoSkipIntro(this)) {
+            introAutoSkipped = true;
+            player.seekTo(marks.introEndMs);
+            Toast.makeText(this, "Skipped the intro", Toast.LENGTH_SHORT).show();
+            hideSkip();
+            return;
+        }
+        if (o == skipOffer) return;
+        skipOffer = o;
+        if (o == IntroSkip.NONE) {
+            skipButton.setVisibility(View.GONE);
+            return;
+        }
+        skipButton.setText(o == IntroSkip.SKIP_INTRO ? "Skip intro  ⏭"
+                : nextEpisodeIndex() >= 0 ? "Next episode  ⏭" : "Skip credits  ⏭");
+        skipButton.setVisibility(View.VISIBLE);
+        if (controls.getVisibility() != View.VISIBLE) skipButton.requestFocus();
+    }
+
+    private void hideSkip() {
+        skipOffer = IntroSkip.NONE;
+        if (skipButton != null) skipButton.setVisibility(View.GONE);
+    }
+
+    private void doSkip() {
+        if (player == null) return;
+        int o = skipOffer;
+        hideSkip();
+        if (o == IntroSkip.SKIP_INTRO) {
+            introAutoSkipped = true;
+            player.seekTo(marks.introEndMs);
+        } else if (o == IntroSkip.SKIP_CREDITS) {
+            int next = nextEpisodeIndex();
+            if (next >= 0) playNow(next);
+            else player.seekTo(Math.max(0, player.getDuration() - 500));
+        }
+    }
+
+    /** The next item in the list when it's another episode of the same show, else -1. */
+    private int nextEpisodeIndex() {
+        int n = index + 1;
+        if (showKey == null || n >= list.size()) return -1;
+        return showKey.equals(IntroSkip.showKey(list.get(n).name)) ? n : -1;
+    }
+
+    /** which: 0 intro start, 1 intro end, 2 credits start, -1 clear all. */
+    private void saveMark(int which, long posMs) {
+        if (showKey == null || player == null) return;
+        String msg;
+        if (which == -1) {
+            marks = new IntroSkip.Marks();
+            msg = "Intro and credits marks cleared";
+        } else if (which == 0) {
+            marks.introStartMs = posMs;
+            msg = "Intro starts at " + clock(posMs) + (marks.introEndMs > posMs ? "" : "\nNow mark where it ends");
+        } else if (which == 1) {
+            if (marks.introStartMs >= posMs) marks.introStartMs = -1; // start after end: forget it
+            marks.introEndMs = posMs;
+            msg = "Intro ends at " + clock(posMs);
+        } else {
+            long dur = player.getDuration();
+            if (dur == C.TIME_UNSET || posMs >= dur) return;
+            marks.creditsFromEndMs = dur - posMs;
+            msg = "Credits start " + clock(dur - posMs) + " before the end";
+        }
+        Store.setIntroMarks(this, showKey, marks);
+        skipOffer = -1; // redraw the button with the new marks
+        updateSkip();
+        Toast.makeText(this, msg + "\nUsed for every episode of this show", Toast.LENGTH_LONG).show();
+    }
+
+    private static String clock(long ms) {
+        long t = Math.max(0, ms / 1000);
+        return t >= 3600 ? String.format(Locale.US, "%d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60)
+                : String.format(Locale.US, "%d:%02d", t / 60, t % 60);
+    }
+
     private void showPlayerMenu() {
         if (player == null) return;
         final List<String> labels = new ArrayList<>();
@@ -1969,6 +2159,23 @@ public class PlayerActivity extends Activity {
             actions.add(() -> seekBy(-30_000));
             labels.add("🔴 Go to live");
             actions.add(this::goLive);
+        }
+        if (inAdBreak) {
+            labels.add("🔊 Unmute this ad break");
+            actions.add(this::unmuteThisBreak);
+        }
+        if (showKey != null && canSeek() && !player.isCurrentMediaItemLive()) {
+            final long pos = player.getCurrentPosition();
+            labels.add("⏮ Intro starts here (" + clock(pos) + ")");
+            actions.add(() -> saveMark(0, pos));
+            labels.add("⏭ Intro ends here (" + clock(pos) + ")");
+            actions.add(() -> saveMark(1, pos));
+            labels.add("🎬 Credits start here (" + clock(pos) + ")");
+            actions.add(() -> saveMark(2, pos));
+            if (!marks.isEmpty()) {
+                labels.add("🗑 Clear intro & credits marks for this show");
+                actions.add(() -> saveMark(-1, 0));
+            }
         }
         labels.add("💬 Captions…");
         actions.add(this::showCaptionMenu);
@@ -2028,6 +2235,10 @@ public class PlayerActivity extends Activity {
                 case KeyEvent.KEYCODE_DPAD_CENTER:
                 case KeyEvent.KEYCODE_ENTER:
                     if (event.getRepeatCount() > 0) return true;
+                    if (skipButton.getVisibility() == View.VISIBLE && controls.getVisibility() != View.VISIBLE) {
+                        doSkip(); // "Skip intro" / "Skip credits" is on screen: OK presses it
+                        return true;
+                    }
                     if (controls.getVisibility() == View.VISIBLE) togglePause();
                     else showInfo();
                     return true;
