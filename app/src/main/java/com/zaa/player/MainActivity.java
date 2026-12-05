@@ -48,6 +48,7 @@ public class MainActivity extends Activity {
     private static final String KEY_FAV = Library.KEY_FAV;
     private static final String KEY_ALL = Library.KEY_ALL;
     private static final String KEY_OFF = Library.KEY_OFF;
+    private static final String KEY_ON = Library.KEY_ON;
     private static final String KEY_QF = Library.KEY_QF;
     private static final String KEY_RECENT = Library.KEY_RECENT;
     private static final String KEY_AZ = Library.KEY_AZ;
@@ -390,7 +391,8 @@ public class MainActivity extends Activity {
     /** In mixed views, show which playlist/group a channel comes from. */
     private boolean showSubtitles() {
         return search.getText().length() > 0 || KEY_ALL.equals(selectedKey) || KEY_FAV.equals(selectedKey)
-                || KEY_RECENT.equals(selectedKey) || KEY_OFF.equals(selectedKey) || KEY_QF.equals(selectedKey)
+                || KEY_RECENT.equals(selectedKey) || KEY_OFF.equals(selectedKey) || KEY_ON.equals(selectedKey)
+                || KEY_QF.equals(selectedKey)
                 || KEY_AZ.equals(selectedKey) || selectedKey.startsWith(Q_PREFIX) || selectedKey.startsWith(L_PREFIX)
                 || selectedKey.startsWith(P_PREFIX) || selectedKey.startsWith(F_PREFIX);
     }
@@ -659,6 +661,7 @@ public class MainActivity extends Activity {
         groupKeys.add(KEY_FAV);
         if (!lib.recentList.isEmpty()) groupKeys.add(KEY_RECENT);
         groupKeys.add(KEY_ALL);
+        if (!lib.onlineList.isEmpty()) groupKeys.add(KEY_ON);
         if (!lib.offlineList.isEmpty()) groupKeys.add(KEY_OFF);
         if (!lib.all.isEmpty()) {
             groupKeys.add(KEY_AZ);
@@ -751,6 +754,7 @@ public class MainActivity extends Activity {
         if (KEY_FAV.equals(key)) return "★ Favourites";
         if (KEY_RECENT.equals(key)) return "🕘 Recently watched";
         if (KEY_ALL.equals(key)) return "All channels";
+        if (KEY_ON.equals(key)) return "✔ Online";
         if (KEY_OFF.equals(key)) return "⚠ Offline";
         if (KEY_QF.equals(key)) return (qualityExpanded ? "▾ " : "▸ ") + "▣ Quality";
         if (KEY_AZ.equals(key)) return (azExpanded ? "▾ " : "▸ ") + "🔤 A–Z";
@@ -769,6 +773,7 @@ public class MainActivity extends Activity {
         if (KEY_FAV.equals(key)) return favCount;
         if (KEY_RECENT.equals(key)) return lib.recentList.size();
         if (KEY_ALL.equals(key)) return lib.uniqueAllCount;
+        if (KEY_ON.equals(key)) return lib.onlineList.size();
         if (KEY_OFF.equals(key)) return lib.offlineList.size();
         if (KEY_QF.equals(key)) return lib.qualityCount;
         if (KEY_AZ.equals(key) || key.startsWith(L_PREFIX)) return lib.baseListSizeHint(key);
