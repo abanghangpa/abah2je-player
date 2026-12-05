@@ -46,6 +46,9 @@ jobs:
           fi
           echo "Signing key OK"
 
+      - name: Unit tests
+        run: gradle testReleaseUnitTest --stacktrace
+
       - name: Build release APK
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}

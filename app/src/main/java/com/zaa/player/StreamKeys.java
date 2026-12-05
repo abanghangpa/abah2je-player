@@ -94,14 +94,7 @@ public final class StreamKeys {
         byte[] raw = urlDecode(payload).getBytes(StandardCharsets.ISO_8859_1);
         // lists sometimes write the key as hex text instead of base64
         String s = new String(raw, StandardCharsets.ISO_8859_1);
-        if (s.matches("[0-9a-fA-F]{32}") || s.matches("[0-9a-fA-F]{64}")) {
-            byte[] b = new byte[s.length() / 2];
-            for (int i = 0; i < b.length; i++) {
-                b[i] = (byte) ((Character.digit(s.charAt(2 * i), 16) << 4)
-                        | Character.digit(s.charAt(2 * i + 1), 16));
-            }
-            return b;
-        }
+        if (s.matches("[0-9a-fA-F]{32}") || s.matches("[0-9a-fA-F]{64}")) return InlineKey.hex(s);
         return raw;
     }
 
