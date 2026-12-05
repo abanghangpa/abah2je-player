@@ -387,13 +387,14 @@ public final class Store {
             for (byte x : d) b.append(String.format("%02x", x & 0xff));
             return b.toString();
         } catch (Exception e) {
-            return pin;
+            return null; // never store the PIN itself
         }
     }
 
     public static boolean checkPin(Context c, String pin) {
         String h = pinHash(c);
-        return h != null && h.equals(hashPin(pin));
+        String given = hashPin(pin);
+        return h != null && given != null && h.equals(given);
     }
 
     // ---------- PIN recovery code (for a forgotten PIN) ----------

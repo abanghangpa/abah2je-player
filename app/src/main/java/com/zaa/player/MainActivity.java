@@ -1630,7 +1630,12 @@ public class MainActivity extends Activity {
                                     Toast.makeText(this, "PINs didn't match", Toast.LENGTH_SHORT).show();
                                     return;
                                 }
-                                Store.setPinHash(this, Store.hashPin(pin));
+                                String hash = Store.hashPin(pin);
+                                if (hash == null) {
+                                    Toast.makeText(this, "Couldn't save the PIN on this device", Toast.LENGTH_LONG).show();
+                                    return;
+                                }
+                                Store.setPinHash(this, hash);
                                 Toast.makeText(this, "PIN saved", Toast.LENGTH_SHORT).show();
                                 showRecoveryCode(then);
                             })
@@ -1736,7 +1741,7 @@ public class MainActivity extends Activity {
                 .setTitle("Hide \"" + name + "\"?")
                 .setMessage(String.format(Locale.US, "Its %,d channels won't appear anywhere (lists, search, "
                         + "All channels) and won't be checked in the background.\n\n"
-                        + "Bring it back any time: Playlists → ⚙ Settings → Hidden.", count))
+                        + "Bring it back any time: Settings → Hidden playlists, lists & groups.", count))
                 .setPositiveButton("Hide", (d, w) -> {
                     Set<String> h = Store.hidden(this);
                     h.add(key);
@@ -1805,13 +1810,15 @@ public class MainActivity extends Activity {
         address.setHint("TV address, e.g. 192.168.1.23");
         address.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         final EditText code = new EditText(this);
-        code.setHint("4-digit code shown on the TV");
-        code.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        code.setHint("Code shown on the TV, e.g. K7M2-Q9XP");
+        code.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         box.addView(address);
         box.addView(code);
         new AlertDialog.Builder(this)
                 .setTitle("Send setup to TV box")
-                .setMessage("On the TV box open Playlists → ⚙ Settings → Share setup → Receive, then type what it shows. "
+                .setMessage("On the TV box open Settings → Share setup → Receive, then type what it shows. "
                         + "Your playlist links and logins are included.")
                 .setView(box)
                 .setPositiveButton("Send", (d, w) -> {
@@ -1846,14 +1853,36 @@ public class MainActivity extends Activity {
         final String code = SetupTransfer.newCode();
         try {
             stopReceiver();
-            setupReceiver = SetupTransfer.receive(code, json -> runOnUiThread(() -> applyReceivedSetup(json)));
+            setupReceiver = SetupTransfer.receive(code, new SetupTransfer.Received() {
+                @Override
+                public void onSetup(String json, String from) {
+                    runOnUiThread(() -> confirmReceivedSetup(json, from));
+                }
+
+                @Override
+                public void onGaveUp() {
+                    runOnUiThread(() -> {
+                        stopReceiver();
+                        if (receiveDialog != null && receiveDialog.isShowing()) receiveDialog.dismiss();
+                        receiveDialog = null;
+                        AppLog.w("setup", "receiving stopped after " + SetupTransfer.MAX_WRONG + " wrong codes");
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle("Stopped receiving")
+                                .setMessage(SetupTransfer.MAX_WRONG + " tries used a wrong code, so this TV stopped "
+                                        + "listening to be safe. Start Receive again for a new code. If it keeps "
+                                        + "happening, someone else on this network may be trying codes.")
+                                .setPositiveButton("OK", null)
+                                .show();
+                    });
+                }
+            });
         } catch (Exception e) {
             Toast.makeText(this, "Couldn't start receiving: " + e.getMessage(), Toast.LENGTH_LONG).show();
             return;
         }
         receiveDialog = new AlertDialog.Builder(this)
                 .setTitle("Waiting for your phone…")
-                .setMessage("On your phone: Playlists → ⚙ Settings → Share setup → Send, and enter\n\n"
+                .setMessage("On your phone: Settings → Share setup → Send, and enter\n\n"
                         + "Address:  " + ip + "\nCode:  " + code + "\n\nKeep this screen open until it's received.")
                 .setNegativeButton("Stop", (d, w) -> stopReceiver())
                 .setOnDismissListener(d -> stopReceiver())
@@ -1868,6 +1897,29 @@ public class MainActivity extends Activity {
             }
             setupReceiver = null;
         }
+    }
+
+    /** A setup arrived with the right code: show what it contains and ask before using it. */
+    private void confirmReceivedSetup(final String json, String from) {
+        stopReceiver();
+        if (receiveDialog != null && receiveDialog.isShowing()) receiveDialog.dismiss();
+        receiveDialog = null;
+        int playlists = 0, favourites = 0;
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(json.trim());
+            org.json.JSONArray a = o.optJSONArray("sources");
+            if (a != null) playlists = a.length();
+            org.json.JSONArray f = o.optJSONArray("favourites");
+            if (f != null) favourites = f.length();
+        } catch (Exception ignored) {
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Use this setup?")
+                .setMessage("Received from " + from + ":\n\n" + playlists + (playlists == 1 ? " playlist" : " playlists")
+                        + ", " + favourites + " favourites and settings.\n\nIt's added to what's on this device.")
+                .setPositiveButton("Use it", (d, w) -> applyReceivedSetup(json))
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private void applyReceivedSetup(String json) {

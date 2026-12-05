@@ -11,16 +11,18 @@ android {
         applicationId = "com.tonton.player"
         minSdk = 21
         targetSdk = 34
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        // minutes since 2024-01-01: always goes up, even if the CI run counter were ever reset
+        versionCode = ((System.currentTimeMillis() / 60_000L) - 28_401_120L).toInt()
         versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
     }
 
     signingConfigs {
         create("release") {
+            // the keystore and its password come from GitHub secrets (KEYSTORE_BASE64, KEYSTORE_PASSWORD)
             storeFile = file("release.keystore")
-            storePassword = "tontonplayer"
+            storePassword = System.getenv("KEYSTORE_PASSWORD")
             keyAlias = "tonton"
-            keyPassword = "tontonplayer"
+            keyPassword = System.getenv("KEYSTORE_PASSWORD")
         }
     }
 
