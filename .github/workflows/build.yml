@@ -50,7 +50,7 @@ jobs:
           echo "Signing key OK"
 
       - name: Unit tests
-        run: gradle :app:testReleaseUnitTest --stacktrace
+        run: gradle :app:testDebugUnitTest --stacktrace
 
       - name: Lint
         run: |

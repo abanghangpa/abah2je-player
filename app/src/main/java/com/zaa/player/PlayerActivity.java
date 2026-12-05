@@ -2060,7 +2060,8 @@ public class PlayerActivity extends Activity {
     /** Lists the qualities this stream really offers and switches to the chosen one. */
     private void showQualityMenu() {
         if (player == null || list == null || list.isEmpty()) return;
-        final boolean ytVideo = ytNow != null && !ytNow.live;
+        // NewPipe videos reload at the chosen height; engine videos switch like any adaptive stream
+        final boolean ytVideo = ytNow != null && !ytNow.live && ytNow.engine == null;
         final List<Integer> hs = new ArrayList<>();
         if (ytVideo) {
             hs.addAll(ytNow.heights);
@@ -2300,7 +2301,7 @@ public class PlayerActivity extends Activity {
             YouTube.Resolved got = null;
             Exception failure = null;
             try {
-                got = YouTube.resolve(c.url, maxHeight);
+                got = YouTube.resolveAny(getApplicationContext(), c.url, maxHeight);
             } catch (Exception e) {
                 failure = e;
             }
@@ -2346,8 +2347,9 @@ public class PlayerActivity extends Activity {
                         + (fSegs.isEmpty() ? "" : " · " + fSegs.size() + " SponsorBlock segments"));
                 try {
                     OkHttpDataSource.Factory http = new OkHttpDataSource.Factory(httpClient())
-                            .setUserAgent(YtDownloader.USER_AGENT).setTransferListener(meter);
-                    MediaSource media = YouTube.mediaSource(r, new DefaultDataSource.Factory(this, http), meter,
+                            .setUserAgent(r.engine != null ? YtEngine.MEDIA_USER_AGENT : YtDownloader.USER_AGENT)
+                            .setTransferListener(meter);
+                    MediaSource media = YouTube.mediaSource(this, r, new DefaultDataSource.Factory(this, http), meter,
                             BufferMode.liveOffsetMs(bufferMode));
                     player.setMediaSource(media);
                     if (pendingSeekMs > 0 && !r.live) player.seekTo(pendingSeekMs); // same spot, new quality
