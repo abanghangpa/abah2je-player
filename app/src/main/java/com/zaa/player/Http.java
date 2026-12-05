@@ -59,11 +59,21 @@ public final class Http {
         }
     }
 
+    /** Largest response we'll hold in memory (big playlists are ~20 MB); stops a hostile server crashing us. */
+    public static final int MAX_BYTES = 64 * 1024 * 1024;
+
     public static byte[] readAll(InputStream in) throws IOException {
+        return readAll(in, MAX_BYTES);
+    }
+
+    public static byte[] readAll(InputStream in, int maxBytes) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[16 * 1024];
         int n;
-        while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+        while ((n = in.read(buf)) != -1) {
+            if (out.size() + n > maxBytes) throw new IOException("Response too large (over " + (maxBytes >> 20) + " MB)");
+            out.write(buf, 0, n);
+        }
         return out.toByteArray();
     }
 }
