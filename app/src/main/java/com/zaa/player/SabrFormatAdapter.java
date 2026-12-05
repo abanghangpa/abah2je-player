@@ -17,6 +17,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Metadata-only adapter: never changes endpoint parameters, client identity or authorization. */
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 final class SabrFormatAdapter {
     private static final Pattern CODECS = Pattern.compile("codecs=\"([^\"]+)\"");
     private SabrFormatAdapter() {}

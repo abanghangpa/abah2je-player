@@ -52,6 +52,8 @@ android {
         abortOnError = true
         checkReleaseBuilds = true
         textReport = true
+        // our screens are plain Activities, where android:tint is right (the engine brings AppCompat's check)
+        disable += "UseAppTint"
     }
 }
 
