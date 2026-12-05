@@ -36,6 +36,15 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // NewPipe Extractor uses java.time / java.nio APIs that older Android versions lack
+        isCoreLibraryDesugaringEnabled = true
+    }
+
+    packaging {
+        resources {
+            excludes += setOf("META-INF/README.md", "META-INF/CHANGES", "META-INF/COPYRIGHT",
+                "META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*")
+        }
     }
 
     lint {
@@ -57,6 +66,10 @@ dependencies {
     implementation("androidx.media3:media3-datasource-okhttp:$media3")
     // FFmpeg audio decoders (Dolby AC3/E-AC3, DTS, …) for boxes that can't play them natively
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1")
+    // YouTube playback without Google libraries or an API key (GPL-3.0). When YouTube changes and
+    // videos stop playing, bumping this version is usually the fix.
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 
     // unit tests for the parsing layer (plain JVM; the real org.json replaces Android's stub)
     testImplementation("junit:junit:4.13.2")

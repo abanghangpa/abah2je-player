@@ -189,6 +189,33 @@ public final class Store {
         prefs(c).edit().putBoolean("autoSkipIntro", on).apply();
     }
 
+    /** SponsorBlock categories to skip on YouTube videos, comma-separated ("" = off). */
+    public static String sponsorCategories(Context c) {
+        return prefs(c).getString("sbCategories", YtExtras.DEFAULT_CATEGORIES);
+    }
+
+    public static void setSponsorCategories(Context c, String csv) {
+        prefs(c).edit().putString("sbCategories", csv == null ? "" : csv).apply();
+    }
+
+    /** Show like/dislike counts (Return YouTube Dislike) on YouTube videos. */
+    public static boolean ytVotes(Context c) {
+        return prefs(c).getBoolean("ytVotes", true);
+    }
+
+    public static void setYtVotes(Context c, boolean on) {
+        prefs(c).edit().putBoolean("ytVotes", on).apply();
+    }
+
+    /** Replace clickbait YouTube titles with community ones (DeArrow). */
+    public static boolean ytDeArrow(Context c) {
+        return prefs(c).getBoolean("ytDeArrow", true);
+    }
+
+    public static void setYtDeArrow(Context c, boolean on) {
+        prefs(c).edit().putBoolean("ytDeArrow", on).apply();
+    }
+
     /** Intro/credits marks for a show (see {@link IntroSkip}); never null. */
     public static IntroSkip.Marks introMarks(Context c, String showKey) {
         if (showKey == null) return new IntroSkip.Marks();

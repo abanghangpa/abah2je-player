@@ -43,6 +43,13 @@ public final class ChannelLoader {
             list = loadXtream(ctx, s);
         } else if (Source.TYPE_REPO.equals(s.type)) {
             list = loadRepoParts(ctx, s);
+        } else if (YouTube.isList(s.url)) {
+            // a YouTube playlist or channel: its videos (and anything live) become the rows
+            list = YouTube.loadList(s.url, 500);
+        } else if (YouTube.isPlayable(s.url)) {
+            list = new ArrayList<>();
+            list.add(new Channel(s.name == null || s.name.isEmpty() ? "YouTube" : s.name, s.url, "YouTube",
+                    null, null, java.util.Collections.<String, String>emptyMap()));
         } else {
             try (InputStream in = Http.open(ctx, s.url, s.userAgent)) {
                 list = M3uParser.parse(new InputStreamReader(in, StandardCharsets.UTF_8));

@@ -2232,6 +2232,14 @@ public class MainActivity extends Activity {
         settingsSwitch(pb, "Skip intros automatically", "Once an intro is marked for a show", Store.autoSkipIntro(this),
                 on -> Store.setAutoSkipIntro(this, on));
 
+        // YOUTUBE
+        android.widget.LinearLayout yt = settingsSection("YOUTUBE", false);
+        settingsRow(yt, 0, "SponsorBlock: skip", sponsorSummary(), false, this::showSponsorCategories);
+        settingsSwitch(yt, "Show likes & dislikes", "Return YouTube Dislike", Store.ytVotes(this),
+                on -> Store.setYtVotes(this, on));
+        settingsSwitch(yt, "Better titles", "DeArrow: community titles instead of clickbait", Store.ytDeArrow(this),
+                on -> Store.setYtDeArrow(this, on));
+
         // CHANNELS
         android.widget.LinearLayout ch = settingsSection("CHANNELS", false);
         settingsSwitch(ch, "Merge duplicate channels", "One row per channel", Store.hideDuplicates(this), on -> {
@@ -2362,6 +2370,36 @@ public class MainActivity extends Activity {
             sw.setChecked(on);
             change.set(on);
         });
+    }
+
+    private String sponsorSummary() {
+        String csv = Store.sponsorCategories(this);
+        if (csv.isEmpty()) return "Off";
+        int n = csv.split(",").length;
+        return n == 1 ? YtExtras.categoryName(csv) : n + " kinds";
+    }
+
+    private void showSponsorCategories() {
+        final String[] ids = YtExtras.CATEGORIES;
+        final boolean[] on = new boolean[ids.length];
+        java.util.Set<String> current = new java.util.HashSet<>(
+                java.util.Arrays.asList(Store.sponsorCategories(this).split(",")));
+        for (int i = 0; i < ids.length; i++) on[i] = current.contains(ids[i]);
+        new AlertDialog.Builder(this)
+                .setTitle("SponsorBlock: skip these in YouTube videos")
+                .setMultiChoiceItems(YtExtras.CATEGORY_NAMES, on, (d, which, checked) -> on[which] = checked)
+                .setPositiveButton("Save", (d, w) -> {
+                    StringBuilder b = new StringBuilder();
+                    for (int i = 0; i < ids.length; i++) {
+                        if (!on[i]) continue;
+                        if (b.length() > 0) b.append(',');
+                        b.append(ids[i]);
+                    }
+                    Store.setSponsorCategories(this, b.toString());
+                    Toast.makeText(this, "SponsorBlock: " + sponsorSummary(), Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     static final String[] AD_BREAK_NAMES = {"Leave alone", "Mute", "Mute and dim"};

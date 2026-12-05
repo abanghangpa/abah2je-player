@@ -145,11 +145,20 @@ public class PlayerActivity extends Activity {
     private IntroSkip.Marks marks = new IntroSkip.Marks();
     private int skipOffer = IntroSkip.NONE;
     private boolean introAutoSkipped;
+    // ---------- YouTube ----------
+    private int ytToken;
+    private YouTube.Resolved ytNow;
+    private String ytTitle;   // title to show (DeArrow's when it has one), null when not YouTube
+    private String ytLine = "";
+    private List<YtExtras.Segment> ytSegments = new ArrayList<>();
+    private final java.util.Set<Integer> ytSkipped = new java.util.HashSet<>();
+
     private final Runnable playbackTick = new Runnable() {
         @Override
         public void run() {
             updateAdBreak();
             updateSkip();
+            updateSponsorSkip();
             handler.postDelayed(this, 500);
         }
     };
@@ -836,6 +845,17 @@ public class PlayerActivity extends Activity {
         resizeIdx = rememberedResize >= 0 && rememberedResize < RESIZE_MODES.length ? rememberedResize : 0;
         playerView.setResizeMode(RESIZE_MODES[resizeIdx]);
 
+        ytToken++; // forget any YouTube lookup still running for the previous item
+        ytNow = null;
+        ytTitle = null;
+        ytLine = "";
+        ytSegments = new ArrayList<>();
+        ytSkipped.clear();
+        if (YouTube.isPlayable(c.url)) {
+            startYouTube(c);
+            return;
+        }
+
         // Every request (playlist, segments, keys) carries the stream's headers, like a browser would.
         Map<String, String> headers = new HashMap<>(
                 StreamHeaders.forChannel(c, sourceUa(c)));
@@ -1037,7 +1057,7 @@ public class PlayerActivity extends Activity {
             return;
         }
         Channel c = list.get(index);
-        if (!triedHls && !usingHls && !looksHls(c.url)
+        if (!triedHls && !usingHls && !looksHls(c.url) && !YouTube.isPlayable(c.url)
                 && e.errorCode != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
             triedHls = true;
             AppLog.w("play", "retrying as HLS");
@@ -1053,6 +1073,12 @@ public class PlayerActivity extends Activity {
             handler.postDelayed(() -> {
                 if (forIndex == index) startChannel(hls);
             }, 2000L * retries);
+            return;
+        }
+        if (YouTube.isPlayable(c.url)) {
+            showError("Can't play this YouTube video\n" + e.getErrorCodeName()
+                    + "\n\nIf every YouTube video fails, YouTube has changed something and the app needs an update."
+                    + "\n\nPress ▲/▼ or swipe to change channel");
             return;
         }
         showError("Checking your connection…");
@@ -1677,7 +1703,9 @@ public class PlayerActivity extends Activity {
 
     private void updateInfoText() {
         Channel c = list.get(index);
-        StringBuilder t = new StringBuilder().append(channelNumber(index)).append("   ").append(c.name).append('\n').append(c.group);
+        StringBuilder t = new StringBuilder().append(channelNumber(index)).append("   ")
+                .append(ytTitle != null ? ytTitle : c.name).append('\n').append(c.group);
+        if (!ytLine.isEmpty()) t.append('\n').append(ytLine);
         if (player != null) {
             Format f = player.getVideoFormat();
             if (f != null) {
@@ -1776,7 +1804,7 @@ public class PlayerActivity extends Activity {
     private void updateControls() {
         if (list == null || list.isEmpty()) return;
         Channel c = list.get(index);
-        ctlName.setText(c.name);
+        ctlName.setText(ytTitle != null ? ytTitle : c.name);
         String group = c.group == null ? "" : c.group;
         ctlSub.setText("CH " + channelNumber(index) + (group.isEmpty() ? "" : " · " + group));
         String initial = "?";
@@ -1990,6 +2018,113 @@ public class PlayerActivity extends Activity {
                     lockForScreenTime();
                 })
                 .show();
+    }
+
+    // ---------- YouTube ----------
+
+    private void startYouTube(final Channel c) {
+        final int token = ytToken;
+        final int forIndex = index;
+        player.stop();
+        showError("Loading from YouTube…");
+        final int maxHeight = QualityCap.maxHeight(qualityCap);
+        final String categories = Store.sponsorCategories(this);
+        final boolean votesOn = Store.ytVotes(this), deArrowOn = Store.ytDeArrow(this);
+        netExec.execute(() -> {
+            YouTube.Resolved got = null;
+            Exception failure = null;
+            try {
+                got = YouTube.resolve(c.url, maxHeight);
+            } catch (Exception e) {
+                failure = e;
+            }
+            List<YtExtras.Segment> segs = new ArrayList<>();
+            long[] votes = null;
+            String better = null;
+            if (got != null) {
+                if (!got.live) segs = YtExtras.segments(got.videoId, categories);
+                if (votesOn) votes = YtExtras.votes(got.videoId);
+                if (deArrowOn) better = YtExtras.betterTitle(got.videoId);
+            }
+            final YouTube.Resolved r = got;
+            final Exception err = failure;
+            final List<YtExtras.Segment> fSegs = segs;
+            final long[] fVotes = votes;
+            final String fBetter = better;
+            handler.post(() -> {
+                if (player == null || token != ytToken || forIndex != index) return; // moved on
+                if (r == null) {
+                    AppLog.e("youtube", c.name + ": " + (err == null ? "no result" : err.getClass().getSimpleName()
+                            + " · " + err.getMessage()));
+                    showError(youTubeErrorText(err));
+                    return;
+                }
+                ytNow = r;
+                ytSegments = fSegs;
+                ytTitle = fBetter != null ? fBetter : (r.title != null && !r.title.isEmpty() ? r.title : null);
+                StringBuilder line = new StringBuilder("▶ YouTube");
+                if (r.uploader != null && !r.uploader.isEmpty()) line.append(" · ").append(r.uploader);
+                line.append(" · ").append(r.quality);
+                if (fVotes != null) {
+                    line.append("\n👍 ").append(YtExtras.shortCount(fVotes[0]))
+                            .append("   👎 ").append(YtExtras.shortCount(fVotes[1]));
+                }
+                if (fBetter != null) line.append("\nTitle from DeArrow");
+                if (!fSegs.isEmpty()) line.append("\nSponsorBlock: ").append(fSegs.size())
+                        .append(fSegs.size() == 1 ? " part" : " parts").append(" will be skipped");
+                ytLine = line.toString();
+                AppLog.i("youtube", "resolved " + (r.live ? "live" : r.quality)
+                        + (fSegs.isEmpty() ? "" : " · " + fSegs.size() + " SponsorBlock segments"));
+                try {
+                    OkHttpDataSource.Factory http = new OkHttpDataSource.Factory(httpClient())
+                            .setUserAgent(YtDownloader.USER_AGENT).setTransferListener(meter);
+                    MediaSource media = YouTube.mediaSource(r, new DefaultDataSource.Factory(this, http), meter,
+                            BufferMode.liveOffsetMs(bufferMode));
+                    player.setMediaSource(media);
+                    player.prepare();
+                    player.setPlayWhenReady(true);
+                    firstFrameSeen = false;
+                    scheduleNoVideoWatchdog();
+                    if (controls.getVisibility() == View.VISIBLE) updateControls();
+                    if (info.getVisibility() == View.VISIBLE) updateInfoText();
+                } catch (Exception e) {
+                    AppLog.e("youtube", "couldn't build the player source: " + e.getMessage());
+                    showError(youTubeErrorText(e));
+                }
+            });
+        });
+    }
+
+    private static String youTubeErrorText(Exception e) {
+        String what = e == null ? "" : e.getClass().getSimpleName();
+        String msg = e == null || e.getMessage() == null ? "" : e.getMessage();
+        String why;
+        if (what.contains("NotBot")) why = "YouTube wants to check this connection isn't a bot. Try again later.";
+        else if (what.contains("AgeRestricted")) why = "This video is age-restricted and needs a YouTube sign-in.";
+        else if (what.contains("Private")) why = "This video is private.";
+        else if (what.contains("Geographic")) why = "This video isn't available in your country.";
+        else if (what.contains("Paid") || what.contains("YoutubeMusicPremium")) why = "This video needs a paid YouTube subscription.";
+        else if (msg.contains("isn't live")) why = "This channel isn't live right now.";
+        else if (what.contains("ContentNotAvailable")) why = "This video isn't available.";
+        else why = "YouTube may have changed something; if every video fails, the app needs an update.\n(" + what + ")";
+        return "▶ Couldn't play this YouTube video\n\n" + why + "\n\nPress ▲/▼ or swipe to change channel";
+    }
+
+    /** SponsorBlock: jump over each chosen segment once (seeking back into it later plays it). */
+    private void updateSponsorSkip() {
+        if (player == null || ytSegments.isEmpty() || !player.isPlaying()) return;
+        long pos = player.getCurrentPosition();
+        for (int i = 0; i < ytSegments.size(); i++) {
+            YtExtras.Segment s = ytSegments.get(i);
+            if (pos >= s.startMs && pos < s.endMs - 500 && !ytSkipped.contains(i)) {
+                ytSkipped.add(i);
+                player.seekTo(s.endMs);
+                AppLog.i("youtube", "skipped " + s.category + " (" + ((s.endMs - s.startMs) / 1000) + "s)");
+                Toast.makeText(this, "Skipped: " + YtExtras.categoryName(s.category)
+                        + " (" + ((s.endMs - s.startMs) / 1000) + "s)", Toast.LENGTH_SHORT).show();
+                return;
+            }
+        }
     }
 
     // ---------- ad breaks ----------

@@ -40,7 +40,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:checked="true"
-                android:text="M3U playlist link" />
+                android:text="M3U playlist link (or YouTube playlist / channel)" />
 
             <RadioButton
                 android:id="@+id/typeXtream"
@@ -66,7 +66,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:hint="Playlist link (http://…)"
+            android:hint="Playlist link (http://…) or YouTube playlist / channel link"
             android:inputType="textUri"
             android:singleLine="true" />
 
