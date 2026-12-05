@@ -494,10 +494,19 @@ public final class ChannelLoader {
             if (!RepoLists.inFolder(path, ref.path)) continue;
             out.add(new String[]{RepoLists.label(path), RepoLists.rawUrl(ref, branch, path), path});
         }
-        // same label twice (e.g. two files in one folder): fall back to the file path
-        Map<String, Integer> counts = new HashMap<>();
-        for (String[] r : out) counts.put(r[0], counts.containsKey(r[0]) ? counts.get(r[0]) + 1 : 1);
-        for (String[] r : out) if (counts.get(r[0]) > 1) r[0] = r[2];
+        // the same name more than once (e.g. every folder has "SpecialLinks.m3u"): name each by its
+        // meaningful folder ("BEIN SPORTS"), then by two folders, and only then by the file path
+        for (int depth = 1; depth <= 3; depth++) {
+            Map<String, Integer> counts = new HashMap<>();
+            for (String[] r : out) counts.put(r[0], counts.containsKey(r[0]) ? counts.get(r[0]) + 1 : 1);
+            boolean any = false;
+            for (String[] r : out) {
+                if (counts.get(r[0]) <= 1) continue;
+                any = true;
+                r[0] = depth < 3 ? RepoLists.distinctLabel(r[2], depth) : r[2];
+            }
+            if (!any) break;
+        }
         java.util.Collections.sort(out, (a, b) -> a[0].compareToIgnoreCase(b[0]));
         return out;
     }

@@ -2,6 +2,7 @@ package com.zaa.player;
 
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -12,6 +13,63 @@ public final class RepoLists {
     private static final Set<String> GENERIC = new HashSet<>(Arrays.asList(
             "livetv", "live", "playlist", "playlists", "index", "channels", "channel", "list", "tv",
             "streams", "main", "all", "output", "m3u", "default"));
+
+    /** Folder names that say nothing about what's inside ("SpecialLinks/CHILE/Unknown/..."): skipped when naming. */
+    private static final Set<String> FILLER_FOLDERS = new HashSet<>(Arrays.asList(
+            "unknown", "other", "others", "misc", "files", "data", "output", "lists", "list", "playlist",
+            "playlists", "m3u", "default", "all", "main", "src"));
+
+    private static boolean isFiller(String segment) {
+        return FILLER_FOLDERS.contains(segment.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", ""));
+    }
+
+    /**
+     * A name for a list whose file name is shared with others ("SpecialLinks/BEIN_SPORTS/Unknown/SpecialLinks.m3u"
+     * -> "BEIN SPORTS"): the nearest folder that isn't filler and isn't just the file's own name again.
+     * {@code depth} 2 joins the two nearest such folders ("Chile / Sports").
+     */
+    public static String distinctLabel(String path, int depth) {
+        String[] parts = path.split("/");
+        String file = parts[parts.length - 1];
+        int dot = file.lastIndexOf('.');
+        String stem = (dot > 0 ? file.substring(0, dot) : file).toLowerCase(Locale.ROOT);
+        List<String> picked = new java.util.ArrayList<>();
+        for (int i = parts.length - 2; i >= 0 && picked.size() < depth; i--) {
+            String seg = parts[i];
+            if (seg.isEmpty() || isFiller(seg) || seg.toLowerCase(Locale.ROOT).equals(stem)) continue;
+            picked.add(0, tidyName(seg));
+        }
+        if (picked.isEmpty()) return label(path);
+        return join(picked);
+    }
+
+    private static String join(List<String> parts) {
+        StringBuilder b = new StringBuilder();
+        for (String p : parts) {
+            if (b.length() > 0) b.append(" / ");
+            b.append(p);
+        }
+        return b.toString();
+    }
+
+    /** A folder path made readable for people: filler folders dropped, country shown ("x/StreamsTV-RU" -> "Russia (StreamsTV-RU)"). */
+    public static String folderTitle(String folderPath, int depth) {
+        String[] parts = folderPath.split("/");
+        List<String> picked = new java.util.ArrayList<>();
+        for (int i = parts.length - 1; i >= 0 && picked.size() < depth; i--) {
+            if (parts[i].isEmpty() || isFiller(parts[i])) continue;
+            picked.add(0, tidyName(parts[i]));
+        }
+        if (picked.isEmpty()) return folderPath;
+        picked.set(picked.size() - 1, folderDisplay(picked.get(picked.size() - 1)));
+        return join(picked);
+    }
+
+    /** The repo's top folder a file is in ("SpecialLinks/CHILE/Unknown/x.m3u" -> "SpecialLinks"), or "". */
+    public static String topFolder(String path) {
+        int i = path.indexOf('/');
+        return i > 0 ? tidyName(path.substring(0, i)) : "";
+    }
 
     private RepoLists() {}
 
@@ -114,6 +172,7 @@ public final class RepoLists {
         int dot = file.lastIndexOf('.');
         String stem = dot > 0 ? file.substring(0, dot) : file;
         if (parts.length >= 2 && GENERIC.contains(stem.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", ""))) {
+            for (int i = parts.length - 2; i >= 0; i--) if (!isFiller(parts[i])) return tidyName(parts[i]);
             return tidyName(parts[parts.length - 2]);
         }
         return tidyName(stem);

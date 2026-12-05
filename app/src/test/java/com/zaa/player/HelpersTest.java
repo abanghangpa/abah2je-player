@@ -74,6 +74,13 @@ public class HelpersTest {
         assertEquals(null, RepoLists.countryOf("Live-TV"));
         assertEquals("StreamsTV-MXD", RepoLists.folderDisplay("StreamsTV-MXD"));
         assertEquals("1-1", RepoLists.tidyName("1_1"));
+        assertEquals("BEIN SPORTS", RepoLists.distinctLabel("SpecialLinks/BEIN_SPORTS/Unknown/SpecialLinks.m3u", 1));
+        assertEquals("CHILE", RepoLists.distinctLabel("SpecialLinks/CHILE/Unknown/SpecialLinks.m3u", 1));
+        assertEquals("CHILE", RepoLists.distinctLabel("SpecialLinks/CHILE/Unknown/SpecialLinks.m3u", 2)); // file-name folder skipped
+        assertEquals("Movies / Action", RepoLists.distinctLabel("Movies/Action/Unknown/list.m3u", 2));
+        assertEquals("CHILE", RepoLists.folderTitle("SpecialLinks/CHILE/Unknown", 1));
+        assertEquals("Russia (StreamsTV-RU)", RepoLists.folderTitle("BugsfreeStreams/StreamsTV-RU", 1));
+        assertEquals("SpecialLinks", RepoLists.topFolder("SpecialLinks/CHILE/Unknown/SpecialLinks.m3u"));
         assertEquals("Russia 1-1", RepoLists.streamName("BugsfreeStreams/StreamsTV-RU/1_1.m3u8"));
         assertEquals("111 TV 720p", RepoLists.streamName("BugsfreeStreams/111_tv_720p_940290f4.m3u8"));
     }

@@ -249,10 +249,7 @@ public class MainActivity extends Activity {
         // swipe a playlist or GitHub list left/right to delete it (other groups: hide)
         SwipeRows.attach(groupList, pos -> pos >= 0 && pos < groupKeys.size() && isUserRow(groupKeys.get(pos)),
                 pos -> {
-                    if (pos >= groupKeys.size()) return;
-                    String k = groupKeys.get(pos);
-                    if (canDelete(k)) guardedDelete(k);
-                    else offerHide(k);
+                    if (pos < groupKeys.size()) swipeChoice(groupKeys.get(pos));
                 });
         groupList.setOnItemLongClickListener((p, v, pos, id) -> {
             if (pos >= 0 && pos < groupKeys.size()) showRowMenu(groupKeys.get(pos));
@@ -539,8 +536,16 @@ public class MainActivity extends Activity {
         tv.setTextSize(11);
         tv.setTypeface(null, android.graphics.Typeface.BOLD);
         tv.setPadding(0, dp(3), 0, 0);
-        item.addView(iv, new android.widget.LinearLayout.LayoutParams(dp(24), dp(24)));
-        item.addView(tv);
+        tv.setGravity(android.view.Gravity.CENTER);
+        tv.setSingleLine(true);
+        // icon and label both centred in the item (the label used to start at the item's left edge)
+        android.widget.LinearLayout.LayoutParams ilp = new android.widget.LinearLayout.LayoutParams(dp(24), dp(24));
+        ilp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
+        android.widget.LinearLayout.LayoutParams tlp = new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
+        item.addView(iv, ilp);
+        item.addView(tv, tlp);
         item.setOnClickListener(v -> action.run());
         bottomNav.addView(item, new android.widget.LinearLayout.LayoutParams(0,
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT, 1f));
@@ -746,11 +751,45 @@ public class MainActivity extends Activity {
             name.setPadding(dp(2), dp(6), dp(2), 0);
             card.addView(name, new android.widget.LinearLayout.LayoutParams(w, -2));
             card.setOnClickListener(v -> openChannel(recent, idx));
+            card.setOnLongClickListener(v -> {
+                continueMenu(c);
+                return true;
+            });
             android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(-2, -2);
             lp.rightMargin = dp(10);
             continueRow.addView(card, lp);
         }
         updateContinueVisibility();
+    }
+
+    /** Long-press a Continue watching tile: favourite it, or take it (or everything) off the row. */
+    private void continueMenu(final Channel c) {
+        if (c.key == null) return;
+        final boolean fav = favs.contains(c.key);
+        String[] items = {fav ? "☆ Remove from favourites" : "★ Add to favourites",
+                "✕ Remove from Continue watching", "Clear Continue watching"};
+        new AlertDialog.Builder(this)
+                .setTitle(c.name)
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        toggleFavouriteChannel(c);
+                    } else if (which == 1) {
+                        Store.removeRecent(this, c.key);
+                        rebuildGroups();
+                        Toast.makeText(this, "Removed from Continue watching: " + c.name, Toast.LENGTH_SHORT).show();
+                    } else {
+                        new AlertDialog.Builder(this)
+                                .setMessage("Clear every channel from Continue watching?")
+                                .setPositiveButton("Clear", (d2, w2) -> {
+                                    Store.clearRecent(this);
+                                    rebuildGroups();
+                                })
+                                .setNegativeButton("Cancel", null)
+                                .show();
+                    }
+                })
+                .setNegativeButton("Close", null)
+                .show();
     }
 
     private void rebuildNumbers() {
@@ -1690,7 +1729,10 @@ public class MainActivity extends Activity {
 
     private void toggleFavourite(int pos) {
         if (pos < 0 || pos >= shown.size()) return;
-        Channel c = shown.get(pos);
+        toggleFavouriteChannel(shown.get(pos));
+    }
+
+    private void toggleFavouriteChannel(Channel c) {
         if (c.key == null) return;
         boolean now = Store.toggleFavourite(this, c.key);
         favs = Store.favourites(this);
@@ -1809,6 +1851,30 @@ public class MainActivity extends Activity {
         // a list, or a folder of one-stream files (shown as one group named after the folder)
         for (String[] p : s.parts) if (partIn(p, name)) return name;
         return null;
+    }
+
+    /** After a swipe: choose Hide (can be undone in Settings) or Delete; rows that can't be deleted just offer Hide. */
+    private void swipeChoice(final String key) {
+        if (!canDelete(key)) {
+            offerHide(key);
+            return;
+        }
+        String name = lib.labelOf.get(key);
+        if (name == null && key.startsWith(P_PREFIX)) {
+            Source s = sourcesById.get(key.substring(P_PREFIX.length()));
+            name = s != null ? nameOf(s) : "Playlist";
+        }
+        boolean playlist = key.startsWith(P_PREFIX);
+        String[] items = {"🙈 Hide (bring back any time in Settings)",
+                playlist ? "🗑 Delete playlist" : "🗑 Delete this list"};
+        new AlertDialog.Builder(this)
+                .setTitle(name)
+                .setItems(items, (d, which) -> {
+                    if (which == 0) offerHide(key);
+                    else guardedDelete(key);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     /** Deleting something locked needs the PIN, so kids can't remove what a parent locked. */
@@ -2506,7 +2572,7 @@ public class MainActivity extends Activity {
         items[list.size()] = "+ Add playlist";
         items[list.size() + 1] = "⚙ Settings";
         final AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle(list.isEmpty() ? "Playlists" : "Playlists (tap to edit, hold to rename, swipe to delete)")
+                .setTitle(list.isEmpty() ? "Playlists" : "Playlists (tap to edit, hold to rename, swipe to hide or delete)")
                 .setItems(items, (d, which) -> {
                     if (which == list.size()) openSourceEditor(null);
                     else if (which == list.size() + 1) showSettings();
@@ -2516,7 +2582,7 @@ public class MainActivity extends Activity {
                 .show();
         SwipeRows.attach(dlg.getListView(), pos -> pos >= 0 && pos < list.size(), pos -> {
             dlg.dismiss();
-            guardedDelete(P_PREFIX + list.get(pos).id);
+            swipeChoice(P_PREFIX + list.get(pos).id);
         });
         dlg.getListView().setOnItemLongClickListener((p, v, pos, id) -> {
             if (pos >= list.size()) return false;
