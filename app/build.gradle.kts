@@ -4,7 +4,7 @@ plugins {
 
 android {
     namespace = "com.zaa.player"
-    compileSdk = 35
+    compileSdk = 37
 
     defaultConfig {
         // Internal app ID kept from the first version so updates install over it and keep your data
@@ -55,6 +55,13 @@ android {
     }
 }
 
+configurations.all {
+    // Media3 stays at 1.5.1 everywhere: newer versions need Android 6+, and live TV supports Android 5
+    resolutionStrategy.eachDependency {
+        if (requested.group == "androidx.media3") useVersion("1.5.1")
+    }
+}
+
 dependencies {
     val media3 = "1.5.1"
     implementation("androidx.media3:media3-exoplayer:$media3")
@@ -69,6 +76,13 @@ dependencies {
     // YouTube playback without Google libraries or an API key (GPL-3.0). When YouTube changes and
     // videos stop playing, bumping this version is usually the fix.
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
+    // The YouTube engine from MeeTube / SmartTube (Android 7+): keeps working when YouTube changes,
+    // including SABR, YouTube's newer streaming protocol. NewPipe Extractor stays as the backup.
+    implementation(project(":youtubeapi"))
+    implementation(project(":mediaserviceinterfaces"))
+    implementation(project(":sharedutils"))
+    implementation(project(":sabr-media3"))
+    implementation("io.reactivex.rxjava3:rxjava:3.1.12")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 
     // unit tests for the parsing layer (plain JVM; the real org.json replaces Android's stub)

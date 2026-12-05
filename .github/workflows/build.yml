@@ -14,15 +14,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          # the YouTube engine (MediaServiceCore, SharedModules)
+          submodules: true
 
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - uses: gradle/actions/setup-gradle@v5
         with:
-          gradle-version: "8.11.1"
+          gradle-version: "9.6.1"
 
       - name: Restore signing key and check it's the real one
         env:
@@ -47,16 +50,16 @@ jobs:
           echo "Signing key OK"
 
       - name: Unit tests
-        run: gradle testReleaseUnitTest --stacktrace
+        run: gradle :app:testReleaseUnitTest --stacktrace
 
       - name: Lint
         run: |
-          gradle lintRelease || { f=$(ls app/build/reports/lint-results*.txt 2>/dev/null | head -1); [ -n "$f" ] && grep -E ": Error: " "$f"; exit 1; }
+          gradle :app:lintRelease || { f=$(ls app/build/reports/lint-results*.txt 2>/dev/null | head -1); [ -n "$f" ] && grep -E ": Error: " "$f"; exit 1; }
 
       - name: Build release APK
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-        run: gradle assembleRelease --stacktrace
+        run: gradle :app:assembleRelease --stacktrace
 
       - name: Remove signing key
         if: always()
