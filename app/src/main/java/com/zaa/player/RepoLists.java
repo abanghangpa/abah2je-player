@@ -107,16 +107,59 @@ public final class RepoLists {
         return folder.isEmpty() || path.startsWith(folder + "/");
     }
 
-    /** "LiveTV/Malaysia/LiveTV.m3u" -> "Malaysia"; "lists/sports.m3u" -> "sports". */
+    /** "LiveTV/Malaysia/LiveTV.m3u" -> "Malaysia"; "lists/sports.m3u" -> "Sports"; "a/111_tv_720p_940290f4.m3u8" -> "111 TV 720p". */
     public static String label(String path) {
         String[] parts = path.split("/");
         String file = parts[parts.length - 1];
         int dot = file.lastIndexOf('.');
         String stem = dot > 0 ? file.substring(0, dot) : file;
         if (parts.length >= 2 && GENERIC.contains(stem.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", ""))) {
-            return parts[parts.length - 2];
+            return tidyName(parts[parts.length - 2]);
         }
-        return stem;
+        return tidyName(stem);
+    }
+
+    /** The folder a file sits in, tidied ("BugsfreeStreams/x.m3u8" -> "BugsfreeStreams"); "Streams" at the top. */
+    public static String folderLabel(String path) {
+        String[] parts = path.split("/");
+        return parts.length >= 2 ? tidyName(parts[parts.length - 2]) : "Streams";
+    }
+
+    private static final java.util.regex.Pattern HASH_TAIL =
+            java.util.regex.Pattern.compile("(?i)[ _.-]+(?=[a-f]{0,7}[0-9])[0-9a-f]{8}$");
+    private static final Set<String> CAPS = new HashSet<>(Arrays.asList(
+            "tv", "hd", "fhd", "uhd", "sd", "fm", "am", "uk", "usa", "us", "uae", "4k", "8k", "bbc", "cnn", "vod"));
+
+    /**
+     * File names made readable: a trailing hash goes, underscores become spaces, and an all-lowercase
+     * name gets capitals ("111_tv_720p_940290f4" -> "111 TV 720p"). Names with capitals keep them.
+     */
+    public static String tidyName(String raw) {
+        if (raw == null) return "";
+        String t = HASH_TAIL.matcher(raw.trim()).replaceFirst("");
+        if (t.isEmpty()) t = raw.trim();
+        t = t.replace('_', ' ').replaceAll("\\s+", " ").trim();
+        if (!t.equals(t.toLowerCase(Locale.ROOT))) return t;
+        StringBuilder b = new StringBuilder();
+        for (String w : t.split(" ")) {
+            if (w.isEmpty()) continue;
+            if (b.length() > 0) b.append(' ');
+            if (CAPS.contains(w)) b.append(w.toUpperCase(Locale.ROOT));
+            else if (Character.isLetter(w.charAt(0))) b.append(Character.toUpperCase(w.charAt(0))).append(w.substring(1));
+            else b.append(w);
+        }
+        return b.toString();
+    }
+
+    /**
+     * Is this downloaded "list" really one video stream (an HLS playlist) rather than a list of
+     * channels? Collector repos keep one .m3u8 per stream; each becomes a single channel.
+     */
+    public static boolean isHlsStream(String text) {
+        if (text == null) return false;
+        int n = Math.min(text.length(), 64 * 1024);
+        String head = text.substring(0, n);
+        return head.contains("#EXT-X-STREAM-INF") || head.contains("#EXT-X-TARGETDURATION");
     }
 
     /** raw.githubusercontent.com link with each path segment URL-encoded. */

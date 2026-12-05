@@ -30,6 +30,15 @@ public final class ChannelLoader {
 
     private ChannelLoader() {}
 
+    /** Progress while a playlist downloads (called from worker threads). */
+    public interface Listener {
+        /** e.g. "37 / 412 lists · 52,310 channels". */
+        void progress(String text);
+
+        /** The channels downloaded so far (a GitHub-lists playlist being added for the first time). */
+        void partial(List<Channel> soFar);
+    }
+
     /** Names the app gives a playlist by itself; a YouTube folder is just called "YouTube". */
     static boolean isAutoName(String name) {
         return name == null || name.trim().isEmpty() || name.equals("My playlist") || name.equals("YouTube");
@@ -76,6 +85,10 @@ public final class ChannelLoader {
     }
 
     public static List<Channel> load(Context ctx, Source s, boolean refresh) throws Exception {
+        return load(ctx, s, refresh, null);
+    }
+
+    public static List<Channel> load(Context ctx, Source s, boolean refresh, Listener listener) throws Exception {
         File cache = Store.cacheFile(ctx, s.id);
         if (!refresh) {
             List<Channel> cached = ChannelCache.read(cache);
@@ -88,7 +101,7 @@ public final class ChannelLoader {
         if (Source.TYPE_XTREAM.equals(s.type)) {
             list = loadXtream(ctx, s);
         } else if (Source.TYPE_REPO.equals(s.type)) {
-            list = loadRepoParts(ctx, s);
+            list = loadRepoParts(ctx, s, listener);
         } else if (Source.TYPE_LINKS.equals(s.type)) {
             // links saved one by one: the M3U text lives in the playlist itself
             list = M3uParser.parse(new java.io.StringReader(s.url == null ? "" : s.url));
@@ -158,38 +171,134 @@ public final class ChannelLoader {
     }
 
     /** Downloads each picked list and merges them; each list's channels are grouped under its name. */
-    private static List<Channel> loadRepoParts(Context ctx, Source s) throws Exception {
+    private static List<Channel> loadRepoParts(Context ctx, Source s, final Listener listener) throws Exception {
         syncWithRepo(ctx, s);
         if (s.parts.isEmpty()) throw new IOException("No lists picked. Edit the playlist and choose some.");
-        // download up to 4 lists at once, keep their order in the result
-        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+        final File dir = Store.repoDir(ctx, s.id);
+        //noinspection ResultOfMethodCallIgnored
+        dir.mkdirs();
+        final int total = s.parts.size();
+        final java.util.concurrent.atomic.AtomicInteger done = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicInteger channels = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicInteger unchanged = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicLong bytes = new java.util.concurrent.atomic.AtomicLong();
+        final java.util.concurrent.atomic.AtomicLong lastPartial = new java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis());
+        final List<String> failed = java.util.Collections.synchronizedList(new ArrayList<>());
+        final List<Channel> soFar = java.util.Collections.synchronizedList(new ArrayList<>());
+        if (listener != null) listener.progress("0 / " + total + " lists");
+
+        // download up to 6 lists at once, keep their order in the result
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(6);
         List<java.util.concurrent.Future<List<Channel>>> jobs = new ArrayList<>();
         for (final String[] part : s.parts) {
             jobs.add(pool.submit(() -> {
-                String label = part[0];
-                List<Channel> got = new ArrayList<>();
-                try (InputStream in = Http.open(ctx, part[1], s.userAgent)) {
-                    for (Channel c : M3uParser.parse(new InputStreamReader(in, StandardCharsets.UTF_8))) {
-                        String g = M3uParser.NO_GROUP.equals(c.group) ? label : label + " · " + c.group;
-                        got.add(new Channel(c.name, c.url, g, c.logo, c.tvgId, c.headers, c.drm,
-                                c.drmType, c.drmLicense, c.hlsKey));
+                List<Channel> got = null;
+                try {
+                    String text = fetchList(dir, part[1], s.userAgent, unchanged, bytes);
+                    got = parseList(part, text);
+                } catch (Exception e) {
+                    String why = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                    failed.add(part[0]);
+                    AppLog.w("repo", "list \"" + part[0] + "\" couldn't be downloaded: " + why);
+                }
+                int d = done.incrementAndGet();
+                if (got != null) {
+                    channels.addAndGet(got.size());
+                    soFar.addAll(got);
+                }
+                if (listener != null) {
+                    listener.progress(String.format(java.util.Locale.US, "%d / %d lists · %,d channels",
+                            d, total, channels.get()));
+                    long now = System.currentTimeMillis(), last = lastPartial.get();
+                    if (now - last > 8000 && d < total && lastPartial.compareAndSet(last, now)) {
+                        List<Channel> snapshot;
+                        synchronized (soFar) {
+                            snapshot = new ArrayList<>(soFar);
+                        }
+                        listener.partial(snapshot);
                     }
                 }
                 return got;
             }));
         }
         List<Channel> out = new ArrayList<>();
-        int failed = 0;
         for (java.util.concurrent.Future<List<Channel>> f : jobs) {
             try {
-                out.addAll(f.get());
+                List<Channel> got = f.get();
+                if (got != null) out.addAll(got);
             } catch (Exception e) {
-                failed++; // one broken list shouldn't stop the others
+                // counted as failed above
             }
         }
         pool.shutdown();
-        if (out.isEmpty() && failed > 0) throw new IOException("Couldn't download the picked lists");
+        AppLog.i("repo", String.format(java.util.Locale.US, "%s: %d lists, %d unchanged since last time, "
+                + "%d failed, %,d channels, %,d KB downloaded", s.name, total, unchanged.get(), failed.size(),
+                out.size(), bytes.get() / 1024));
+        if (out.isEmpty() && !failed.isEmpty()) throw new IOException("Couldn't download the picked lists");
+        if (!failed.isEmpty()) {
+            String msg = (total - failed.size()) + " of " + total + " lists loaded · " + failed.size()
+                    + " couldn't be downloaded: " + joinShort(failed);
+            notice = notice == null ? msg : notice + " · " + msg;
+        }
         return out;
+    }
+
+    /** One GitHub list's text: skipped (read from disk) when GitHub says it hasn't changed. */
+    private static String fetchList(File dir, String url, String ua, java.util.concurrent.atomic.AtomicInteger unchanged,
+                                    java.util.concurrent.atomic.AtomicLong bytes) throws IOException {
+        String id = Integer.toHexString(url.hashCode()) + "_" + url.length();
+        File body = new File(dir, id + ".m3u"), tag = new File(dir, id + ".etag");
+        String etag = null;
+        if (body.exists() && tag.exists()) {
+            try (InputStream in = new java.io.FileInputStream(tag)) {
+                etag = new String(Http.readAll(in), StandardCharsets.UTF_8).trim();
+            } catch (IOException ignored) {
+            }
+        }
+        Http.Fetched f = Http.getIfChanged(url, ua, etag);
+        if (f.notModified) {
+            unchanged.incrementAndGet();
+            try (InputStream in = new java.io.FileInputStream(body)) {
+                return new String(Http.readAll(in), StandardCharsets.UTF_8);
+            }
+        }
+        bytes.addAndGet(f.body.length);
+        try {
+            try (java.io.OutputStream o = new java.io.FileOutputStream(body)) {
+                o.write(f.body);
+            }
+            if (f.etag != null && !f.etag.isEmpty()) {
+                try (java.io.OutputStream o = new java.io.FileOutputStream(tag)) {
+                    o.write(f.etag.getBytes(StandardCharsets.UTF_8));
+                }
+            } else {
+                //noinspection ResultOfMethodCallIgnored
+                tag.delete();
+            }
+        } catch (IOException ignored) {
+            // no room to keep a copy: it's just downloaded again next time
+        }
+        return new String(f.body, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * A list's channels, grouped under the list's name. A file that is really one HLS stream becomes
+     * one channel, grouped by its folder, so a folder of 3,000 stream files is one group, not 3,000.
+     */
+    static List<Channel> parseList(String[] part, String text) throws IOException {
+        String label = part[0], path = part.length > 2 ? part[2] : "";
+        List<Channel> got = new ArrayList<>();
+        if (RepoLists.isHlsStream(text)) {
+            got.add(new Channel(RepoLists.tidyName(label), part[1], RepoLists.folderLabel(path), null, null,
+                    java.util.Collections.<String, String>emptyMap()));
+            return got;
+        }
+        for (Channel c : M3uParser.parse(new java.io.StringReader(text))) {
+            String g = M3uParser.NO_GROUP.equals(c.group) ? label : label + Library.SEP + c.group;
+            got.add(new Channel(c.name, c.url, g, c.logo, c.tvgId, c.headers, c.drm,
+                    c.drmType, c.drmLicense, c.hlsKey));
+        }
+        return got;
     }
 
     /**
@@ -260,7 +369,7 @@ public final class ChannelLoader {
         List<String> added = new ArrayList<>();
         java.util.Set<String> known = new java.util.HashSet<>(s.knownPaths);
         boolean firstScan = known.isEmpty();
-        if (!firstScan) {
+        if (!firstScan && s.autoAddNew) {
             for (String[] f : found) {
                 if (!known.contains(f[2]) && !pickedPaths.contains(f[2])) {
                     newParts.add(new String[]{f[0], f[1], f[2]});

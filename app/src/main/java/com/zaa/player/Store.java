@@ -108,6 +108,7 @@ public final class Store {
         for (Source s : list) if (!s.id.equals(id)) keep.add(s);
         writeSources(c, keep);
         cacheFile(c, id).delete();
+        deleteRepoDir(c, id);
         if (id.equals(prefs(c).getString(KEY_CURRENT, null))) {
             setCurrent(c, keep.isEmpty() ? null : keep.get(0).id);
         }
@@ -578,6 +579,19 @@ public final class Store {
 
     public static File cacheFile(Context c, String sourceId) {
         return new File(c.getFilesDir(), "channels_" + sourceId + ".tsv");
+    }
+
+    /** Each GitHub list's last download and its ETag, so unchanged lists aren't downloaded again. */
+    public static File repoDir(Context c, String sourceId) {
+        return new File(c.getCacheDir(), "repo_" + sourceId);
+    }
+
+    static void deleteRepoDir(Context c, String sourceId) {
+        File[] files = repoDir(c, sourceId).listFiles();
+        if (files != null) for (File f : files) //noinspection ResultOfMethodCallIgnored
+            f.delete();
+        //noinspection ResultOfMethodCallIgnored
+        repoDir(c, sourceId).delete();
     }
 
     // ---------- measured quality ----------

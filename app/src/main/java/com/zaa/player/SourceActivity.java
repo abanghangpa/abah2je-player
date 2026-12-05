@@ -109,6 +109,7 @@ public class SourceActivity extends Activity {
                 case Source.TYPE_REPO:
                     type.check(R.id.typeRepo);
                     repoUrl.setText(source.repo);
+                    ((android.widget.CheckBox) findViewById(R.id.autoAddNew)).setChecked(source.autoAddNew);
                     pickedParts.addAll(source.parts);
                     updateRepoStatus();
                     break;
@@ -136,7 +137,13 @@ public class SourceActivity extends Activity {
         for (int i = 0; i < REFRESH_VALUES.length; i++) if (REFRESH_VALUES[i] == source.refreshHours) sel = i;
         refresh.setSelection(sel);
         updateVisibility();
-        type.setOnCheckedChangeListener((g, checked) -> updateVisibility());
+        type.setOnCheckedChangeListener((g, checked) -> {
+            updateVisibility();
+            // a new GitHub-lists playlist can be huge: refresh daily unless you choose otherwise
+            if (!editing && checked == R.id.typeRepo && REFRESH_VALUES[refresh.getSelectedItemPosition()] == 6) {
+                for (int i = 0; i < REFRESH_VALUES.length; i++) if (REFRESH_VALUES[i] == 24) refresh.setSelection(i);
+            }
+        });
 
         findViewById(R.id.pickFile).setOnClickListener(v -> pickFile());
         findViewById(R.id.save).setOnClickListener(v -> save());
@@ -220,6 +227,7 @@ public class SourceActivity extends Activity {
             }
             source.type = Source.TYPE_REPO;
             source.repo = text(repoUrl);
+            source.autoAddNew = ((android.widget.CheckBox) findViewById(R.id.autoAddNew)).isChecked();
             source.parts = new ArrayList<>(pickedParts);
             if (foundLists != null) {
                 // remember everything the repo has now, so only lists added later count as new
@@ -355,39 +363,167 @@ public class SourceActivity extends Activity {
         });
     }
 
+    /** Folder part of a list's path ("LiveTV/Malaysia/LiveTV.m3u" -> "LiveTV/Malaysia"), "(top)" at the top. */
+    private static String folderOf(String[] f) {
+        String path = f.length > 2 ? f[2] : "";
+        int i = path.lastIndexOf('/');
+        return i > 0 ? path.substring(0, i) : "(top)";
+    }
+
+    /**
+     * Picker for repos with hundreds of lists: a search box, tick/untick everything shown, tick whole
+     * folders at once, and a running "picked" count.
+     */
     private void showListPicker() {
-        final String[] labels = new String[foundLists.size()];
-        final boolean[] checked = new boolean[foundLists.size()];
+        final int n = foundLists.size();
+        final boolean[] checked = new boolean[n];
         Set<String> already = new HashSet<>();
-        for (String[] p : pickedParts) already.add(p[1]);
-        for (int i = 0; i < foundLists.size(); i++) {
-            labels[i] = foundLists.get(i)[0];
-            checked[i] = already.contains(foundLists.get(i)[1]);
+        for (String[] p : pickedParts) {
+            already.add(p[1]);
+            if (p.length > 2) already.add(p[2]);
         }
+        for (int i = 0; i < n; i++) {
+            String[] f = foundLists.get(i);
+            checked[i] = already.contains(f[1]) || (f.length > 2 && already.contains(f[2]));
+        }
+        final float dp = getResources().getDisplayMetrics().density;
+        final android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.setPadding((int) (16 * dp), (int) (8 * dp), (int) (16 * dp), 0);
+
+        final EditText search = new EditText(this);
+        search.setSingleLine(true);
+        search.setHint("Search lists or folders");
+        box.addView(search);
+
+        android.widget.LinearLayout row = new android.widget.LinearLayout(this);
+        row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        final Button tick = new Button(this), untick = new Button(this), folders = new Button(this);
+        tick.setText("Tick shown");
+        untick.setText("Untick shown");
+        folders.setText("Folders…");
+        for (Button b : new Button[]{tick, untick, folders}) {
+            b.setAllCaps(false);
+            row.addView(b, new android.widget.LinearLayout.LayoutParams(0,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        }
+        box.addView(row);
+
+        final TextView count = new TextView(this);
+        count.setPadding(0, (int) (4 * dp), 0, (int) (4 * dp));
+        box.addView(count);
+
+        final android.widget.ListView lv = new android.widget.ListView(this);
+        lv.setChoiceMode(android.widget.ListView.CHOICE_MODE_MULTIPLE);
+        final List<String> rows = new ArrayList<>();
+        final List<Integer> shown = new ArrayList<>();
+        final ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_list_item_multiple_choice, rows);
+        lv.setAdapter(adapter);
+        int h = (int) (getResources().getDisplayMetrics().heightPixels * 0.5f);
+        box.addView(lv, new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, h));
+
+        final Runnable updateCount = () -> {
+            int picked = 0;
+            for (boolean c : checked) if (c) picked++;
+            count.setText(String.format(java.util.Locale.US, "%,d of %,d lists picked%s", picked, n,
+                    shown.size() < n ? String.format(java.util.Locale.US, " · %,d shown", shown.size()) : ""));
+        };
+        final Runnable refill = () -> {
+            String q = search.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
+            shown.clear();
+            rows.clear();
+            for (int i = 0; i < n; i++) {
+                String[] f = foundLists.get(i);
+                String folder = folderOf(f);
+                if (!q.isEmpty() && !f[0].toLowerCase(java.util.Locale.ROOT).contains(q)
+                        && !folder.toLowerCase(java.util.Locale.ROOT).contains(q)) continue;
+                shown.add(i);
+                rows.add("(top)".equals(folder) ? f[0] : f[0] + "   ·  " + folder);
+            }
+            adapter.notifyDataSetChanged();
+            for (int i = 0; i < shown.size(); i++) lv.setItemChecked(i, checked[shown.get(i)]);
+            updateCount.run();
+        };
+        lv.setOnItemClickListener((parent, v, pos, id) -> {
+            if (pos < shown.size()) checked[shown.get(pos)] = lv.isItemChecked(pos);
+            updateCount.run();
+        });
+        tick.setOnClickListener(v -> {
+            for (int i : shown) checked[i] = true;
+            refill.run();
+        });
+        untick.setOnClickListener(v -> {
+            for (int i : shown) checked[i] = false;
+            refill.run();
+        });
+        folders.setOnClickListener(v -> pickFolders(checked, refill));
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+
+            @Override
+            public void afterTextChanged(android.text.Editable e) {
+                refill.run();
+            }
+        });
+        refill.run();
+
         new AlertDialog.Builder(this)
-                .setTitle("Pick lists (" + foundLists.size() + " found)")
-                .setMultiChoiceItems(labels, checked, (d, which, isChecked) -> checked[which] = isChecked)
+                .setTitle("Pick lists (" + n + " found)")
+                .setView(box)
                 .setPositiveButton("Done", (d, w) -> {
                     pickedParts.clear();
-                    for (int i = 0; i < checked.length; i++) {
-                        if (checked[i]) pickedParts.add(foundLists.get(i).clone());
+                    for (int i = 0; i < n; i++) if (checked[i]) pickedParts.add(foundLists.get(i).clone());
+                    updateRepoStatus();
+                    if (pickedParts.size() > 150) {
+                        toast(pickedParts.size() + " lists picked. The first download can take a few minutes.");
                     }
-                    updateRepoStatus();
-                })
-                .setNeutralButton(allChecked(checked) ? "Select none" : "Select all", (d, w) -> {
-                    boolean all = !allChecked(checked);
-                    pickedParts.clear();
-                    if (all) for (String[] f : foundLists) pickedParts.add(f.clone());
-                    updateRepoStatus();
-                    showListPicker();
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
     }
 
-    private static boolean allChecked(boolean[] c) {
-        for (boolean b : c) if (!b) return false;
-        return c.length > 0;
+    /** Tick or untick whole folders (e.g. every country under LiveTV). */
+    private void pickFolders(final boolean[] checked, final Runnable after) {
+        final java.util.LinkedHashMap<String, List<Integer>> byFolder = new java.util.LinkedHashMap<>();
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < foundLists.size(); i++) {
+            String folder = folderOf(foundLists.get(i));
+            if (!byFolder.containsKey(folder)) {
+                byFolder.put(folder, new ArrayList<>());
+                names.add(folder);
+            }
+            byFolder.get(folder).add(i);
+        }
+        java.util.Collections.sort(names, String.CASE_INSENSITIVE_ORDER);
+        final String[] labels = new String[names.size()];
+        final boolean[] all = new boolean[names.size()];
+        final boolean[] was = new boolean[names.size()];
+        for (int k = 0; k < names.size(); k++) {
+            List<Integer> idx = byFolder.get(names.get(k));
+            int picked = 0;
+            for (int i : idx) if (checked[i]) picked++;
+            labels[k] = names.get(k) + "  (" + picked + " / " + idx.size() + ")";
+            all[k] = was[k] = picked == idx.size();
+        }
+        final List<String> folderNames = names;
+        new AlertDialog.Builder(this)
+                .setTitle("Tick whole folders")
+                .setMultiChoiceItems(labels, all, (d, which, isChecked) -> all[which] = isChecked)
+                .setPositiveButton("Apply", (d, w) -> {
+                    for (int k = 0; k < folderNames.size(); k++) {
+                        if (all[k] == was[k]) continue; // untouched folders keep their own picks
+                        for (int i : byFolder.get(folderNames.get(k))) checked[i] = all[k];
+                    }
+                    after.run();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private void toast(String msg) {

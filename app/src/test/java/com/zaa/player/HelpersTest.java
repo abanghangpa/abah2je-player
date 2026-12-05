@@ -58,6 +58,26 @@ public class HelpersTest {
     }
 
     @Test
+    public void repoListNames() {
+        assertEquals("111 TV 720p", RepoLists.tidyName("111_tv_720p_940290f4"));
+        assertEquals("12 TV Parma 540p Not 247", RepoLists.tidyName("12_tv_parma_540p_not_247_5a29cf5b"));
+        assertEquals("Malaysia", RepoLists.tidyName("Malaysia"));
+        assertEquals("Sports", RepoLists.tidyName("sports"));
+        assertEquals("Deadbeef", RepoLists.tidyName("deadbeef")); // no digit: not a hash
+        assertEquals("Malaysia", RepoLists.label("LiveTV/Malaysia/LiveTV.m3u"));
+        assertEquals("111 TV 720p", RepoLists.label("BugsfreeStreams/111_tv_720p_940290f4.m3u8"));
+        assertEquals("BugsfreeStreams", RepoLists.folderLabel("BugsfreeStreams/111_tv_720p_940290f4.m3u8"));
+        assertEquals("Streams", RepoLists.folderLabel("one.m3u8"));
+    }
+
+    @Test
+    public void hlsStreamFiles() {
+        assertTrue(RepoLists.isHlsStream("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nlow/index.m3u8\n"));
+        assertTrue(RepoLists.isHlsStream("#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nseg1.ts\n"));
+        assertTrue(!RepoLists.isHlsStream("#EXTM3U\n#EXTINF:-1 group-title=\"News\",A\nhttp://a/b.m3u8\n"));
+    }
+
+        @Test
     public void pastedPlaylistLinks() {
         assertTrue(RepoLists.isRepoPage("https://github.com/bugsfreeweb/LiveTVCollector"));
         assertTrue(RepoLists.isRepoPage("github.com/o/r/tree/main/LiveTV"));

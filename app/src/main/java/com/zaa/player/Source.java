@@ -35,6 +35,8 @@ public final class Source {
     public List<String> knownPaths = new ArrayList<>();
     /** When the repo was last scanned for new/renamed lists (ms), so refreshes don't use up GitHub's limit. */
     public long lastRepoScan = 0;
+    /** Lists added to the repo later are picked automatically (you're told which). */
+    public boolean autoAddNew = true;
     /** Optional DRM licence server your provider gave you for this playlist (widevine/playready/clearkey). */
     public String drmType = "widevine";
     public String drmLicenseUrl = "";
@@ -59,6 +61,7 @@ public final class Source {
         for (String k : knownPaths) known.put(k);
         o.put("knownPaths", known);
         o.put("lastRepoScan", lastRepoScan);
+        o.put("autoAddNew", autoAddNew);
         o.put("drmType", drmType);
         o.put("drmLicenseUrl", drmLicenseUrl);
         return o;
@@ -91,6 +94,7 @@ public final class Source {
         JSONArray known = o.optJSONArray("knownPaths");
         if (known != null) for (int i = 0; i < known.length(); i++) s.knownPaths.add(known.optString(i));
         s.lastRepoScan = o.optLong("lastRepoScan", 0);
+        s.autoAddNew = o.optBoolean("autoAddNew", true);
         return s;
     }
 }

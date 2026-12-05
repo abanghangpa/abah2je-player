@@ -106,6 +106,13 @@
                     android:text="No lists picked yet"
                     android:textColor="@color/text_dim" />
             </LinearLayout>
+
+            <CheckBox
+                android:id="@+id/autoAddNew"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="Add lists the repo gains later automatically" />
         </LinearLayout>
 
         <LinearLayout
