@@ -40,21 +40,21 @@ public class HelpersTest {
     }
 
     @Test
-<<<<<<< ours
     public void updateVersionsCompare() {
         assertTrue(Updater.compare("v1.0.52", "1.0.51") > 0);
         assertTrue(Updater.compare("v1.0.9", "1.0.10") < 0);
         assertEquals(0, Updater.compare("v1.0.52", "1.0.52"));
         assertTrue(Updater.compare("v1.1.0", "1.0.99") > 0);
         assertTrue(Updater.compare("nightly", "1.0.1") < 0);
-=======
+    }
+
+    @Test
     public void upstreamHints() {
         assertEquals("https://x/list.txt", Upstreams.companionUrl("https://x/list.m3u?token=1"));
         Map<String, String> m = Upstreams.parse("Name: A\nURL: http://cdn/a.mpd|User-Agent=x\nSource: https://raw/up.m3u\n"
                 + "Name: B\nURL: http://cdn/b.mpd\nSource: http://cdn/b.mpd\n");
         assertEquals("https://raw/up.m3u", m.get("http://cdn/a.mpd"));
         assertNull(m.get("http://cdn/b.mpd")); // a channel isn't its own upstream
->>>>>>> theirs
     }
 
     @Test
