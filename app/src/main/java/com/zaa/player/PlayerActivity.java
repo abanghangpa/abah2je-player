@@ -1094,6 +1094,30 @@ public class PlayerActivity extends Activity {
             startChannel(true);
             return;
         }
+        // YouTube engine: a refused (403) video gets another YouTube client, from the same spot
+        if (ytNow != null && ytNow.engine != null && httpStatus(e) == 403 && engineRecoveries < 2
+                && YouTube.isPlayable(c.url)) {
+            engineRecoveries++;
+            final String vid = ytNow.videoId;
+            final long at = player != null ? player.getCurrentPosition() : 0;
+            AppLog.w("play", c.name + ": YouTube refused the video (403), trying another YouTube client ("
+                    + engineRecoveries + "/2)");
+            showError("YouTube refused this stream, trying another way… (" + engineRecoveries + "/2)");
+            final int forIndex = index;
+            netExec.execute(() -> {
+                try {
+                    YtEngine.markRefused(vid);
+                } catch (Throwable t) {
+                    AppLog.w("youtube", "engine: couldn't mark the refusal: " + t.getClass().getSimpleName());
+                }
+                handler.post(() -> {
+                    if (player == null || forIndex != index) return;
+                    pendingSeekMs = at;
+                    startChannel(false);
+                });
+            });
+            return;
+        }
         if (retries < MAX_RETRIES && (retryWontHelp(e) || c.isGeoBlocked())) {
             // reconnecting can't fix this: go straight to the answer
             AppLog.w("play", c.name + ": not retrying (" + e.getErrorCodeName()
@@ -1221,6 +1245,9 @@ public class PlayerActivity extends Activity {
     }
 
     /** The HTTP status the stream's server answered with, or 0. */
+    /** Times the YouTube engine was asked for another client after a 403, for this video. */
+    private int engineRecoveries;
+
     private static int httpStatus(PlaybackException e) {
         for (Throwable t = e.getCause(); t != null; t = t.getCause()) {
             if (t instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
@@ -1259,6 +1286,7 @@ public class PlayerActivity extends Activity {
     private void resetForNewChannel() {
         PlaybackQueue.index = index;
         retries = 0;
+        engineRecoveries = 0;
         triedHls = false;
         waitingForNetwork = false;
         hasBeenReady = false;
