@@ -141,6 +141,27 @@ public final class YouTube {
     // Resolving (background thread: network)
     // ---------------------------------------------------------------------------------------
 
+    /** The links in a playlist's address field, one per line ("https://" added where missing). */
+    public static List<String> links(String text) {
+        List<String> out = new ArrayList<>();
+        if (text == null) return out;
+        for (String line : text.split("[\\r\\n]+")) {
+            String t = line.trim();
+            if (t.isEmpty()) continue;
+            if (!t.contains("://")) t = "https://" + t;
+            if (!out.contains(t)) out.add(t);
+        }
+        return out;
+    }
+
+    /** True when every line is a YouTube link: such a playlist is the one "YouTube" folder. */
+    public static boolean isYouTubeLinks(String text) {
+        List<String> l = links(text);
+        if (l.isEmpty()) return false;
+        for (String u : l) if (!isYouTube(u)) return false;
+        return true;
+    }
+
     /** Error text for a live stream that has ended and whose replay isn't ready yet. */
     public static final String JUST_ENDED = "live stream just ended, replay not ready";
 

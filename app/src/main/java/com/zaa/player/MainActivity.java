@@ -278,6 +278,7 @@ public class MainActivity extends Activity {
         final android.content.Context appCtx = getApplicationContext();
         modelExec.execute(() -> Store.cleanupOrphans(appCtx)); // tidy leftovers from older versions
         modelExec.execute(() -> FrameStore.prune(appCtx, Store.recent(appCtx)));
+        if (Store.mergeYouTubeSources(this)) AppLog.i("playlist", "YouTube links gathered into one YouTube playlist");
         setSources(Store.sources(this));
         if (sources.isEmpty()) {
             showEmpty();

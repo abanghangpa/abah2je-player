@@ -232,7 +232,30 @@ public class SourceActivity extends Activity {
                 toast("Enter the playlist link");
                 return;
             }
-            if (!link.contains("://")) link = "http://" + link;
+            if (!editing && YouTube.isYouTubeLinks(link)) {
+                Source yt = Store.youTubeSource(this);
+                if (yt != null) {
+                    // one YouTube folder: add the link(s) to it instead of making another playlist
+                    List<String> links = YouTube.links(yt.url);
+                    int added = 0;
+                    for (String l : YouTube.links(link)) {
+                        if (!links.contains(l)) {
+                            links.add(l);
+                            added++;
+                        }
+                    }
+                    yt.url = android.text.TextUtils.join("\n", links);
+                    Store.saveSource(this, yt);
+                    Store.cacheFile(this, yt.id).delete();
+                    Store.setCurrent(this, yt.id);
+                    toast(added > 0 ? "Added to your YouTube playlist" : "That link is already in your YouTube playlist");
+                    setResult(RESULT_OK);
+                    finish();
+                    return;
+                }
+            }
+            if (YouTube.isYouTubeLinks(link)) link = android.text.TextUtils.join("\n", YouTube.links(link));
+            else if (!link.contains("://")) link = "http://" + link;
             // An Xtream get.php link loads faster and with proper groups via the Xtream API
             String[] xt = Xtream.fromGetPhpLink(link);
             if (xt != null) {
@@ -249,7 +272,7 @@ public class SourceActivity extends Activity {
         }
         if (source.name.isEmpty()) {
             source.name = Source.TYPE_XTREAM.equals(source.type) ? source.username + " (Xtream)"
-                    : YouTube.isYouTube(source.url) ? "YouTube" : "My playlist";
+                    : YouTube.isYouTubeLinks(source.url) ? "YouTube" : "My playlist";
         }
         Store.saveSource(this, source);
         Store.cacheFile(this, source.id).delete();

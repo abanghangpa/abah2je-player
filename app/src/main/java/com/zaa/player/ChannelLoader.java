@@ -30,17 +30,49 @@ public final class ChannelLoader {
 
     private ChannelLoader() {}
 
-    /** Names the app gives a playlist by itself; these get replaced by the YouTube channel's name. */
+    /** Names the app gives a playlist by itself; a YouTube folder is just called "YouTube". */
     static boolean isAutoName(String name) {
         return name == null || name.trim().isEmpty() || name.equals("My playlist") || name.equals("YouTube");
     }
 
-    /** A YouTube playlist the viewer didn't name takes the channel's (or YouTube playlist's) name. */
     private static void autoName(Context ctx, Source s, String name) {
         if (name == null || name.trim().isEmpty() || !isAutoName(s.name) || name.equals(s.name)) return;
         s.name = name.trim();
         Store.saveSource(ctx, s);
-        AppLog.i("playlist", "named after YouTube: " + s.name);
+    }
+
+    /**
+     * Rows for the YouTube folder. A channel or YouTube playlist link brings its videos (grouped under
+     * its name); a video or live link is one row in its channel's group, named after the channel when
+     * live and after the video otherwise. A link that can't be read still gets a row, so it isn't lost.
+     */
+    static List<Channel> loadYouTube(Source s) {
+        List<Channel> out = new ArrayList<>();
+        java.util.Map<String, String> none = java.util.Collections.emptyMap();
+        for (String link : YouTube.links(s.url)) {
+            try {
+                if (YouTube.isList(link)) {
+                    out.addAll(YouTube.loadList(link, 500));
+                    continue;
+                }
+                if (YouTube.isPlayable(link)) {
+                    String channel = null, row = null;
+                    try {
+                        YouTube.Meta m = YouTube.meta(link);
+                        channel = m.channel;
+                        row = m.live ? m.channel : m.title;
+                    } catch (Exception e) {
+                        AppLog.w("youtube", "couldn't read a video's name: " + e.getClass().getSimpleName());
+                    }
+                    out.add(new Channel(row != null && !row.isEmpty() ? row : "YouTube video", link,
+                            channel != null && !channel.isEmpty() ? channel : "YouTube", null, null, none));
+                }
+            } catch (Exception e) {
+                AppLog.w("youtube", "couldn't load " + AppLog.safe(link) + ": " + e.getClass().getSimpleName());
+                out.add(new Channel("YouTube link", link, "YouTube", null, null, none));
+            }
+        }
+        return out;
     }
 
     public static List<Channel> load(Context ctx, Source s, boolean refresh) throws Exception {
@@ -57,26 +89,10 @@ public final class ChannelLoader {
             list = loadXtream(ctx, s);
         } else if (Source.TYPE_REPO.equals(s.type)) {
             list = loadRepoParts(ctx, s);
-        } else if (YouTube.isList(s.url)) {
-            // a YouTube playlist or channel: its videos (and anything live) become the rows
-            list = YouTube.loadList(s.url, 500);
-            if (!list.isEmpty()) autoName(ctx, s, list.get(0).group);
-        } else if (YouTube.isPlayable(s.url)) {
-            // one video or live stream: name it after the YouTube channel (unless the viewer named it)
-            String channel = null, row = null;
-            try {
-                YouTube.Meta m = YouTube.meta(s.url);
-                channel = m.channel;
-                row = m.live ? m.channel : m.title;
-            } catch (Exception e) {
-                AppLog.w("youtube", "couldn't read the video's name: " + e.getClass().getSimpleName());
-            }
-            boolean auto = isAutoName(s.name);
-            String name = !auto ? s.name : (row != null && !row.isEmpty() ? row : "YouTube");
-            list = new ArrayList<>();
-            list.add(new Channel(name, s.url, channel != null && !channel.isEmpty() ? channel : "YouTube",
-                    null, null, java.util.Collections.<String, String>emptyMap()));
-            autoName(ctx, s, channel);
+        } else if (YouTube.isYouTubeLinks(s.url)) {
+            // the YouTube folder: every link (video, live, channel or YouTube playlist), grouped by channel
+            list = loadYouTube(s);
+            autoName(ctx, s, "YouTube");
         } else {
             try (InputStream in = Http.open(ctx, s.url, s.userAgent)) {
                 list = M3uParser.parse(new InputStreamReader(in, StandardCharsets.UTF_8));
