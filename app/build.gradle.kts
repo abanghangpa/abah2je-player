@@ -58,6 +58,11 @@ android {
 }
 
 configurations.all {
+    // both YouTube engines use nanojson: keep NewPipe's fork (same classes, a superset) only
+    resolutionStrategy.dependencySubstitution {
+        substitute(module("com.grack:nanojson"))
+            .using(module("com.github.TeamNewPipe:nanojson:e9d656ddb49a412a5a0a5d5ef20ca7ef09549996"))
+    }
     // Media3 stays at 1.5.1 everywhere: newer versions need Android 6+, and live TV supports Android 5
     resolutionStrategy.eachDependency {
         if (requested.group == "androidx.media3") useVersion("1.5.1")
