@@ -165,12 +165,29 @@ public final class RepoLists {
         return folder.isEmpty() || path.startsWith(folder + "/");
     }
 
-    /** "LiveTV/Malaysia/LiveTV.m3u" -> "Malaysia"; "lists/sports.m3u" -> "Sports"; "a/111_tv_720p_940290f4.m3u8" -> "111 TV 720p". */
+    private static final java.util.regex.Pattern CODE_FILE = java.util.regex.Pattern.compile("^([a-z]{2})(?:[_-](.+))?$");
+
+    /** "my" -> "Malaysia", "us_pluto" -> "United States · Pluto" (iptv-org style); null if not a country code. */
+    public static String countryFileName(String stem) {
+        java.util.regex.Matcher m = CODE_FILE.matcher(stem);
+        if (!m.matches()) return null;
+        String code = m.group(1).toUpperCase(Locale.ROOT);
+        String name;
+        if (code.equals("UK")) name = "United Kingdom";
+        else if (NOT_COUNTRIES.contains(code)) return null;
+        else name = new Locale("", code).getDisplayCountry(Locale.ENGLISH);
+        if (name.isEmpty() || name.equalsIgnoreCase(code)) return null;
+        return m.group(2) == null ? name : name + " · " + tidyName(m.group(2));
+    }
+
+    /** "LiveTV/Malaysia/LiveTV.m3u" -> "Malaysia"; "lists/sports.m3u" -> "Sports"; "a/111_tv_720p_940290f4.m3u8" -> "111 TV 720p"; "streams/my.m3u" -> "Malaysia". */
     public static String label(String path) {
         String[] parts = path.split("/");
         String file = parts[parts.length - 1];
         int dot = file.lastIndexOf('.');
         String stem = dot > 0 ? file.substring(0, dot) : file;
+        String country = countryFileName(stem);
+        if (country != null) return country;
         if (parts.length >= 2 && GENERIC.contains(stem.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", ""))) {
             for (int i = parts.length - 2; i >= 0; i--) if (!isFiller(parts[i])) return tidyName(parts[i]);
             return tidyName(parts[parts.length - 2]);
@@ -242,6 +259,14 @@ public final class RepoLists {
             else b.append(w);
         }
         return b.toString();
+    }
+
+    /** A folder that may hold one stream per file: 20+ files, mostly .m3u8. Confirm by looking inside a couple. */
+    public static boolean maybeStreamFolder(List<String> paths) {
+        if (paths.size() < 20) return false;
+        int m3u8 = 0;
+        for (String p : paths) if (p.toLowerCase(Locale.ROOT).endsWith(".m3u8")) m3u8++;
+        return m3u8 * 5 >= paths.size() * 4;
     }
 
     /**

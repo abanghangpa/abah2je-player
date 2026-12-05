@@ -2322,9 +2322,12 @@ public class PlayerActivity extends Activity {
                 if (r == null) {
                     AppLog.e("youtube", c.name + ": " + (err == null ? "no result" : err.getClass().getSimpleName()
                             + " · " + err.getMessage()));
-                    showError(youTubeErrorText(err));
+                    boolean widespread = noteYouTubeFailure(c.url, err);
+                    showError(widespread ? YOUTUBE_BROKEN_TEXT : youTubeErrorText(err));
+                    offerOtherApp(c.url, widespread);
                     return;
                 }
+                ytFailures.clear(); // a video played: YouTube works
                 ytNow = r;
                 ytSegments = fSegs;
                 ytTitle = fBetter != null ? fBetter : (r.title != null && !r.title.isEmpty() ? r.title : null);
@@ -2361,6 +2364,40 @@ public class PlayerActivity extends Activity {
                 }
             });
         });
+    }
+
+    /** Different YouTube videos that failed lately (url -> time): several at once means YouTube changed something. */
+    private static final Map<String, Long> ytFailures = new java.util.HashMap<>();
+
+    private static final String YOUTUBE_BROKEN_TEXT = "▶ YouTube isn't playing any videos here right now\n\n"
+            + "Several different videos failed in a row. That usually means YouTube changed something, and "
+            + "the app needs an update of its YouTube part (it's already the newest available).\n\n"
+            + "Meanwhile, open videos in another app (NewPipe, SmartTube, YouTube).";
+
+    /** Remembers a failed video; true when 3+ different videos failed as "not available" within 15 minutes. */
+    private static synchronized boolean noteYouTubeFailure(String url, Exception e) {
+        long now = System.currentTimeMillis();
+        String what = e == null ? "" : e.getClass().getSimpleName();
+        if (!what.contains("ContentNotAvailable") && !what.contains("Extraction") && !what.contains("Parsing")) {
+            return false; // private, age-restricted, region… are about that one video
+        }
+        java.util.Iterator<Map.Entry<String, Long>> it = ytFailures.entrySet().iterator();
+        while (it.hasNext()) if (now - it.next().getValue() > 15 * 60_000L) it.remove();
+        ytFailures.put(url, now);
+        boolean widespread = ytFailures.size() >= 3;
+        if (widespread) AppLog.w("youtube", ytFailures.size() + " different videos failed in 15 minutes: YouTube likely changed something");
+        return widespread;
+    }
+
+    /** A button to hand the video to another app, instead of only telling you how. */
+    private void offerOtherApp(final String url, boolean widespread) {
+        if (isFinishing()) return;
+        new AlertDialog.Builder(this)
+                .setTitle(widespread ? "YouTube isn't working here right now" : "Couldn't play this YouTube video")
+                .setMessage("Open it in another app, such as NewPipe, SmartTube or YouTube?")
+                .setPositiveButton("Open in another app", (d, w) -> openInOtherApp(url))
+                .setNegativeButton("Not now", null)
+                .show();
     }
 
     private static String youTubeErrorText(Exception e) {

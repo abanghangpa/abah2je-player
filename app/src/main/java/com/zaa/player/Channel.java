@@ -209,7 +209,7 @@ public final class Channel {
 
     /** Quality guessed from the name ("CNN HD" -> HD), or null. */
     private static final java.util.regex.Pattern GEO = java.util.regex.Pattern.compile(
-            "(?i)geo[ _-]?(blocked|block|restricted|locked)");
+            "(?i)geo[ _-]?(blocked|block|restricted|locked|ip)|\u24BC");
 
     /** The playlist itself says this channel only plays in some countries ("[Geo-blocked]", "Geoblocked"). */
     public boolean isGeoBlocked() {

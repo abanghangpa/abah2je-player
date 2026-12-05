@@ -260,6 +260,10 @@ public class MainActivity extends Activity {
             toggleFavourite(pos);
             return true;
         });
+        // swipe a channel left/right: hide it, or delete a link you saved yourself
+        SwipeRows.attach(channelList, pos -> pos >= 0 && pos < shown.size(), pos -> {
+            if (pos < shown.size()) channelSwipe(shown.get(pos));
+        });
 
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
@@ -1852,6 +1856,98 @@ public class MainActivity extends Activity {
         // a list, or a folder of one-stream files (shown as one group named after the folder)
         for (String[] p : s.parts) if (partIn(p, name)) return name;
         return null;
+    }
+
+    /** After swiping a channel: hide it, favourite it, or (for links you saved) delete it. */
+    private void channelSwipe(final Channel c) {
+        if (c.key == null) return;
+        final String sid = lib.sourceIdOf.get(c);
+        final Source s = sid == null ? null : sourcesById.get(sid);
+        final boolean deletable = s != null && savedLinkOf(s, c) != null;
+        final boolean fav = isFav(c);
+        List<String> items = new ArrayList<>();
+        final List<Runnable> actions = new ArrayList<>();
+        items.add("🙈 Hide this channel (bring back any time in Settings)");
+        actions.add(() -> hideChannel(c));
+        items.add(fav ? "☆ Remove from favourites" : "★ Add to favourites");
+        actions.add(() -> toggleFavouriteChannel(c));
+        if (deletable) {
+            items.add("🗑 Delete this link");
+            actions.add(() -> new AlertDialog.Builder(this)
+                    .setMessage("Delete \"" + c.name + "\" from " + nameOf(s) + "?")
+                    .setPositiveButton("Delete", (d, w) -> deleteSavedLink(s, c))
+                    .setNegativeButton("Cancel", null)
+                    .show());
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(c.name)
+                .setItems(items.toArray(new String[0]), (d, which) -> actions.get(which).run())
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void hideChannel(Channel c) {
+        String key = Library.H_PREFIX + c.key;
+        Set<String> h = Store.hidden(this);
+        h.add(key);
+        Store.setHidden(this, h);
+        Store.setHiddenLabel(this, key, "Channel: " + c.name);
+        rebuildGroups();
+        Toast.makeText(this, "Hidden: " + c.name + " (Settings → Hidden to bring it back)", Toast.LENGTH_SHORT).show();
+    }
+
+    /**
+     * The line holding this channel in a playlist you built yourself (saved links, or the YouTube
+     * folder's own links), or null when it comes from someone else's online list.
+     */
+    private static String savedLinkOf(Source s, Channel c) {
+        if (Source.TYPE_LINKS.equals(s.type)) {
+            for (String line : (s.url == null ? "" : s.url).split("\n")) {
+                String t = line.trim();
+                if (t.isEmpty() || t.startsWith("#")) continue;
+                int bar = t.indexOf('|');
+                if ((bar > 0 ? t.substring(0, bar) : t).equals(c.url)) return t;
+            }
+            return null;
+        }
+        if (Source.TYPE_URL.equals(s.type) && YouTube.isYouTubeLinks(s.url)) {
+            for (String l : YouTube.links(s.url)) if (l.equals(c.url)) return l;
+        }
+        return null;
+    }
+
+    private void deleteSavedLink(Source s, Channel c) {
+        String line = savedLinkOf(s, c);
+        if (line == null) return;
+        if (Source.TYPE_LINKS.equals(s.type)) {
+            List<String> out = new ArrayList<>();
+            String[] lines = s.url.split("\n");
+            for (int i = 0; i < lines.length; i++) {
+                String t = lines[i].trim();
+                if (t.equals(line)) {
+                    // drop its #EXTINF line too
+                    if (!out.isEmpty() && out.get(out.size() - 1).trim().startsWith("#EXTINF")) out.remove(out.size() - 1);
+                    continue;
+                }
+                out.add(lines[i]);
+            }
+            s.url = android.text.TextUtils.join("\n", out);
+            if (!s.url.endsWith("\n")) s.url += "\n";
+        } else {
+            List<String> keep = new ArrayList<>(YouTube.links(s.url));
+            keep.remove(line);
+            s.url = android.text.TextUtils.join("\n", keep);
+        }
+        Store.saveSource(this, s);
+        List<Channel> l = channelsBySource.get(s.id);
+        if (l != null) { // drop it now; the playlist's saved copy is rebuilt next time it loads
+            List<Channel> left = new ArrayList<>(l);
+            left.remove(c);
+            channelsBySource.put(s.id, left);
+        }
+        Store.cacheFile(this, s.id).delete();
+        rebuildGroups();
+        Toast.makeText(this, "Deleted: " + c.name, Toast.LENGTH_SHORT).show();
     }
 
     /** After a swipe: choose Hide (can be undone in Settings) or Delete; rows that can't be deleted just offer Hide. */

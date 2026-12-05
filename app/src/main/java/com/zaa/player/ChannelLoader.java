@@ -409,6 +409,19 @@ public final class ChannelLoader {
         return b.toString();
     }
 
+    /** GitHub cut the last repo listing short (repos with ~100,000+ files): some lists may be missing. */
+    public static volatile boolean lastListingCut;
+
+    /** Looks inside a file of a suspected stream folder: true if it's one stream (HLS), not a playlist. */
+    public static boolean isStreamFile(String rawUrl) {
+        try (InputStream in = Http.open(null, rawUrl, null)) {
+            byte[] head = Http.readAll(in, 64 * 1024);
+            return RepoLists.isHlsStream(new String(head, StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     /** A short, plain reason for a failed repo lookup (GitHub's hourly limit explained). */
     public static String repoError(Exception e) {
         if (e instanceof Http.HttpError && ((Http.HttpError) e).limited) {
@@ -452,6 +465,8 @@ public final class ChannelLoader {
         // "HEAD" is the default branch: one lookup instead of two (raw file links accept it too)
         String branch = ref.branch.isEmpty() ? "HEAD" : ref.branch;
         JSONObject tree = new JSONObject(Http.getString(ctx, api + "/git/trees/" + branch + "?recursive=1", null));
+        lastListingCut = tree.optBoolean("truncated", false);
+        if (lastListingCut) AppLog.w("repo", ref.display() + ": GitHub listed only part of this repo (too many files)");
         JSONArray items = tree.optJSONArray("tree");
         List<String> paths = new ArrayList<>();
         if (items != null) {

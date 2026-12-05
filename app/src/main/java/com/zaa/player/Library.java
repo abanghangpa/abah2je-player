@@ -31,6 +31,8 @@ public final class Library {
     public static final String P_PREFIX = "p:";
     public static final String F_PREFIX = "f:";
     public static final String G_PREFIX = "g:";
+    /** One hidden channel: "h:" + its key (sourceId|name). */
+    public static final String H_PREFIX = "h:";
     public static final String SEP = " · ";
 
     /** What the model is built from (a snapshot taken on the main thread). */
@@ -132,6 +134,10 @@ public final class Library {
                     continue;
                 }
                 if (c.key == null) c.key = sid + "|" + c.name;
+                if (!in.hidden.isEmpty() && in.hidden.contains(H_PREFIX + c.key)) {
+                    lib.hiddenCount++; // this one channel was hidden
+                    continue;
+                }
                 long[] off = in.offlineInfo.get(c.key);
                 if (off != null && off[4] == c.url.hashCode()
                         && Rechecks.isEnded(Rechecks.isEvent(c), off[0], (int) off[2], off[3] == 1, in.now)) {

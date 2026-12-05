@@ -46,6 +46,8 @@ public class SourceActivity extends Activity {
     private final List<String[]> pickedParts = new ArrayList<>();
     private List<String[]> foundLists;   // everything found in the repo
     private String foundFor;             // repo link the found lists belong to
+    /** Folders confirmed (by looking inside two files) to hold one stream per file: one row each in the picker. */
+    private final Set<String> streamFolders = new HashSet<>();
     private TextView fileLabel;
     private Spinner refresh;
     private Spinner drmType;
@@ -343,6 +345,8 @@ public class SourceActivity extends Activity {
         Executors.newSingleThreadExecutor().execute(() -> {
             try {
                 final List<String[]> found = ChannelLoader.findRepoLists(getApplicationContext(), ref);
+                final boolean cut = ChannelLoader.lastListingCut;
+                final Set<String> streams = findStreamFolders(found);
                 runOnUiThread(() -> {
                     if (isFinishing()) return;
                     if (found.isEmpty()) {
@@ -351,8 +355,20 @@ public class SourceActivity extends Activity {
                     }
                     foundLists = found;
                     foundFor = link;
+                    streamFolders.clear();
+                    streamFolders.addAll(streams);
                     updateRepoStatus();
-                    showListPicker();
+                    if (cut) {
+                        new AlertDialog.Builder(this)
+                                .setTitle("Part of this repo is missing")
+                                .setMessage("This repo has so many files that GitHub only listed some of them, "
+                                        + "so some lists may not appear.\n\nTo see everything in one section, "
+                                        + "link that folder instead, e.g. github.com/owner/repo/tree/main/FolderName")
+                                .setPositiveButton("Continue", (d, w) -> showListPicker())
+                                .show();
+                    } else {
+                        showListPicker();
+                    }
                 });
             } catch (final Exception e) {
                 final String why = ChannelLoader.repoError(e);
@@ -392,23 +408,42 @@ public class SourceActivity extends Activity {
         return out;
     }
 
+    /**
+     * Folders that look like one-stream-per-file folders (20+ files, mostly .m3u8) are confirmed by
+     * opening two of their files: some repos use .m3u8 for real playlists, which must stay pickable one by one.
+     */
+    private Set<String> findStreamFolders(List<String[]> found) {
+        java.util.LinkedHashMap<String, List<String[]>> byFolder = new java.util.LinkedHashMap<>();
+        for (String[] f : found) {
+            String folder = folderOf(f);
+            if (!byFolder.containsKey(folder)) byFolder.put(folder, new ArrayList<>());
+            byFolder.get(folder).add(f);
+        }
+        Set<String> out = new HashSet<>();
+        for (java.util.Map.Entry<String, List<String[]>> e : byFolder.entrySet()) {
+            List<String> paths = new ArrayList<>();
+            for (String[] f : e.getValue()) paths.add(f.length > 2 ? f[2] : "");
+            if (!RepoLists.maybeStreamFolder(paths)) continue;
+            List<String[]> files = e.getValue();
+            boolean first = ChannelLoader.isStreamFile(files.get(0)[1]);
+            boolean other = first && ChannelLoader.isStreamFile(files.get(files.size() / 2)[1]);
+            if (first && other) out.add(e.getKey());
+            AppLog.i("repo", e.getKey() + ": " + files.size() + " .m3u8 files, "
+                    + (first && other ? "one stream each" : "real playlists"));
+        }
+        return out;
+    }
+
     /** A row in the picker: one list, or a whole folder of one-stream files. */
     private static final class PickRow {
         final String text, search;
         final List<Integer> items = new ArrayList<>();
+        boolean folder;
 
         PickRow(String text, String search) {
             this.text = text;
             this.search = search.toLowerCase(java.util.Locale.ROOT);
         }
-    }
-
-    /** Folders holding 20+ files that are mostly .m3u8 are one-stream-per-file folders: shown as one row. */
-    private static boolean isStreamFolder(List<String[]> files) {
-        if (files.size() < 20) return false;
-        int m3u8 = 0;
-        for (String[] f : files) if (f.length > 2 && f[2].toLowerCase(java.util.Locale.ROOT).endsWith(".m3u8")) m3u8++;
-        return m3u8 * 5 >= files.size() * 4;
     }
 
     private List<PickRow> pickRows() {
@@ -424,10 +459,11 @@ public class SourceActivity extends Activity {
             List<String[]> files = new ArrayList<>();
             for (int i : e.getValue()) files.add(foundLists.get(i));
             String name = names.get(e.getKey());
-            if (isStreamFolder(files)) {
+            if (streamFolders.contains(e.getKey())) {
                 PickRow r = new PickRow(String.format(java.util.Locale.US, "%s  ·  %,d streams", name, files.size()),
                         name + " " + e.getKey());
                 r.items.addAll(e.getValue());
+                r.folder = true;
                 streamRows.add(r);
             } else {
                 for (int i : e.getValue()) {
@@ -521,8 +557,9 @@ public class SourceActivity extends Activity {
         final Runnable updateCount = () -> {
             int picked = 0;
             for (boolean c : checked) if (c) picked++;
-            count.setText(String.format(java.util.Locale.US, "%,d of %,d files picked%s", picked, n,
-                    shown.size() < allRows.size() ? String.format(java.util.Locale.US, " · %,d rows shown", shown.size()) : ""));
+            count.setText(String.format(java.util.Locale.US, "%,d of %,d files picked%s%s", picked, n,
+                    shown.size() < allRows.size() ? String.format(java.util.Locale.US, " · %,d rows shown", shown.size()) : "",
+                    streamFolders.isEmpty() ? "" : "\nHold a \"streams\" row to pick single streams"));
             boolean searching = search.getText().toString().trim().length() > 0;
             tick.setText(searching ? "Select matches" : "Select all");
             untick.setText(searching ? "Clear matches" : "Clear all");
@@ -549,6 +586,12 @@ public class SourceActivity extends Activity {
             boolean on = lv.isItemChecked(pos);
             for (int k : shown.get(pos).items) checked[k] = on;
             updateCount.run();
+        });
+        // hold a stream-folder row to pick single streams from it
+        lv.setOnItemLongClickListener((parent, v, pos, id) -> {
+            if (pos >= shown.size() || !shown.get(pos).folder) return false;
+            pickInFolder(shown.get(pos), checked, refill);
+            return true;
         });
         tick.setOnClickListener(v -> {
             for (PickRow r : shown) for (int k : r.items) checked[k] = true;
@@ -583,6 +626,26 @@ public class SourceActivity extends Activity {
                     if (pickedParts.size() > 150) {
                         toast(pickedParts.size() + " files picked. The first download can take a few minutes.");
                     }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** The files of one stream folder, to pick some of them. */
+    private void pickInFolder(final PickRow row, final boolean[] checked, final Runnable after) {
+        final String[] labels = new String[row.items.size()];
+        final boolean[] on = new boolean[row.items.size()];
+        for (int j = 0; j < row.items.size(); j++) {
+            String[] f = foundLists.get(row.items.get(j));
+            labels[j] = f.length > 2 ? RepoLists.streamName(f[2]) : f[0];
+            on[j] = checked[row.items.get(j)];
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(row.text)
+                .setMultiChoiceItems(labels, on, (d, which, isChecked) -> on[which] = isChecked)
+                .setPositiveButton("Done", (d, w) -> {
+                    for (int j = 0; j < on.length; j++) checked[row.items.get(j)] = on[j];
+                    after.run();
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
