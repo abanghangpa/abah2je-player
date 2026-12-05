@@ -25,6 +25,8 @@ import android.widget.Toast;
 public class SourceActivity extends Activity {
 
     public static final String EXTRA_ID = "id";
+    /** A link pasted into search: a GitHub repo opens as GitHub lists, anything else as a playlist link. */
+    public static final String EXTRA_LINK = "link";
     private static final int REQ_FILE = 7;
     private static final int[] REFRESH_VALUES = {-1, 0, 3, 6, 12, 24};
     private static final String[] REFRESH_LABELS = {
@@ -118,6 +120,16 @@ public class SourceActivity extends Activity {
                 default:
                     type.check(R.id.typeUrl);
                     url.setText(source.url);
+            }
+        }
+        String pasted = editing ? null : getIntent().getStringExtra(EXTRA_LINK);
+        if (pasted != null && !pasted.isEmpty()) {
+            if (RepoLists.isRepoPage(pasted)) {
+                type.check(R.id.typeRepo);
+                repoUrl.setText(pasted);
+            } else {
+                type.check(R.id.typeUrl);
+                url.setText(RepoLists.directFileUrl(pasted));
             }
         }
         int sel = 3;

@@ -63,6 +63,40 @@ public final class RepoLists {
         return new Ref(owner, repo, branch, path);
     }
 
+    /** A GitHub repository page (not a single file): it holds playlists, so it's added as "GitHub lists". */
+    public static boolean isRepoPage(String link) {
+        if (link == null) return false;
+        String l = link.trim().toLowerCase(Locale.ROOT).replaceFirst("^https?://", "").replaceFirst("^www\\.", "");
+        if (!l.startsWith("github.com/")) return false;
+        if (l.contains("/blob/") || l.contains("/raw/")) return false;
+        return parse(link) != null;
+    }
+
+    /** A link to a playlist file (.m3u anywhere; .m3u/.m3u8 kept on GitHub), not a video stream. */
+    public static boolean isPlaylistLink(String link) {
+        if (link == null) return false;
+        String l = link.trim().toLowerCase(Locale.ROOT);
+        int cut = l.length();
+        for (char c : new char[]{'?', '#', '|'}) {
+            int i = l.indexOf(c);
+            if (i >= 0 && i < cut) cut = i;
+        }
+        String path = l.substring(0, cut);
+        boolean m3u = path.endsWith(".m3u"), m3u8 = path.endsWith(".m3u8");
+        if (!m3u && !m3u8) return false;
+        boolean github = path.contains("://github.com/") || path.contains("://www.github.com/")
+                || path.contains("://raw.githubusercontent.com/") || path.contains("://gist.githubusercontent.com/");
+        return m3u || github; // a .m3u8 elsewhere is usually a stream (HLS), not a list
+    }
+
+    /** GitHub "blob" / "raw" page links to a file become the direct file address. */
+    public static String directFileUrl(String link) {
+        String t = link.trim();
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(?i)^https?://(?:www\\.)?github\\.com/([^/]+)/([^/]+)/(?:blob|raw)/(.+)$").matcher(t);
+        return m.matches() ? "https://raw.githubusercontent.com/" + m.group(1) + "/" + m.group(2) + "/" + m.group(3) : t;
+    }
+
     public static boolean isPlaylist(String path) {
         String l = path.toLowerCase(Locale.ROOT);
         return l.endsWith(".m3u") || l.endsWith(".m3u8");

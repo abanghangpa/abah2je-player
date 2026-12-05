@@ -58,6 +58,20 @@ public class HelpersTest {
     }
 
     @Test
+    public void pastedPlaylistLinks() {
+        assertTrue(RepoLists.isRepoPage("https://github.com/bugsfreeweb/LiveTVCollector"));
+        assertTrue(RepoLists.isRepoPage("github.com/o/r/tree/main/LiveTV"));
+        assertTrue(!RepoLists.isRepoPage("https://github.com/o/r/blob/main/list.m3u"));
+        assertTrue(RepoLists.isPlaylistLink("https://github.com/o/r/blob/main/Live/list.m3u8"));
+        assertTrue(RepoLists.isPlaylistLink("https://raw.githubusercontent.com/o/r/main/a.m3u8"));
+        assertTrue(RepoLists.isPlaylistLink("http://example.com/tv.m3u?token=1"));
+        assertTrue(!RepoLists.isPlaylistLink("http://example.com/live/stream.m3u8"));
+        assertEquals("https://raw.githubusercontent.com/o/r/main/Live/list.m3u8",
+                RepoLists.directFileUrl("https://github.com/o/r/blob/main/Live/list.m3u8"));
+        assertEquals("http://x/y.m3u", RepoLists.directFileUrl("http://x/y.m3u"));
+    }
+
+        @Test
     public void qualityTiers() {
         assertEquals(Quality.UHD, Quality.fromHeight(2160));
         assertEquals(Quality.FHD, Quality.fromHeight(1080));

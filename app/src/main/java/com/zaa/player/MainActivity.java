@@ -192,12 +192,17 @@ public class MainActivity extends Activity {
         screenChip = findViewById(R.id.screenChip);
         playLink = findViewById(R.id.playLink);
         playLinkRow = findViewById(R.id.playLinkRow);
-        playLink.setOnClickListener(v -> playPastedLink(search.getText().toString()));
+        playLink.setOnClickListener(v -> {
+            String t = search.getText().toString().trim();
+            if (isPlaylistPaste(t)) addPastedPlaylist(t);
+            else playPastedLink(t);
+        });
         findViewById(R.id.saveLink).setOnClickListener(v -> saveLinkDialog(search.getText().toString().trim()));
         search.setOnEditorActionListener((v, actionId, ev) -> {
-            String t = search.getText().toString();
+            String t = search.getText().toString().trim();
             if (!looksLikeLink(t)) return false;
-            playPastedLink(t);
+            if (isPlaylistPaste(t)) addPastedPlaylist(t);
+            else playPastedLink(t);
             return true;
         });
         buildBars();
@@ -777,7 +782,11 @@ public class MainActivity extends Activity {
             playLinkRow.setVisibility(View.GONE);
             return;
         }
-        playLink.setText(YouTube.isYouTube(withScheme(t)) ? "▶  Play this YouTube link" : "▶  Play this link");
+        boolean list = isPlaylistPaste(t);
+        playLink.setText(list ? (RepoLists.isRepoPage(withScheme(t)) ? "＋  Add this GitHub repo as a playlist"
+                : "＋  Add this as a playlist")
+                : YouTube.isYouTube(withScheme(t)) ? "▶  Play this YouTube link" : "▶  Play this link");
+        findViewById(R.id.saveLink).setVisibility(list ? View.GONE : View.VISIBLE);
         playLink.setActivated(true);
         playLink.setTextColor(getResources().getColor(R.color.on_accent));
         playLinkRow.setVisibility(View.VISIBLE);
@@ -841,6 +850,20 @@ public class MainActivity extends Activity {
                 return;
             }
         }
+    }
+
+    /** A GitHub repo page or a playlist file: added as a playlist, not played as a stream. */
+    private static boolean isPlaylistPaste(String t) {
+        String u = withScheme(t);
+        return !YouTube.isYouTube(u) && (RepoLists.isRepoPage(u) || RepoLists.isPlaylistLink(u));
+    }
+
+    private void addPastedPlaylist(String t) {
+        hideKeyboard();
+        Intent i = new Intent(this, SourceActivity.class);
+        i.putExtra(SourceActivity.EXTRA_LINK, withScheme(t));
+        search.setText("");
+        startActivityForResult(i, REQ_SOURCE);
     }
 
     private static String withScheme(String t) {

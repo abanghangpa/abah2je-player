@@ -1138,6 +1138,14 @@ public class PlayerActivity extends Activity {
                     showDrmMessage(failing);
                     return;
                 }
+                if (PlaybackQueue.sourceFor(list.get(index)) == null) {
+                    // a link played on its own: nothing to move to Offline
+                    AppLog.e("play", list.get(index).name + ": this link can't be played (" + codeName + ")");
+                    showError("Can't play this link\n" + codeName
+                            + "\n\nIf it's a web page or a playlist rather than a video stream, add it as a "
+                            + "playlist instead (paste it into search, then Add as playlist).");
+                    return;
+                }
                 StatusStore.get(this).setOffline(list.get(index));
                 AppLog.e("play", list.get(index).name + ": marked offline (internet OK, channel failing)");
                 if (tryAnotherCopy()) return; // same channel from another link/playlist
