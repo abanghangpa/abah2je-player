@@ -52,6 +52,8 @@ public final class SetupTransfer {
         o.put("locked", new JSONArray(Store.locked(c)));
         String pin = Store.pinHash(c);
         if (pin != null) o.put("pinHash", pin);
+        String rec = Store.recoveryHash(c);
+        if (pin != null && rec != null) o.put("pinRecovery", rec);
         o.put("neverMerge", new JSONArray(Store.neverMerge(c)));
         JSONObject settings = new JSONObject();
         settings.put("qualityCap", Store.qualityCap(c));
@@ -110,7 +112,10 @@ public final class SetupTransfer {
                 }
             }
         }
-        if (o.has("pinHash") && Store.pinHash(c) == null) Store.setPinHash(c, o.getString("pinHash"));
+        if (o.has("pinHash") && Store.pinHash(c) == null) {
+            Store.setPinHash(c, o.getString("pinHash"));
+            Store.setRecoveryHash(c, o.has("pinRecovery") ? o.getString("pinRecovery") : null);
+        }
         Set<String> nm = Store.neverMerge(c);
         addAll(nm, o.optJSONArray("neverMerge"));
         for (String n : nm) Store.addNeverMerge(c, n);

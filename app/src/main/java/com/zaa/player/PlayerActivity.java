@@ -100,6 +100,28 @@ public class PlayerActivity extends Activity {
     }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+
+    // ---------- screen-time limit ----------
+    private long lastScreenTick;
+    private AlertDialog screenLockDialog;
+    private final Runnable screenTick = new Runnable() {
+        @Override
+        public void run() {
+            accountScreenTime();
+            if (ScreenTime.isUp(PlayerActivity.this)) {
+                lockForScreenTime();
+                // keep checking: a reconnect must not start playing behind the lock
+                handler.postDelayed(this, 5_000);
+                return;
+            }
+            if (ScreenTime.shouldWarn(PlayerActivity.this)) {
+                Toast.makeText(PlayerActivity.this, "Screen time: about "
+                        + ScreenTime.formatMs(ScreenTime.remainingMs(PlayerActivity.this)) + " left today",
+                        Toast.LENGTH_LONG).show();
+            }
+            if (ScreenTime.enabled(PlayerActivity.this)) handler.postDelayed(this, 10_000);
+        }
+    };
     private PlayerView playerView;
     private TextView info, error;
 
@@ -352,11 +374,19 @@ public class PlayerActivity extends Activity {
         showInfo();
         handler.removeCallbacks(meterTick);
         handler.postDelayed(meterTick, 5000);
+        lastScreenTick = android.os.SystemClock.elapsedRealtime();
+        handler.removeCallbacks(screenTick);
+        if (ScreenTime.enabled(this)) handler.post(screenTick);
     }
 
     @Override
     protected void onStop() {
         super.onStop();
+        accountScreenTime();
+        if (screenLockDialog != null) {
+            screenLockDialog.dismiss();
+            screenLockDialog = null;
+        }
         handler.removeCallbacksAndMessages(null);
         unregisterNetworkCallback();
         waitingForNetwork = false;
@@ -1704,6 +1734,143 @@ public class PlayerActivity extends Activity {
         playerView.setResizeMode(RESIZE_MODES[resizeIdx]);
         Store.rememberResize(this, keyOf(originalOf(list.get(index))), resizeIdx);
         Toast.makeText(this, RESIZE_NAMES[resizeIdx] + " (remembered for this channel)", Toast.LENGTH_SHORT).show();
+    }
+
+    /** Adds the time watched since the last tick to today's screen time. */
+    private void accountScreenTime() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (player != null && player.isPlaying()) {
+            ScreenTime.addUsed(this, Math.min(now - lastScreenTick, 30_000L));
+        }
+        lastScreenTick = now;
+    }
+
+    /** Today's screen time is used up: stop, and only a parent's PIN lets watching go on. */
+    private void lockForScreenTime() {
+        if (player != null) player.setPlayWhenReady(false);
+        if (Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode()) {
+            finish(); // a dialog can't show in the small window
+            return;
+        }
+        if (screenLockDialog != null && screenLockDialog.isShowing()) return;
+        AppLog.i("screentime", "limit reached (" + ScreenTime.label(ScreenTime.limitMinutes(this)) + ")");
+        screenLockDialog = new AlertDialog.Builder(this)
+                .setTitle("Screen time is up")
+                .setMessage("Today's watching time (" + ScreenTime.label(ScreenTime.limitMinutes(this))
+                        + ") is used up. It starts again tomorrow.\n\nA parent can enter the PIN to allow more time.")
+                .setCancelable(false)
+                .setPositiveButton("Parent: enter PIN", (d, w) -> {
+                    screenLockDialog = null;
+                    askParentPin();
+                })
+                .setNegativeButton("Close", (d, w) -> {
+                    screenLockDialog = null;
+                    finish();
+                })
+                .show();
+    }
+
+    private void askParentPin() {
+        if (Store.pinHash(this) == null) { // no PIN was ever set: nothing to check
+            offerMoreTime();
+            return;
+        }
+        final android.widget.EditText e = new android.widget.EditText(this);
+        e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        e.setHint("PIN");
+        e.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(8)});
+        screenLockDialog = new AlertDialog.Builder(this)
+                .setTitle("Parent PIN")
+                .setView(e)
+                .setCancelable(false)
+                .setPositiveButton("OK", (d, w) -> {
+                    screenLockDialog = null;
+                    if (Store.checkPin(this, e.getText().toString())) {
+                        offerMoreTime();
+                    } else {
+                        Toast.makeText(this, "Wrong PIN", Toast.LENGTH_SHORT).show();
+                        lockForScreenTime();
+                    }
+                })
+                .setNeutralButton("Forgot PIN?", (d, w) -> {
+                    screenLockDialog = null;
+                    askRecoveryCode();
+                })
+                .setNegativeButton("Back", (d, w) -> {
+                    screenLockDialog = null;
+                    lockForScreenTime();
+                })
+                .show();
+        e.requestFocus();
+    }
+
+    /** Forgotten PIN at the lock: the recovery code also lets a parent allow more time. */
+    private void askRecoveryCode() {
+        if (Store.recoveryHash(this) == null) {
+            screenLockDialog = new AlertDialog.Builder(this)
+                    .setTitle("Forgot PIN")
+                    .setMessage("This PIN has no recovery code. The only way to remove it is Android Settings → "
+                            + "Apps → abah2jer → Storage → Clear data, which also deletes your playlists and settings.")
+                    .setCancelable(false)
+                    .setPositiveButton("Back", (d, w) -> {
+                        screenLockDialog = null;
+                        lockForScreenTime();
+                    })
+                    .show();
+            return;
+        }
+        final android.widget.EditText code = new android.widget.EditText(this);
+        code.setSingleLine(true);
+        code.setHint("e.g. K7M2-Q9XP");
+        code.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        screenLockDialog = new AlertDialog.Builder(this)
+                .setTitle("Enter your recovery code")
+                .setView(code)
+                .setCancelable(false)
+                .setPositiveButton("OK", (d, w) -> {
+                    screenLockDialog = null;
+                    if (Store.checkRecovery(this, code.getText().toString())) {
+                        Toast.makeText(this, "To choose a new PIN: Settings → PIN lock → Change PIN → Forgot PIN?",
+                                Toast.LENGTH_LONG).show();
+                        offerMoreTime();
+                    } else {
+                        Toast.makeText(this, "That recovery code isn't right", Toast.LENGTH_SHORT).show();
+                        lockForScreenTime();
+                    }
+                })
+                .setNegativeButton("Back", (d, w) -> {
+                    screenLockDialog = null;
+                    lockForScreenTime();
+                })
+                .show();
+        code.requestFocus();
+    }
+
+    private void offerMoreTime() {
+        final long[] add = {15 * 60_000L, 30 * 60_000L, 60 * 60_000L, -1};
+        String[] items = {"+15 minutes", "+30 minutes", "+1 hour", "No limit for the rest of today"};
+        screenLockDialog = new AlertDialog.Builder(this)
+                .setTitle("Allow more time")
+                .setCancelable(false)
+                .setItems(items, (d, which) -> {
+                    screenLockDialog = null;
+                    if (add[which] < 0) ScreenTime.freeForToday(this);
+                    else ScreenTime.addExtra(this, add[which]);
+                    AppLog.i("screentime", "parent allowed: " + items[which]);
+                    Toast.makeText(this, items[which], Toast.LENGTH_SHORT).show();
+                    if (player != null) {
+                        player.setPlayWhenReady(true);
+                        if (player.getPlaybackState() == Player.STATE_IDLE) player.prepare();
+                    }
+                    lastScreenTick = android.os.SystemClock.elapsedRealtime();
+                })
+                .setNegativeButton("Back", (d, w) -> {
+                    screenLockDialog = null;
+                    lockForScreenTime();
+                })
+                .show();
     }
 
     private void showPlayerMenu() {
