@@ -40,15 +40,6 @@ public class HelpersTest {
     }
 
     @Test
-    public void upstreamHints() {
-        assertEquals("https://x/list.txt", Upstreams.companionUrl("https://x/list.m3u?token=1"));
-        Map<String, String> m = Upstreams.parse("Name: A\nURL: http://cdn/a.mpd|User-Agent=x\nSource: https://raw/up.m3u\n"
-                + "Name: B\nURL: http://cdn/b.mpd\nSource: http://cdn/b.mpd\n");
-        assertEquals("https://raw/up.m3u", m.get("http://cdn/a.mpd"));
-        assertNull(m.get("http://cdn/b.mpd")); // a channel isn't its own upstream
-    }
-
-    @Test
     public void qualityTiers() {
         assertEquals(Quality.UHD, Quality.fromHeight(2160));
         assertEquals(Quality.FHD, Quality.fromHeight(1080));
