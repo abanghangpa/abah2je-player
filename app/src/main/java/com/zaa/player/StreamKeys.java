@@ -29,6 +29,7 @@ import java.util.regex.Pattern;
  * The stream's own key always wins: nothing is injected when the media playlist already has a
  * {@code #EXT-X-KEY} line.
  */
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class) // uses Media3 APIs marked unstable on purpose
 public final class StreamKeys {
 
     private static final Pattern URI_ATTR = Pattern.compile("URI=\"([^\"]+)\"");
