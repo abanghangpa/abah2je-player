@@ -24,17 +24,31 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
-      - name: Restore signing key
+      - name: Restore signing key and check it's the real one
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          # abah2jer's signing certificate. If this ever doesn't match, the APK wouldn't install over
+          # existing copies, so the build stops instead.
+          EXPECTED_SHA256: "3A:F1:BF:E2:5D:FC:AC:ED:D3:D8:BA:FF:3F:40:C5:D5:16:96:34:E9:30:67:A6:7B:A9:03:7B:BA:F8:24:11:EC"
         run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "::error::Missing KEYSTORE_BASE64 secret (Settings > Secrets and variables > Actions)"
+          set -euo pipefail
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Missing KEYSTORE_BASE64 or KEYSTORE_PASSWORD secret (Settings > Secrets and variables > Actions)"
             exit 1
           fi
           echo "$KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > app/release.keystore
+          FP=$(keytool -list -v -keystore app/release.keystore -storepass "$KEYSTORE_PASSWORD" -alias tonton \
+               | grep -m1 'SHA256:' | awk '{print $2}' || true)
+          if [ "$FP" != "$EXPECTED_SHA256" ]; then
+            echo "::error::Signing key doesn't match abah2jer's (got '${FP:-unreadable - wrong password?}'). Not building."
+            exit 1
+          fi
+          echo "Signing key OK"
 
       - name: Build release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: gradle assembleRelease --stacktrace
 
       - name: Remove signing key

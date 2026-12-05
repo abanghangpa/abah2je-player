@@ -17,10 +17,11 @@ android {
 
     signingConfigs {
         create("release") {
+            // the keystore and its password come from GitHub secrets (KEYSTORE_BASE64, KEYSTORE_PASSWORD)
             storeFile = file("release.keystore")
-            storePassword = "tontonplayer"
+            storePassword = System.getenv("KEYSTORE_PASSWORD")
             keyAlias = "tonton"
-            keyPassword = "tontonplayer"
+            keyPassword = System.getenv("KEYSTORE_PASSWORD")
         }
     }
 
