@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.media.AudioManager;
 import android.media.MediaFormat;
 import android.media.audiofx.DynamicsProcessing;
@@ -182,6 +183,9 @@ public class PlayerActivity extends Activity {
     private long startRequestedAt;
     private boolean hasBeenReadyLogged;
     private boolean firstFrameSeen;
+    /** The channel whose picture is on screen now (set at its first frame), for Continue watching. */
+    private String frameKey;
+    private boolean frameProtected;
     private Runnable noVideoWatchdog;
     /** When a channel was swapped for another copy: copy -> the channel you originally picked. */
     private final Map<Channel, Channel> originals = new java.util.IdentityHashMap<>();
@@ -412,6 +416,38 @@ public class PlayerActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        super.onPause();
+        captureFrame(); // leaving the player (or going to picture-in-picture): keep a still for Continue watching
+    }
+
+    /**
+     * Saves the picture on screen as this channel's Continue watching tile. Protected (DRM) video
+     * can't be copied, so those channels keep their logo tile.
+     */
+    private void captureFrame() {
+        final String key = frameKey;
+        if (key == null || !firstFrameSeen || frameProtected || player == null) return;
+        View surface = playerView.getVideoSurfaceView();
+        try {
+            if (surface instanceof android.view.TextureView) {
+                Bitmap b = ((android.view.TextureView) surface).getBitmap(640, 360);
+                FrameStore.save(this, key, b);
+            } else if (surface instanceof android.view.SurfaceView && Build.VERSION.SDK_INT >= 24) {
+                android.view.SurfaceView sv = (android.view.SurfaceView) surface;
+                if (sv.getWidth() <= 0 || sv.getHeight() <= 0 || !sv.getHolder().getSurface().isValid()) return;
+                final Bitmap b = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888);
+                android.view.PixelCopy.request(sv, b, result -> {
+                    if (result == android.view.PixelCopy.SUCCESS) FrameStore.save(this, key, b);
+                    else b.recycle();
+                }, handler);
+            }
+        } catch (Throwable e) {
+            AppLog.w("frame", "couldn't save a still: " + e.getClass().getSimpleName());
+        }
+    }
+
+    @Override
     protected void onStop() {
         super.onStop();
         accountScreenTime();
@@ -574,6 +610,9 @@ public class PlayerActivity extends Activity {
         public void onRenderedFirstFrame() {
             if (firstFrameSeen) return;
             firstFrameSeen = true;
+            Channel shownNow = list.get(index);
+            frameKey = keyOf(originalOf(shownNow));
+            frameProtected = shownNow.drm || shownNow.licenseServer() != null;
             cancelNoVideoWatchdog();
             VideoSize s = player != null ? player.getVideoSize() : null;
             AppLog.i("play", "first frame in " + (System.currentTimeMillis() - startRequestedAt) + " ms"
@@ -1079,6 +1118,7 @@ public class PlayerActivity extends Activity {
     // =====================================================================================
 
     private void switchChannel(int delta) {
+        captureFrame();
         int size = list.size();
         index = ((index + delta) % size + size) % size;
         resetForNewChannel();
@@ -1089,6 +1129,7 @@ public class PlayerActivity extends Activity {
     }
 
     private void playNow(int newIndex) {
+        captureFrame();
         index = newIndex;
         hasBeenReadyLogged = false;
         resetForNewChannel();
