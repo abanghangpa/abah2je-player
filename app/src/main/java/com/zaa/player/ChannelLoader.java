@@ -289,7 +289,8 @@ public final class ChannelLoader {
         String label = part[0], path = part.length > 2 ? part[2] : "";
         List<Channel> got = new ArrayList<>();
         if (RepoLists.isHlsStream(text)) {
-            got.add(new Channel(RepoLists.tidyName(label), part[1], RepoLists.folderLabel(path), null, null,
+            got.add(new Channel(path.isEmpty() ? RepoLists.tidyName(label) : RepoLists.streamName(path), part[1],
+                    RepoLists.folderLabel(path), null, null,
                     java.util.Collections.<String, String>emptyMap()));
             return got;
         }

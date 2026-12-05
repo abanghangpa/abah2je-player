@@ -325,7 +325,7 @@ public class SourceActivity extends Activity {
             b.append(pickedParts.get(i)[0]);
         }
         if (pickedParts.size() > 4) b.append(" +").append(pickedParts.size() - 4).append(" more");
-        repoStatus.setText(pickedParts.size() + " picked: " + b);
+        repoStatus.setText(pickedParts.size() + " files picked: " + b);
     }
 
     private void findLists() {
@@ -370,9 +370,81 @@ public class SourceActivity extends Activity {
         return i > 0 ? path.substring(0, i) : "(top)";
     }
 
+    /** Readable folder names: the last part with its country ("Russia (StreamsTV-RU)"), the full path if that's ambiguous. */
+    private static java.util.Map<String, String> folderNames(List<String[]> lists) {
+        java.util.Map<String, Integer> lastCount = new java.util.HashMap<>();
+        Set<String> folders = new java.util.LinkedHashSet<>();
+        for (String[] f : lists) folders.add(folderOf(f));
+        for (String folder : folders) {
+            String last = folder.substring(folder.lastIndexOf('/') + 1);
+            lastCount.put(last, lastCount.containsKey(last) ? lastCount.get(last) + 1 : 1);
+        }
+        java.util.Map<String, String> out = new java.util.HashMap<>();
+        for (String folder : folders) {
+            String last = folder.substring(folder.lastIndexOf('/') + 1);
+            out.put(folder, lastCount.get(last) > 1 ? folder : RepoLists.folderDisplay(last));
+        }
+        return out;
+    }
+
+    /** A row in the picker: one list, or a whole folder of one-stream files. */
+    private static final class PickRow {
+        final String text, search;
+        final List<Integer> items = new ArrayList<>();
+
+        PickRow(String text, String search) {
+            this.text = text;
+            this.search = search.toLowerCase(java.util.Locale.ROOT);
+        }
+    }
+
+    /** Folders holding 20+ files that are mostly .m3u8 are one-stream-per-file folders: shown as one row. */
+    private static boolean isStreamFolder(List<String[]> files) {
+        if (files.size() < 20) return false;
+        int m3u8 = 0;
+        for (String[] f : files) if (f.length > 2 && f[2].toLowerCase(java.util.Locale.ROOT).endsWith(".m3u8")) m3u8++;
+        return m3u8 * 5 >= files.size() * 4;
+    }
+
+    private List<PickRow> pickRows() {
+        java.util.Map<String, String> names = folderNames(foundLists);
+        java.util.LinkedHashMap<String, List<Integer>> byFolder = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < foundLists.size(); i++) {
+            String folder = folderOf(foundLists.get(i));
+            if (!byFolder.containsKey(folder)) byFolder.put(folder, new ArrayList<>());
+            byFolder.get(folder).add(i);
+        }
+        List<PickRow> streamRows = new ArrayList<>(), listRows = new ArrayList<>();
+        for (java.util.Map.Entry<String, List<Integer>> e : byFolder.entrySet()) {
+            List<String[]> files = new ArrayList<>();
+            for (int i : e.getValue()) files.add(foundLists.get(i));
+            String name = names.get(e.getKey());
+            if (isStreamFolder(files)) {
+                PickRow r = new PickRow(String.format(java.util.Locale.US, "%s  ·  %,d streams", name, files.size()),
+                        name + " " + e.getKey());
+                r.items.addAll(e.getValue());
+                streamRows.add(r);
+            } else {
+                for (int i : e.getValue()) {
+                    String[] f = foundLists.get(i);
+                    PickRow r = new PickRow("(top)".equals(e.getKey()) || f[0].equals(name) ? f[0] : f[0] + "  ·  " + name,
+                            f[0] + " " + name + " " + e.getKey());
+                    r.items.add(i);
+                    listRows.add(r);
+                }
+            }
+        }
+        java.util.Comparator<PickRow> byText = (a, b) -> a.text.compareToIgnoreCase(b.text);
+        java.util.Collections.sort(listRows, byText);
+        java.util.Collections.sort(streamRows, byText);
+        List<PickRow> all = new ArrayList<>(listRows); // playlists first, then folders of single streams
+        all.addAll(streamRows);
+        return all;
+    }
+
     /**
-     * Picker for repos with hundreds of lists: a search box, tick/untick everything shown, tick whole
-     * folders at once, and a running "picked" count.
+     * Picker for repos with thousands of files: a folder of one-stream files is one row, plus a search
+     * box, tick/untick everything shown, tick whole folders, and a running count.
      */
     private void showListPicker() {
         final int n = foundLists.size();
@@ -386,6 +458,7 @@ public class SourceActivity extends Activity {
             String[] f = foundLists.get(i);
             checked[i] = already.contains(f[1]) || (f.length > 2 && already.contains(f[2]));
         }
+        final List<PickRow> allRows = pickRows();
         final float dp = getResources().getDisplayMetrics().density;
         final android.widget.LinearLayout box = new android.widget.LinearLayout(this);
         box.setOrientation(android.widget.LinearLayout.VERTICAL);
@@ -393,17 +466,18 @@ public class SourceActivity extends Activity {
 
         final EditText search = new EditText(this);
         search.setSingleLine(true);
-        search.setHint("Search lists or folders");
+        search.setHint("Search lists, folders or countries");
         box.addView(search);
 
         android.widget.LinearLayout row = new android.widget.LinearLayout(this);
         row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
         final Button tick = new Button(this), untick = new Button(this), folders = new Button(this);
-        tick.setText("Tick shown");
-        untick.setText("Untick shown");
+        tick.setText("Tick all");
+        untick.setText("Clear");
         folders.setText("Folders…");
         for (Button b : new Button[]{tick, untick, folders}) {
             b.setAllCaps(false);
+            b.setSingleLine(true);
             row.addView(b, new android.widget.LinearLayout.LayoutParams(0,
                     android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         }
@@ -415,10 +489,10 @@ public class SourceActivity extends Activity {
 
         final android.widget.ListView lv = new android.widget.ListView(this);
         lv.setChoiceMode(android.widget.ListView.CHOICE_MODE_MULTIPLE);
-        final List<String> rows = new ArrayList<>();
-        final List<Integer> shown = new ArrayList<>();
+        final List<String> texts = new ArrayList<>();
+        final List<PickRow> shown = new ArrayList<>();
         final ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_list_item_multiple_choice, rows);
+                android.R.layout.simple_list_item_multiple_choice, texts);
         lv.setAdapter(adapter);
         int h = (int) (getResources().getDisplayMetrics().heightPixels * 0.5f);
         box.addView(lv, new android.widget.LinearLayout.LayoutParams(
@@ -427,35 +501,40 @@ public class SourceActivity extends Activity {
         final Runnable updateCount = () -> {
             int picked = 0;
             for (boolean c : checked) if (c) picked++;
-            count.setText(String.format(java.util.Locale.US, "%,d of %,d lists picked%s", picked, n,
-                    shown.size() < n ? String.format(java.util.Locale.US, " · %,d shown", shown.size()) : ""));
+            count.setText(String.format(java.util.Locale.US, "%,d of %,d files picked%s", picked, n,
+                    shown.size() < allRows.size() ? String.format(java.util.Locale.US, " · %,d rows shown", shown.size()) : ""));
+            tick.setText(shown.size() < allRows.size() ? "Tick shown" : "Tick all");
+            untick.setText(shown.size() < allRows.size() ? "Untick shown" : "Clear");
         };
         final Runnable refill = () -> {
             String q = search.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
             shown.clear();
-            rows.clear();
-            for (int i = 0; i < n; i++) {
-                String[] f = foundLists.get(i);
-                String folder = folderOf(f);
-                if (!q.isEmpty() && !f[0].toLowerCase(java.util.Locale.ROOT).contains(q)
-                        && !folder.toLowerCase(java.util.Locale.ROOT).contains(q)) continue;
-                shown.add(i);
-                rows.add("(top)".equals(folder) ? f[0] : f[0] + "   ·  " + folder);
+            texts.clear();
+            for (PickRow r : allRows) {
+                if (!q.isEmpty() && !r.search.contains(q)) continue;
+                shown.add(r);
+                texts.add(r.text);
             }
             adapter.notifyDataSetChanged();
-            for (int i = 0; i < shown.size(); i++) lv.setItemChecked(i, checked[shown.get(i)]);
+            for (int i = 0; i < shown.size(); i++) {
+                boolean all = true;
+                for (int k : shown.get(i).items) all &= checked[k];
+                lv.setItemChecked(i, all);
+            }
             updateCount.run();
         };
         lv.setOnItemClickListener((parent, v, pos, id) -> {
-            if (pos < shown.size()) checked[shown.get(pos)] = lv.isItemChecked(pos);
+            if (pos >= shown.size()) return;
+            boolean on = lv.isItemChecked(pos);
+            for (int k : shown.get(pos).items) checked[k] = on;
             updateCount.run();
         });
         tick.setOnClickListener(v -> {
-            for (int i : shown) checked[i] = true;
+            for (PickRow r : shown) for (int k : r.items) checked[k] = true;
             refill.run();
         });
         untick.setOnClickListener(v -> {
-            for (int i : shown) checked[i] = false;
+            for (PickRow r : shown) for (int k : r.items) checked[k] = false;
             refill.run();
         });
         folders.setOnClickListener(v -> pickFolders(checked, refill));
@@ -474,14 +553,14 @@ public class SourceActivity extends Activity {
         refill.run();
 
         new AlertDialog.Builder(this)
-                .setTitle("Pick lists (" + n + " found)")
+                .setTitle(String.format(java.util.Locale.US, "Pick lists (%,d files found)", n))
                 .setView(box)
                 .setPositiveButton("Done", (d, w) -> {
                     pickedParts.clear();
                     for (int i = 0; i < n; i++) if (checked[i]) pickedParts.add(foundLists.get(i).clone());
                     updateRepoStatus();
                     if (pickedParts.size() > 150) {
-                        toast(pickedParts.size() + " lists picked. The first download can take a few minutes.");
+                        toast(pickedParts.size() + " files picked. The first download can take a few minutes.");
                     }
                 })
                 .setNegativeButton("Cancel", null)
@@ -490,35 +569,32 @@ public class SourceActivity extends Activity {
 
     /** Tick or untick whole folders (e.g. every country under LiveTV). */
     private void pickFolders(final boolean[] checked, final Runnable after) {
+        java.util.Map<String, String> display = folderNames(foundLists);
         final java.util.LinkedHashMap<String, List<Integer>> byFolder = new java.util.LinkedHashMap<>();
-        List<String> names = new ArrayList<>();
         for (int i = 0; i < foundLists.size(); i++) {
             String folder = folderOf(foundLists.get(i));
-            if (!byFolder.containsKey(folder)) {
-                byFolder.put(folder, new ArrayList<>());
-                names.add(folder);
-            }
+            if (!byFolder.containsKey(folder)) byFolder.put(folder, new ArrayList<>());
             byFolder.get(folder).add(i);
         }
-        java.util.Collections.sort(names, String.CASE_INSENSITIVE_ORDER);
-        final String[] labels = new String[names.size()];
-        final boolean[] all = new boolean[names.size()];
-        final boolean[] was = new boolean[names.size()];
-        for (int k = 0; k < names.size(); k++) {
-            List<Integer> idx = byFolder.get(names.get(k));
+        final List<String> folderKeys = new ArrayList<>(byFolder.keySet());
+        java.util.Collections.sort(folderKeys, (a, b) -> display.get(a).compareToIgnoreCase(display.get(b)));
+        final String[] labels = new String[folderKeys.size()];
+        final boolean[] all = new boolean[folderKeys.size()];
+        final boolean[] was = new boolean[folderKeys.size()];
+        for (int k = 0; k < folderKeys.size(); k++) {
+            List<Integer> idx = byFolder.get(folderKeys.get(k));
             int picked = 0;
             for (int i : idx) if (checked[i]) picked++;
-            labels[k] = names.get(k) + "  (" + picked + " / " + idx.size() + ")";
+            labels[k] = display.get(folderKeys.get(k)) + "  (" + picked + " / " + idx.size() + ")";
             all[k] = was[k] = picked == idx.size();
         }
-        final List<String> folderNames = names;
         new AlertDialog.Builder(this)
                 .setTitle("Tick whole folders")
                 .setMultiChoiceItems(labels, all, (d, which, isChecked) -> all[which] = isChecked)
                 .setPositiveButton("Apply", (d, w) -> {
-                    for (int k = 0; k < folderNames.size(); k++) {
+                    for (int k = 0; k < folderKeys.size(); k++) {
                         if (all[k] == was[k]) continue; // untouched folders keep their own picks
-                        for (int i : byFolder.get(folderNames.get(k))) checked[i] = all[k];
+                        for (int i : byFolder.get(folderKeys.get(k))) checked[i] = all[k];
                     }
                     after.run();
                 })

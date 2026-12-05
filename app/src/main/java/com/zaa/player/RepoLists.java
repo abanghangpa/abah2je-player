@@ -119,10 +119,43 @@ public final class RepoLists {
         return tidyName(stem);
     }
 
-    /** The folder a file sits in, tidied ("BugsfreeStreams/x.m3u8" -> "BugsfreeStreams"); "Streams" at the top. */
+    /** The folder a file sits in, readable ("x/StreamsTV-RU/1_1.m3u8" -> "Russia (StreamsTV-RU)"); "Streams" at the top. */
     public static String folderLabel(String path) {
         String[] parts = path.split("/");
-        return parts.length >= 2 ? tidyName(parts[parts.length - 2]) : "Streams";
+        return parts.length >= 2 ? folderDisplay(tidyName(parts[parts.length - 2])) : "Streams";
+    }
+
+    private static final java.util.regex.Pattern COUNTRY_TAIL = java.util.regex.Pattern.compile("[-_ ]([A-Za-z]{2})$");
+    private static final Set<String> NOT_COUNTRIES = new HashSet<>(Arrays.asList("TV", "HD", "SD", "FM", "AM", "UK"));
+
+    /** "StreamsTV-RU" -> "Russia"; null when the name doesn't end in a country code. */
+    public static String countryOf(String folderName) {
+        if (folderName == null) return null;
+        java.util.regex.Matcher m = COUNTRY_TAIL.matcher(folderName.trim());
+        if (!m.find()) return null;
+        String code = m.group(1).toUpperCase(Locale.ROOT);
+        if (NOT_COUNTRIES.contains(code)) return code.equals("UK") ? "United Kingdom" : null;
+        String name = new Locale("", code).getDisplayCountry(Locale.ENGLISH);
+        return name.isEmpty() || name.equalsIgnoreCase(code) ? null : name;
+    }
+
+    /** "StreamsTV-RU" -> "Russia (StreamsTV-RU)"; other names unchanged. */
+    public static String folderDisplay(String folderName) {
+        String c = countryOf(folderName);
+        return c == null ? folderName : c + " (" + folderName + ")";
+    }
+
+    /** A channel name for a one-stream file: numbers-only names get the country/folder in front ("Russia 1-1"). */
+    public static String streamName(String path) {
+        String name = label(path);
+        boolean hasLetter = false;
+        for (int i = 0; i < name.length() && !hasLetter; i++) hasLetter = Character.isLetter(name.charAt(i));
+        if (hasLetter) return name;
+        String[] parts = path.split("/");
+        if (parts.length < 2) return "Stream " + name;
+        String folder = tidyName(parts[parts.length - 2]);
+        String c = countryOf(folder);
+        return (c != null ? c : folder) + " " + name;
     }
 
     private static final java.util.regex.Pattern HASH_TAIL =
@@ -138,6 +171,7 @@ public final class RepoLists {
         if (raw == null) return "";
         String t = HASH_TAIL.matcher(raw.trim()).replaceFirst("");
         if (t.isEmpty()) t = raw.trim();
+        t = t.replaceAll("(?<=\\d)_(?=\\d)", "-"); // "1_1" -> "1-1"
         t = t.replace('_', ' ').replaceAll("\\s+", " ").trim();
         if (!t.equals(t.toLowerCase(Locale.ROOT))) return t;
         StringBuilder b = new StringBuilder();
