@@ -94,6 +94,8 @@ dependencies {
     implementation(project(":sharedutils"))
     implementation(project(":sabr-media3"))
     implementation("io.reactivex.rxjava3:rxjava:3.1.12")
+    // Casting to Chromecast / Google TV (Android 6+ with Google Play services); DLNA TVs need nothing extra
+    implementation("com.google.android.gms:play-services-cast-framework:22.1.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 
     // unit tests for the parsing layer (plain JVM; the real org.json replaces Android's stub)

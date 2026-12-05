@@ -62,6 +62,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import com.zaa.player.CastController.TvTarget;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -446,7 +447,8 @@ public class PlayerActivity extends Activity {
         }
         registerNetworkCallback();
         createPlayer();
-        startChannel(false);
+        if (!list.isEmpty() && CastController.isPlaying(list.get(index))) showCasting(); // already on the TV
+        else startChannel(false);
         showInfo();
         handler.removeCallbacks(meterTick);
         handler.postDelayed(meterTick, 5000);
@@ -804,6 +806,10 @@ public class PlayerActivity extends Activity {
 
     private void startChannel(boolean asHls) {
         if (player == null) return;
+        if (CastController.isCasting()) { // a TV is playing: the channel goes there instead
+            castCurrentTo(CastController.current());
+            return;
+        }
         Channel c = list.get(index);
         if (!originals.containsKey(c)) {
             // this channel's own link failed before and another copy worked: start with that one
@@ -1208,6 +1214,175 @@ public class PlayerActivity extends Activity {
     private static String sourceUa(Channel c) {
         Source s = PlaybackQueue.sourceFor(c);
         return s != null ? s.userAgent : null;
+    }
+
+    // ---------- casting to a TV ----------
+
+    /** Finds TVs on the Wi-Fi (Google Cast and DLNA) and casts the current channel to the one picked. */
+    private void showCastPicker() {
+        final List<TvTarget> tvs = new ArrayList<>();
+        final List<String> rows = new ArrayList<>();
+        final android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<>(this,
+                android.R.layout.simple_list_item_1, rows);
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("📺 Cast to TV: searching your Wi-Fi…")
+                .setAdapter(adapter, (d, which) -> {
+                    if (which < tvs.size()) castCurrentTo(tvs.get(which));
+                })
+                .setNegativeButton("Cancel", null)
+                .create();
+        final Runnable stopLooking = CastController.discover(this, tv -> {
+            for (TvTarget t : tvs) if (t.id().equals(tv.id())) return;
+            tvs.add(tv);
+            rows.add(tv.name() + "\n" + tv.kind());
+            adapter.notifyDataSetChanged();
+            dlg.setTitle("📺 Cast to TV (" + tvs.size() + " found)");
+        });
+        dlg.setOnDismissListener(d -> stopLooking.run());
+        dlg.show();
+        handler.postDelayed(() -> {
+            if (dlg.isShowing() && tvs.isEmpty()) {
+                dlg.setTitle("📺 No TV found yet");
+                rows.add("Make sure the TV is on and on the same Wi-Fi as this phone. Still searching…");
+                adapter.notifyDataSetChanged();
+            }
+        }, 9000);
+    }
+
+    private void castCurrentTo(final TvTarget tv) {
+        if (tv == null || list.isEmpty()) return;
+        final Channel c = list.get(index);
+        final int forIndex = index;
+        if (player != null) player.stop();
+        if (noVideoWatchdog != null) handler.removeCallbacks(noVideoWatchdog); // nothing plays here now
+        noVideoWatchdog = null;
+        showError("📺 Sending " + c.name + " to " + tv.name() + "…");
+        CastController.cast(this, tv, c, PlaybackQueue.sourceFor(c), err -> {
+            if (isFinishing() || forIndex != index) return;
+            if (err == null) {
+                showCasting();
+                return;
+            }
+            boolean wasCasting = CastController.isCasting();
+            new AlertDialog.Builder(this)
+                    .setTitle("Couldn't cast to " + tv.name())
+                    .setMessage(err + (wasCasting ? "" : "\n\nPlaying it here instead."))
+                    .setPositiveButton("OK", null)
+                    .show();
+            if (!wasCasting) startChannel(false);
+        });
+    }
+
+    private void tvSeekBy(final long deltaMs) {
+        CastController.position(p -> {
+            if (p == null) {
+                Toast.makeText(this, "The TV didn't say where it is: try Seek…", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            long to = p[0] + deltaMs;
+            if (p[1] > 0) to = Math.min(to, p[1] - 1000);
+            final long target = Math.max(0, to);
+            CastController.seek(target, err -> Toast.makeText(this,
+                    err != null ? "Couldn't seek: " + err : "⏩ " + clock(target), Toast.LENGTH_SHORT).show());
+        });
+    }
+
+    /** A slider to drag through the video on the TV, with ±10 s and ±30 s buttons. */
+    private void showTvSeek() {
+        final TvTarget tv = CastController.current();
+        if (tv == null) return;
+        final android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        final int px = (int) (getResources().getDisplayMetrics().density * 4);
+        box.setPadding(px * 5, px * 3, px * 5, px);
+        final TextView time = new TextView(this);
+        time.setTextSize(18);
+        time.setGravity(android.view.Gravity.CENTER);
+        time.setText("Asking " + tv.name() + "…");
+        final android.widget.SeekBar bar = new android.widget.SeekBar(this);
+        bar.setEnabled(false);
+        android.widget.LinearLayout row = new android.widget.LinearLayout(this);
+        row.setGravity(android.view.Gravity.CENTER);
+        box.addView(time);
+        box.addView(bar);
+        box.addView(row);
+        final long[] dur = {-1};
+        final boolean[] dragging = {false};
+        for (final long d : new long[]{-30_000, -10_000, 10_000, 30_000}) {
+            android.widget.Button b = new android.widget.Button(this);
+            b.setText((d < 0 ? "−" : "+") + Math.abs(d / 1000) + "s");
+            b.setAllCaps(false);
+            b.setOnClickListener(v -> {
+                long to = Math.max(0, bar.getProgress() * 1000L + d);
+                if (dur[0] > 0) to = Math.min(to, dur[0] - 1000);
+                bar.setProgress((int) (to / 1000));
+                final long target = to;
+                CastController.seek(target, err -> {
+                    if (err != null) Toast.makeText(this, "Couldn't seek: " + err, Toast.LENGTH_SHORT).show();
+                });
+            });
+            row.addView(b);
+        }
+        bar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(android.widget.SeekBar s, int p, boolean fromUser) {
+                time.setText(clock(p * 1000L) + (dur[0] > 0 ? " / " + clock(dur[0]) : ""));
+            }
+
+            @Override
+            public void onStartTrackingTouch(android.widget.SeekBar s) {
+                dragging[0] = true;
+            }
+
+            @Override
+            public void onStopTrackingTouch(android.widget.SeekBar s) {
+                dragging[0] = false;
+                CastController.seek(s.getProgress() * 1000L, err -> {
+                    if (err != null) Toast.makeText(PlayerActivity.this, "Couldn't seek: " + err, Toast.LENGTH_SHORT).show();
+                });
+            }
+        });
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("⏩ " + (CastController.nowTitle() != null ? CastController.nowTitle() : tv.name()))
+                .setView(box)
+                .setPositiveButton("Done", null)
+                .create();
+        final Runnable[] poll = new Runnable[1];
+        poll[0] = () -> {
+            if (!dlg.isShowing()) return;
+            CastController.position(p -> {
+                if (!dlg.isShowing()) return;
+                if (p == null || p[1] <= 0) {
+                    bar.setEnabled(false);
+                    time.setText(p == null ? "The TV didn't say where it is yet…" : "🔴 Live on " + tv.name()
+                            + "\n(live channels can't be dragged)");
+                } else if (!dragging[0]) {
+                    dur[0] = p[1];
+                    bar.setEnabled(true);
+                    bar.setMax((int) (p[1] / 1000));
+                    bar.setProgress((int) (p[0] / 1000));
+                }
+            });
+            handler.postDelayed(poll[0], 1000);
+        };
+        dlg.setOnShowListener(d -> handler.post(poll[0]));
+        dlg.show();
+    }
+
+    /** What the phone shows while the TV plays. */
+    private void showCasting() {
+        TvTarget tv = CastController.current();
+        if (tv == null) return;
+        showError("📺 Playing on " + tv.name() + (CastController.isPaused() ? " (paused)" : "")
+                + "\n" + (CastController.nowTitle() != null ? CastController.nowTitle() : "")
+                + "\n\n▲/▼ or swipe to change channel on the TV\nMenu → Stop casting to watch here");
+        showInfo();
+    }
+
+    private void stopCasting() {
+        CastController.stop(this);
+        error.setVisibility(View.GONE);
+        startChannel(false);
     }
 
     private void showError(String msg) {
@@ -2645,6 +2820,27 @@ public class PlayerActivity extends Activity {
         if (player == null) return;
         final List<String> labels = new ArrayList<>();
         final List<Runnable> actions = new ArrayList<>();
+        if (CastController.isCasting()) {
+            TvTarget tv = CastController.current();
+            labels.add(CastController.isPaused() ? "▶ Play on " + tv.name() : "⏸ Pause on " + tv.name());
+            actions.add(() -> CastController.setPaused(!CastController.isPaused(), err -> {
+                if (err != null) Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+                else showCasting();
+            }));
+            labels.add("⏩ Seek on " + tv.name() + "…");
+            actions.add(this::showTvSeek);
+            labels.add("⏪ Back 30s on " + tv.name());
+            actions.add(() -> tvSeekBy(-30_000));
+            labels.add("⏩ Forward 30s on " + tv.name());
+            actions.add(() -> tvSeekBy(30_000));
+            labels.add("⏹ Stop casting (watch here)");
+            actions.add(this::stopCasting);
+            labels.add("📺 Cast to another TV…");
+            actions.add(this::showCastPicker);
+        } else {
+            labels.add("📺 Cast to TV…");
+            actions.add(this::showCastPicker);
+        }
         labels.add(player.getPlayWhenReady() ? "⏸ Pause" : "▶ Resume");
         actions.add(this::togglePause);
         if (canSeek()) {
