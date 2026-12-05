@@ -1094,6 +1094,12 @@ public class PlayerActivity extends Activity {
             startChannel(true);
             return;
         }
+        if (retries < MAX_RETRIES && (retryWontHelp(e) || c.isGeoBlocked())) {
+            // reconnecting can't fix this: go straight to the answer
+            AppLog.w("play", c.name + ": not retrying (" + e.getErrorCodeName()
+                    + (httpStatus(e) > 0 ? ", HTTP " + httpStatus(e) : "") + (c.isGeoBlocked() ? ", geo-blocked" : "") + ")");
+            retries = MAX_RETRIES;
+        }
         if (retries < MAX_RETRIES) {
             retries++;
             AppLog.w("play", "reconnecting " + retries + "/" + MAX_RETRIES);
@@ -1114,7 +1120,7 @@ public class PlayerActivity extends Activity {
         showError("Checking your connection…");
         final int forIndex = index;
         final int token = ++netCheckToken;
-        final String codeName = e.getErrorCodeName();
+        final String codeName = e.getErrorCodeName() + failureHint(list.get(index), e);
         final Channel failing = list.get(index);
         netExec.execute(() -> {
             final boolean online = NetCheck.hasInternet(getApplicationContext());
@@ -1208,6 +1214,46 @@ public class PlayerActivity extends Activity {
         handler.removeCallbacks(startPending);
         startChannel(false);
         showInfo();
+        if (index >= 0 && index < list.size() && list.get(index).isGeoBlocked()) {
+            Toast.makeText(this, "🌐 Its playlist marks this channel geo-blocked: it usually only plays "
+                    + "in its home country.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** The HTTP status the stream's server answered with, or 0. */
+    private static int httpStatus(PlaybackException e) {
+        for (Throwable t = e.getCause(); t != null; t = t.getCause()) {
+            if (t instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+                return ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) t).responseCode;
+            }
+        }
+        return 0;
+    }
+
+    /** Errors that trying again won't fix: a broken/unexpected playlist, a refused or missing stream. */
+    private static boolean retryWontHelp(PlaybackException e) {
+        int code = e.errorCode;
+        if (code == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED
+                || code == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED
+                || code == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) return true;
+        int http = httpStatus(e);
+        return http == 401 || http == 403 || http == 404 || http == 410 || http == 451;
+    }
+
+    /** Why it failed, in plain words, when we can tell. */
+    private static String failureHint(Channel c, PlaybackException e) {
+        int http = httpStatus(e);
+        if (c.isGeoBlocked() || http == 451) {
+            return "\n🌐 Geo-blocked: this channel only plays in its home country.";
+        }
+        if (http == 403 || http == 401) {
+            return "\nThe server refused (HTTP " + http + "): often a country block or an expired link.";
+        }
+        if (http == 404 || http == 410) return "\nThe stream isn't there any more (HTTP " + http + ").";
+        if (e.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED) {
+            return "\nThe server sent something that isn't a working stream (often a block page or a broken link).";
+        }
+        return "";
     }
 
     private void resetForNewChannel() {
