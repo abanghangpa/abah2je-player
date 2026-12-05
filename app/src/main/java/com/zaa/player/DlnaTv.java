@@ -149,6 +149,19 @@ final class DlnaTv implements CastController.TvTarget {
     }
 
     @Override
+    public void seek(long ms) throws IOException {
+        call("Seek", "Unit", "REL_TIME", "Target", CastProtocol.hms(ms));
+    }
+
+    @Override
+    public long[] position() throws IOException {
+        String reply = call("GetPositionInfo");
+        long pos = CastProtocol.parseHms(CastProtocol.soapValue(reply, "RelTime"));
+        long dur = CastProtocol.parseHms(CastProtocol.soapValue(reply, "TrackDuration"));
+        return pos < 0 ? null : new long[]{pos, dur > 0 ? dur : -1};
+    }
+
+    @Override
     public String state() throws IOException {
         return CastProtocol.soapValue(call("GetTransportInfo"), "CurrentTransportState");
     }

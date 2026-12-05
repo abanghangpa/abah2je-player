@@ -247,6 +247,25 @@ final class CastProtocol {
         return b.append("</u:").append(action).append("></s:Body></s:Envelope>").toString();
     }
 
+    /** 3723000 ms -> "1:02:03" (UPnP REL_TIME). */
+    static String hms(long ms) {
+        long t = Math.max(0, ms / 1000);
+        return String.format(Locale.US, "%d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60);
+    }
+
+    /** "1:02:03" or "01:02:03.500" -> ms; -1 when unknown ("NOT_IMPLEMENTED", empty). */
+    static long parseHms(String s) {
+        if (s == null) return -1;
+        Matcher m = Pattern.compile("^(\\d+):(\\d{1,2}):(\\d{1,2})(?:\\.(\\d+))?").matcher(s.trim());
+        if (!m.find()) return -1;
+        long ms = (Long.parseLong(m.group(1)) * 3600 + Long.parseLong(m.group(2)) * 60 + Long.parseLong(m.group(3))) * 1000;
+        if (m.group(4) != null) {
+            String f = (m.group(4) + "00").substring(0, 3);
+            ms += Long.parseLong(f);
+        }
+        return ms;
+    }
+
     /** A value from a SOAP reply, e.g. CurrentTransportState. */
     static String soapValue(String reply, String name) {
         return reply == null ? null : tag(reply, name);

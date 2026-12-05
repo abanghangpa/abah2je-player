@@ -85,6 +85,16 @@ public class CastProtocolTest {
     }
 
     @Test
+    public void upnpTimes() {
+        assertEquals("1:02:03", CastProtocol.hms(3_723_000));
+        assertEquals("0:00:00", CastProtocol.hms(-5));
+        assertEquals(3_723_000, CastProtocol.parseHms("1:02:03"));
+        assertEquals(3_723_500, CastProtocol.parseHms("01:02:03.5"));
+        assertEquals(-1, CastProtocol.parseHms("NOT_IMPLEMENTED"));
+        assertEquals(-1, CastProtocol.parseHms(null));
+    }
+
+    @Test
     public void soapAndDidl() {
         String didl = CastProtocol.didl("News & <Live>", "http://p/r/a/u/x/index.m3u8", "application/x-mpegURL", true);
         assertTrue(didl.contains("<dc:title>News &amp; &lt;Live&gt;</dc:title>"));

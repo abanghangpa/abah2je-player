@@ -75,26 +75,39 @@ final class GoogleCastTv implements CastController.TvTarget {
         final Context app = c.getApplicationContext();
         final MediaRouter router = MediaRouter.getInstance(app);
         final MediaRouteSelector sel = selector();
-        final java.util.Set<String> seen = new java.util.HashSet<>();
-        final MediaRouter.Callback cb = new MediaRouter.Callback() {
-            void consider(MediaRouter.RouteInfo r) {
-                if (r.isDefault() || !r.isEnabled() || !r.matchesSelector(sel)) return;
-                if (seen.add(r.getId())) found.found(new GoogleCastTv(app, r));
-            }
-
-            @Override
-            public void onRouteAdded(MediaRouter router, MediaRouter.RouteInfo r) {
-                consider(r);
-            }
-
-            @Override
-            public void onRouteChanged(MediaRouter router, MediaRouter.RouteInfo r) {
-                consider(r);
-            }
-        };
+        final RouteWatch cb = new RouteWatch(app, sel, found);
         router.addCallback(sel, cb, MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN);
         for (MediaRouter.RouteInfo r : router.getRoutes()) cb.consider(r);
         return () -> router.removeCallback(cb);
+    }
+
+    /** Reports each Cast device once. */
+    private static final class RouteWatch extends MediaRouter.Callback {
+        private final Context app;
+        private final MediaRouteSelector sel;
+        private final CastController.Found found;
+        private final java.util.Set<String> seen = new java.util.HashSet<>();
+
+        RouteWatch(Context app, MediaRouteSelector sel, CastController.Found found) {
+            this.app = app;
+            this.sel = sel;
+            this.found = found;
+        }
+
+        void consider(MediaRouter.RouteInfo r) {
+            if (r.isDefault() || !r.isEnabled() || !r.matchesSelector(sel)) return;
+            if (seen.add(r.getId())) found.found(new GoogleCastTv(app, r));
+        }
+
+        @Override
+        public void onRouteAdded(MediaRouter router, MediaRouter.RouteInfo r) {
+            consider(r);
+        }
+
+        @Override
+        public void onRouteChanged(MediaRouter router, MediaRouter.RouteInfo r) {
+            consider(r);
+        }
     }
 
     @Override
@@ -239,6 +252,31 @@ final class GoogleCastTv implements CastController.TvTarget {
             if (cc != null) cc.getSessionManager().endCurrentSession(true);
             done.countDown();
         });
+    }
+
+    @Override
+    public void seek(long ms) throws IOException {
+        onMain((done, error) -> {
+            RemoteMediaClient c = client();
+            if (c != null) {
+                c.seek(new com.google.android.gms.cast.MediaSeekOptions.Builder().setPosition(ms).build());
+            }
+            done.countDown();
+        });
+    }
+
+    @Override
+    public long[] position() throws IOException {
+        final long[][] out = new long[1][];
+        onMain((done, error) -> {
+            RemoteMediaClient c = client();
+            if (c != null) {
+                long dur = c.getStreamDuration();
+                out[0] = new long[]{c.getApproximateStreamPosition(), c.isLiveStream() || dur <= 0 ? -1 : dur};
+            }
+            done.countDown();
+        });
+        return out[0];
     }
 
     @Override

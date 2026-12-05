@@ -44,6 +44,11 @@ final class CastController {
         void stop() throws IOException;
 
         String state() throws IOException;
+
+        void seek(long ms) throws IOException;
+
+        /** {position, duration} in ms (duration -1 for live / unknown), or null. */
+        long[] position() throws IOException;
     }
 
     interface Found {
@@ -137,6 +142,41 @@ final class CastController {
         });
     }
 
+    /** Jumps to a spot on the TV (ms). */
+    static void seek(long ms, Done done) {
+        final TvTarget tv = current;
+        if (tv == null) return;
+        WORK.execute(() -> {
+            String err = null;
+            try {
+                tv.seek(Math.max(0, ms));
+            } catch (Throwable e) {
+                err = e.getMessage();
+            }
+            final String fErr = err;
+            MAIN.post(() -> done.done(fErr));
+        });
+    }
+
+    interface Position {
+        void at(long[] posAndDuration); // null: unknown
+    }
+
+    /** Where the TV is (main-thread callback). */
+    static void position(Position out) {
+        final TvTarget tv = current;
+        if (tv == null) return;
+        new Thread(() -> {
+            long[] p = null;
+            try {
+                p = tv.position();
+            } catch (Throwable ignored) {
+            }
+            final long[] fp = p;
+            MAIN.post(() -> out.at(fp));
+        }, "cast-position").start();
+    }
+
     /** Stops the TV and the relay; the phone can play again. */
     static void stop(Context c) {
         final TvTarget tv = current;
@@ -205,6 +245,8 @@ final class CastController {
         }
         String kind = probe(target, headers);
         m.mime = kind;
+        // files (films, YouTube videos) can be dragged through on the TV; live channels can't
+        if (kind.equals("video/mp4") || kind.equals("video/x-matroska")) m.live = false;
         String base = StreamRelay.get().open(headers, hlsKey);
         m.url = CastProtocol.relayUrl(base, target);
         return m;
