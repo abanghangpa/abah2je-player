@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive icon foreground (Android 8+): logo D kept inside the 66dp safe circle -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:translateX="18.0" android:translateY="17.7" android:scaleX="0.6" android:scaleY="0.6">
+        <path android:strokeColor="#FFC94D" android:strokeWidth="5" android:strokeLineCap="round" android:pathData="M50,32 L42,17 M70,32 L78,17" />
+        <path android:fillColor="#3DA9FC" android:pathData="M36,30 H84 A20,20 0 0 1 104,50 V86 A20,20 0 0 1 84,106 H36 A20,20 0 0 1 16,86 V50 A20,20 0 0 1 36,30 Z" />
+        <path android:fillColor="#FFFFFF" android:pathData="M39.76 88.65Q36.58 88.65 34.25 87.62Q31.93 86.6 30.69 84.68Q29.45 82.76 29.45 80.12Q29.45 77.63 30.58 75.72Q31.72 73.8 34.07 72.5Q36.41 71.21 39.92 70.67L48.08 69.37V68.56Q48.08 66.89 46.76 65.75Q45.43 64.62 43.16 64.62Q41.01 64.62 39.36 65.81Q37.71 66.99 36.95 68.94L30.48 65.86Q31.34 63.38 33.23 61.59Q35.12 59.81 37.77 58.84Q40.41 57.87 43.54 57.87Q47.27 57.87 50.13 59.22Q52.99 60.57 54.59 62.97Q56.18 65.37 56.18 68.56V88H48.62V85.19Q48.13 85.73 47.59 86.11Q46.03 87.41 44.08 88.03Q42.14 88.65 39.76 88.65ZM48.08 75.31 41.38 76.5Q39.66 76.82 38.74 77.61Q37.82 78.39 37.82 79.85Q37.82 81.2 38.84 81.95Q39.87 82.71 41.38 82.71Q43.38 82.71 44.89 81.84Q46.41 80.98 47.24 79.5Q48.08 78.01 48.08 76.23Z" />
+        <path android:fillColor="#FFC94D" android:pathData="M58.42 88V81.52L69.22 70.4Q72.4 67.1 74.05 65.19Q75.7 63.27 76.32 61.97Q76.94 60.68 76.94 59.43Q76.94 57.22 75.51 55.95Q74.08 54.68 71.92 54.68Q69.7 54.68 67.97 55.95Q66.25 57.22 65.44 59.81L58.15 57.44Q58.8 54.3 60.85 51.98Q62.9 49.66 65.81 48.39Q68.73 47.12 71.92 47.12Q75.91 47.12 78.94 48.53Q81.96 49.93 83.63 52.47Q85.31 55.01 85.31 58.41Q85.31 60.57 84.55 62.65Q83.8 64.73 82.26 66.86Q80.72 68.99 78.29 71.48L69.06 80.98H85.69V88Z" />
+        <path android:fillColor="#0E1116" android:pathData="M88,35 L97,40.5 L88,46 Z" />
+    </group>
+</vector>
