@@ -2,8 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- The YouTube engine needs Android 7+; the app still installs on Android 5+ and only uses it there -->
-    <uses-sdk tools:overrideLibrary="com.liskovsoft.youtubeapi, com.liskovsoft.mediaserviceinterfaces, com.liskovsoft.sharedutils, com.eclipsesource.v8, com.newtube.sabr, org.chromium.net, org.chromium.net.impl, org.chromium.net.cronet_embedded" />
+    <!-- The YouTube engine and its networking (Cronet) and WebView helper need Android 7+; the app still
+         installs on Android 5+ and only uses them there -->
+    <uses-sdk tools:overrideLibrary="com.liskovsoft.youtubeapi, com.liskovsoft.mediaserviceinterfaces, com.liskovsoft.sharedutils, com.eclipsesource.v8, com.newtube.sabr, org.chromium.net, org.chromium.net.impl, org.chromium.net.cronet_embedded, org.chromium.net.cronet_api, org.chromium.net.cronet_common, org.chromium.net.cronet_shared, org.chromium.net.httpengine_native_provider, com.google.net.cronet.okhttptransport, androidx.webkit" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
