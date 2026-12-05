@@ -62,6 +62,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import com.zaa.player.CastController.TvTarget;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -804,6 +805,10 @@ public class PlayerActivity extends Activity {
 
     private void startChannel(boolean asHls) {
         if (player == null) return;
+        if (CastController.isCasting()) { // a TV is playing: the channel goes there instead
+            castCurrentTo(CastController.current());
+            return;
+        }
         Channel c = list.get(index);
         if (!originals.containsKey(c)) {
             // this channel's own link failed before and another copy worked: start with that one
@@ -1208,6 +1213,79 @@ public class PlayerActivity extends Activity {
     private static String sourceUa(Channel c) {
         Source s = PlaybackQueue.sourceFor(c);
         return s != null ? s.userAgent : null;
+    }
+
+    // ---------- casting to a TV ----------
+
+    /** Finds TVs on the Wi-Fi (Google Cast and DLNA) and casts the current channel to the one picked. */
+    private void showCastPicker() {
+        final List<TvTarget> tvs = new ArrayList<>();
+        final List<String> rows = new ArrayList<>();
+        final android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<>(this,
+                android.R.layout.simple_list_item_1, rows);
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("📺 Cast to TV: searching your Wi-Fi…")
+                .setAdapter(adapter, (d, which) -> {
+                    if (which < tvs.size()) castCurrentTo(tvs.get(which));
+                })
+                .setNegativeButton("Cancel", null)
+                .create();
+        final Runnable stopLooking = CastController.discover(this, tv -> {
+            for (TvTarget t : tvs) if (t.id().equals(tv.id())) return;
+            tvs.add(tv);
+            rows.add(tv.name() + "\n" + tv.kind());
+            adapter.notifyDataSetChanged();
+            dlg.setTitle("📺 Cast to TV (" + tvs.size() + " found)");
+        });
+        dlg.setOnDismissListener(d -> stopLooking.run());
+        dlg.show();
+        handler.postDelayed(() -> {
+            if (dlg.isShowing() && tvs.isEmpty()) {
+                dlg.setTitle("📺 No TV found yet");
+                rows.add("Make sure the TV is on and on the same Wi-Fi as this phone. Still searching…");
+                adapter.notifyDataSetChanged();
+            }
+        }, 9000);
+    }
+
+    private void castCurrentTo(final TvTarget tv) {
+        if (tv == null || list.isEmpty()) return;
+        final Channel c = list.get(index);
+        final int forIndex = index;
+        if (player != null) player.stop();
+        if (noVideoWatchdog != null) handler.removeCallbacks(noVideoWatchdog); // nothing plays here now
+        noVideoWatchdog = null;
+        showError("📺 Sending " + c.name + " to " + tv.name() + "…");
+        CastController.cast(this, tv, c, PlaybackQueue.sourceFor(c), err -> {
+            if (isFinishing() || forIndex != index) return;
+            if (err == null) {
+                showCasting();
+                return;
+            }
+            boolean wasCasting = CastController.isCasting();
+            new AlertDialog.Builder(this)
+                    .setTitle("Couldn't cast to " + tv.name())
+                    .setMessage(err + (wasCasting ? "" : "\n\nPlaying it here instead."))
+                    .setPositiveButton("OK", null)
+                    .show();
+            if (!wasCasting) startChannel(false);
+        });
+    }
+
+    /** What the phone shows while the TV plays. */
+    private void showCasting() {
+        TvTarget tv = CastController.current();
+        if (tv == null) return;
+        showError("📺 Playing on " + tv.name() + (CastController.isPaused() ? " (paused)" : "")
+                + "\n" + (CastController.nowTitle() != null ? CastController.nowTitle() : "")
+                + "\n\n▲/▼ or swipe to change channel on the TV\nMenu → Stop casting to watch here");
+        showInfo();
+    }
+
+    private void stopCasting() {
+        CastController.stop(this);
+        error.setVisibility(View.GONE);
+        startChannel(false);
     }
 
     private void showError(String msg) {
@@ -2645,6 +2723,21 @@ public class PlayerActivity extends Activity {
         if (player == null) return;
         final List<String> labels = new ArrayList<>();
         final List<Runnable> actions = new ArrayList<>();
+        if (CastController.isCasting()) {
+            TvTarget tv = CastController.current();
+            labels.add(CastController.isPaused() ? "▶ Play on " + tv.name() : "⏸ Pause on " + tv.name());
+            actions.add(() -> CastController.setPaused(!CastController.isPaused(), err -> {
+                if (err != null) Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+                else showCasting();
+            }));
+            labels.add("⏹ Stop casting (watch here)");
+            actions.add(this::stopCasting);
+            labels.add("📺 Cast to another TV…");
+            actions.add(this::showCastPicker);
+        } else {
+            labels.add("📺 Cast to TV…");
+            actions.add(this::showCastPicker);
+        }
         labels.add(player.getPlayWhenReady() ? "⏸ Pause" : "▶ Resume");
         actions.add(this::togglePause);
         if (canSeek()) {
