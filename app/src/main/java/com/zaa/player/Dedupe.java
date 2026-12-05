@@ -117,6 +117,27 @@ public final class Dedupe {
         return out;
     }
 
+    /**
+     * Some playlists strip the key lines but link the very same streams as another list that keeps
+     * them (same URL). Share key material between those copies so every row can play.
+     */
+    public static void shareKeys(List<Channel> all) {
+        java.util.Map<String, Channel> keyed = new java.util.HashMap<>();
+        for (Channel c : all) {
+            if (c.drmLicense == null && c.hlsKey == null) continue;
+            Channel first = keyed.get(c.url);
+            if (first == null) {
+                keyed.put(c.url, c);
+            } else {
+                first.adoptKeysFrom(c); // two keyed copies: each keeps what only the other has
+                c.adoptKeysFrom(first);
+            }
+        }
+        for (Channel c : all) {
+            if (c.drmLicense == null && c.hlsKey == null) c.adoptKeysFrom(keyed.get(c.url));
+        }
+    }
+
     /** Index of mergeKey -> channels, built once so finding copies is instant. */
     public static Map<String, List<Channel>> buildIndex(List<Channel> all) {
         Map<String, List<Channel>> idx = new java.util.HashMap<>();

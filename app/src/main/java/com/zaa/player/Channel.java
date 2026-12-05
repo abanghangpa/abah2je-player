@@ -32,6 +32,8 @@ public final class Channel {
     public String drmType;
     /** Licence info from the playlist: a licence-server address (optionally "|headers"), or null. */
     public String drmLicense;
+    /** #EXT-X-KEY attributes from the channel list ("METHOD=AES-128,URI=\"…\""), or null. */
+    public String hlsKey;
 
     /** "sourceId|name": identifies the channel for favourites, offline status and quality. Set on load. */
     public String key;
@@ -39,6 +41,8 @@ public final class Channel {
     // ----- cached derived details (computing twice is harmless, so no locking) -----
     private String sortKey, mergeKey, baseName, nameTier;
     private boolean tierDone;
+    private InlineKey inlineKey;
+    private boolean inlineKeyDone;
 
     // Thousands of channels share the same group names and header sets: keep one copy of each.
     private static final Map<String, String> GROUP_POOL = new ConcurrentHashMap<>();
@@ -57,9 +61,16 @@ public final class Channel {
 
     public Channel(String name, String url, String group, String logo, String tvgId,
                    Map<String, String> headers, boolean drm, String drmType, String drmLicense) {
+        this(name, url, group, logo, tvgId, headers, drm, drmType, drmLicense, null);
+    }
+
+    public Channel(String name, String url, String group, String logo, String tvgId,
+                   Map<String, String> headers, boolean drm, String drmType, String drmLicense,
+                   String hlsKey) {
         this.drm = drm;
         this.drmType = drmType;
         this.drmLicense = drmLicense;
+        this.hlsKey = hlsKey;
         this.name = name;
         this.url = url;
         this.group = pool(group);
@@ -90,8 +101,48 @@ public final class Channel {
     }
 
     /**
-     * Licence-server address the provider gave for this stream, or null. Anything else in the
-     * licence field (such as a raw key) is ignored: only a real licence server is used.
+     * Content key written straight into the playlist ({@code "kid:key"} or {@code "key"} in
+     * {@code #KODIPROP:inputstream.adaptive.license_key=…}, or ClearKey JSON), or null. Such
+     * channels play through ClearKey without a licence server — see {@link InlineClearKeyCallback}.
+     */
+    public InlineKey inlineKey() {
+        if (!inlineKeyDone) {
+            inlineKey = InlineKey.parse(drmLicense);
+            inlineKeyDone = true;
+        }
+        return inlineKey;
+    }
+
+    /**
+     * Copies key material from another playlist's copy of the same stream. Lists that strip the
+     * key lines still link the same channels as lists that keep them (see {@link Dedupe#shareKeys}).
+     */
+    public void adoptKeysFrom(Channel other) {
+        if (other != null) adoptKeys(other.drmType, other.drmLicense, other.hlsKey);
+    }
+
+    /** Adopts licence/key material the channel doesn't have yet (as from a companion file). */
+    public void adoptKeys(String drmType, String drmLicense, String hlsKey) {
+        boolean changed = false;
+        if (this.drmLicense == null && drmLicense != null) {
+            this.drmLicense = drmLicense;
+            this.drmType = drmType;
+            this.drm = true;
+            changed = true;
+        }
+        if (this.hlsKey == null && hlsKey != null) {
+            this.hlsKey = hlsKey;
+            changed = true;
+        }
+        if (changed) {
+            inlineKey = null;
+            inlineKeyDone = false;
+        }
+    }
+
+    /**
+     * Licence-server address the provider gave for this stream, or null. Keys written straight into
+     * a playlist (instead of a licence server) are used through {@link #inlineKey()}.
      */
     public String licenseServer() {
         if (drmLicense == null) return null;

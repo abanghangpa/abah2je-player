@@ -20,7 +20,6 @@ public class App extends Application {
     public void onCreate() {
         super.onCreate();
         AppLog.init(this);
-        ChannelLoader.deleteOldKeyFile(this); // older versions kept keys taken from other lists
         final Thread.UncaughtExceptionHandler original = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
             try {

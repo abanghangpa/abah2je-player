@@ -20,7 +20,7 @@ import java.util.Map;
 public final class ChannelCache {
 
     // v5: extra column for the channel list's #EXT-X-KEY; older caches lack it and are re-fetched
-    private static final String HEADER = "#ZAA-CACHE-6";
+    private static final String HEADER = "#ZAA-CACHE-5";
 
     private ChannelCache() {}
 
@@ -40,7 +40,7 @@ public final class ChannelCache {
                 w.write(c.drm ? "1" : "0"); w.write('\t');
                 w.write(clean(c.drmType)); w.write('\t');
                 w.write(clean(c.drmLicense)); w.write('\t');
-                w.write(""); w.write('\t'); // was a key column; kept empty so the layout stays the same
+                w.write(clean(c.hlsKey)); w.write('\t');
                 w.write(c.chno > 0 ? String.valueOf(c.chno) : "");
                 w.write('\n');
             }
@@ -64,7 +64,8 @@ public final class ChannelCache {
                 if (f.length < 6) continue;
                 out.add(new Channel(f[0], f[1], f[2], nul(f[3]), nul(f[4]), decodeHeaders(f[5]),
                         f.length > 6 && "1".equals(f[6]),
-                        f.length > 7 ? nul(f[7]) : null, f.length > 8 ? nul(f[8]) : null));
+                        f.length > 7 ? nul(f[7]) : null, f.length > 8 ? nul(f[8]) : null,
+                        f.length > 9 ? nul(f[9]) : null));
                 if (f.length > 10 && !f[10].isEmpty()) {
                     try {
                         out.get(out.size() - 1).chno = Integer.parseInt(f[10]);
