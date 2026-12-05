@@ -3,7 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!-- The YouTube engine needs Android 7+; the app still installs on Android 5+ and only uses it there -->
-    <uses-sdk tools:overrideLibrary="com.liskovsoft.youtubeapi, com.liskovsoft.mediaserviceinterfaces, com.liskovsoft.sharedutils, com.eclipsesource.v8, com.newtube.sabr, org.chromium.net, org.chromium.net.impl" />
+    <uses-sdk tools:overrideLibrary="com.liskovsoft.youtubeapi, com.liskovsoft.mediaserviceinterfaces, com.liskovsoft.sharedutils, com.eclipsesource.v8, com.newtube.sabr, org.chromium.net, org.chromium.net.impl, org.chromium.net.cronet_embedded" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
