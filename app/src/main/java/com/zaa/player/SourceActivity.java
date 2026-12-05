@@ -474,7 +474,7 @@ public class SourceActivity extends Activity {
         final Button tick = new Button(this), untick = new Button(this), folders = new Button(this);
         tick.setText("Tick all");
         untick.setText("Clear");
-        folders.setText("Folders…");
+        folders.setText("By folder…");
         for (Button b : new Button[]{tick, untick, folders}) {
             b.setAllCaps(false);
             b.setSingleLine(true);
@@ -589,9 +589,9 @@ public class SourceActivity extends Activity {
             all[k] = was[k] = picked == idx.size();
         }
         new AlertDialog.Builder(this)
-                .setTitle("Tick whole folders")
+                .setTitle("Choose folders: each one you tick adds all its files")
                 .setMultiChoiceItems(labels, all, (d, which, isChecked) -> all[which] = isChecked)
-                .setPositiveButton("Apply", (d, w) -> {
+                .setPositiveButton("Done", (d, w) -> {
                     for (int k = 0; k < folderKeys.size(); k++) {
                         if (all[k] == was[k]) continue; // untouched folders keep their own picks
                         for (int i : byFolder.get(folderKeys.get(k))) checked[i] = all[k];
