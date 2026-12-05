@@ -61,15 +61,6 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: gradle :app:assembleRelease --stacktrace
 
-      - name: TEMP list libraries needing newer Android than 5
-        if: always()
-        run: |
-          for m in $(find ~/.gradle/caches -path '*transformed*' -name AndroidManifest.xml 2>/dev/null); do
-            v=$(grep -o 'minSdkVersion="[0-9]*"' "$m" | head -1 | grep -o '[0-9]*')
-            p=$(grep -o 'package="[^"]*"' "$m" | head -1 | cut -d'"' -f2)
-            [ -n "$v" ] && [ "$v" -gt 21 ] && echo "NEEDS $v $p $(echo $m | sed 's#.*/transformed/##; s#/AndroidManifest.xml##')"
-          done | sort -u
-
       - name: Remove signing key
         if: always()
         run: rm -f app/release.keystore

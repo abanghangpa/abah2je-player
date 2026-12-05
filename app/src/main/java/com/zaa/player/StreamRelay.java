@@ -240,7 +240,7 @@ final class StreamRelay {
             int n = 0, r;
             while (n < peek.length && (r = body.read(peek, n, peek.length - n)) > 0) n += r;
             body.reset();
-            String start = new String(peek, 0, n, StandardCharsets.ISO_8859_1).replace("﻿", "").replace("ï»¿", "");
+            String start = new String(peek, 0, n, StandardCharsets.ISO_8859_1).replace("\uFEFF", "").replace("ï»¿", "");
             boolean hls = start.startsWith("#EXTM3U");
             boolean mpd = !hls && (lowerType.contains("dash") || lowerUrl.contains(".mpd"))
                     && (start.startsWith("<?xml") || start.startsWith("<MPD"));
