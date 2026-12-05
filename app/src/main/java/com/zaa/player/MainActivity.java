@@ -481,6 +481,7 @@ public class MainActivity extends Activity {
             star.setColorFilter(fav ? getResources().getColor(R.color.star) : 0xFF5B6573);
             star.setContentDescription(fav ? "Remove from favourites" : "Add to favourites");
             star.setOnClickListener(v -> toggleFavourite(pos));
+            star.setClickable(true);
         } else {
             star.setOnClickListener(null);
             star.setClickable(false);
