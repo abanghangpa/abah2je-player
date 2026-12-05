@@ -20,6 +20,7 @@ import java.util.regex.Pattern;
  * ({@link Channel#inlineKey()}) — no licence server, no network: the "licence" is simply the
  * keys in the ClearKey JSON format the platform MediaDrm expects.
  */
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class) // uses Media3 APIs marked unstable on purpose
 final class InlineClearKeyCallback implements MediaDrmCallback {
 
     private static final Uri INLINE = Uri.parse("inline://clearkey");
