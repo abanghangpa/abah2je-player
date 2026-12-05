@@ -1184,6 +1184,35 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    /** Parent picks the daily watching limit (already past the PIN). */
+    private void showScreenTimeLimits() {
+        final int current = ScreenTime.limitMinutes(this);
+        final int[] choices = ScreenTime.CHOICES;
+        String[] items = new String[choices.length];
+        int checked = 0;
+        for (int i = 0; i < choices.length; i++) {
+            items[i] = choices[i] == 0 ? "Off (no limit)" : ScreenTime.label(choices[i]) + " a day";
+            if (choices[i] == current) checked = i;
+        }
+        String used = "Watched today: " + ScreenTime.formatMs(ScreenTime.usedMs(this));
+        long left = ScreenTime.remainingMs(this);
+        if (current > 0) used += left == Long.MAX_VALUE ? " · no limit for the rest of today"
+                : " · left: " + ScreenTime.formatMs(left);
+        new AlertDialog.Builder(this)
+                .setTitle("Screen time limit · " + used)
+                .setSingleChoiceItems(items, checked, (d, which) -> {
+                    ScreenTime.setLimitMinutes(this, choices[which]);
+                    AppLog.i("screentime", "limit set to " + ScreenTime.label(choices[which]));
+                    Toast.makeText(this, choices[which] == 0 ? "Screen time limit off"
+                            : "Limit: " + ScreenTime.label(choices[which]) + " of watching a day. "
+                            + "When it's used up, the player locks until you enter the PIN.",
+                            Toast.LENGTH_LONG).show();
+                    d.dismiss();
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
     private void showPinSettings() {
         boolean hasPin = Store.pinHash(this) != null;
         String[] items = hasPin
@@ -1616,7 +1645,8 @@ public class MainActivity extends Activity {
                 "📲 Share setup (phone ↔ TV, backup)…",
                 (pip ? "✓ " : "✗ ") + "Picture-in-picture on phone (keep watching in a small window)",
                 (drm ? "✓ " : "✗ ") + "🔒 Block DRM-protected channels (off: always try to play)",
-                "📝 Logs (see / share what happened)…"};
+                "📝 Logs (see / share what happened)…",
+                "⏱ Screen time limit for kids: " + ScreenTime.label(ScreenTime.limitMinutes(this)) + "…"};
         new AlertDialog.Builder(this)
                 .setTitle("Settings")
                 .setItems(items, (d, which) -> {
@@ -1664,6 +1694,19 @@ public class MainActivity extends Activity {
                         }
                         case 15:
                             showLogs(false);
+                            return;
+                        case 16:
+                            if (Store.pinHash(this) == null) {
+                                new AlertDialog.Builder(this)
+                                        .setTitle("Screen time limit")
+                                        .setMessage("First choose a parent PIN, so the limit can't be changed "
+                                                + "or skipped without you.")
+                                        .setPositiveButton("Choose PIN", (d2, w2) -> setNewPin(this::showScreenTimeLimits))
+                                        .setNegativeButton("Cancel", null)
+                                        .show();
+                            } else {
+                                askPin(this::showScreenTimeLimits);
+                            }
                             return;
                         default: {
                             final android.content.Context app = getApplicationContext();
