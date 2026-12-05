@@ -47,7 +47,7 @@ public final class M3uParser {
         String line;
         while ((line = br.readLine()) != null) {
             if (first) {
-                if (line.startsWith("﻿")) line = line.substring(1);
+                if (line.startsWith("\uFEFF")) line = line.substring(1); // byte-order mark
                 first = false;
             }
             line = line.trim();

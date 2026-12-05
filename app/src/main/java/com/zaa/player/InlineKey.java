@@ -1,7 +1,5 @@
 package com.zaa.player;
 
-import android.util.Base64;
-
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -82,8 +80,51 @@ public final class InlineKey {
         return new InlineKey(new byte[][]{id}, new byte[][]{k});
     }
 
-    /** ClearKey JSON licence, as written by Kodi-style playlists. Spaces anywhere are fine. */
+    /**
+     * ClearKey JSON licence, as written by Kodi-style playlists: the standard
+     * {@code {"keys":[{"kid":…,"k":…}]}}, a single {@code {"kid":…,"k":…}}, or the short
+     * {@code {"<kid>":"<key>"}} map. Read with a real JSON parser; playlists with broken JSON
+     * (single quotes, trailing commas) fall back to a lenient scan.
+     */
     private static InlineKey parseJson(String s) {
+        List<byte[]> kids = new ArrayList<>(), keys = new ArrayList<>();
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(s);
+            org.json.JSONArray arr = o.optJSONArray("keys");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    org.json.JSONObject e = arr.optJSONObject(i);
+                    if (e != null) addPair(kids, keys, e.optString("kid", null), e.optString("k", null));
+                }
+            } else if (o.has("k")) {
+                addPair(kids, keys, o.optString("kid", null), o.optString("k", null));
+            } else {
+                java.util.Iterator<String> it = o.keys();
+                while (it.hasNext()) {
+                    String id = it.next();
+                    Object v = o.opt(id);
+                    if (v instanceof String && decode(id, true) != null) addPair(kids, keys, id, (String) v);
+                }
+            }
+            if (!keys.isEmpty()) return new InlineKey(kids.toArray(new byte[0][]), keys.toArray(new byte[0][]));
+        } catch (org.json.JSONException ignored) {
+            // not valid JSON: try the lenient scan below
+        }
+        return parseJsonLenient(s);
+    }
+
+    private static void addPair(List<byte[]> kids, List<byte[]> keys, String kid, String key) {
+        if (key == null) return;
+        byte[] k = decode(key, false);
+        if (k == null) return;
+        byte[] id = kid == null ? null : decode(kid, true);
+        if (kid != null && id == null) return;
+        kids.add(id);
+        keys.add(k);
+    }
+
+    /** Old pattern scan for JSON-ish text that a strict parser rejects. */
+    private static InlineKey parseJsonLenient(String s) {
         List<byte[]> kids = new ArrayList<>(), keys = new ArrayList<>();
         Matcher objs = KEY_OBJ.matcher(s);
         while (objs.find()) {
@@ -116,7 +157,8 @@ public final class InlineKey {
         return (b.length == 16 || b.length == 32) ? b : null;
     }
 
-    private static byte[] hex(String s) {
+    /** Hex text to bytes (even length, hex digits only; checked by callers). Shared with StreamKeys. */
+    static byte[] hex(String s) {
         byte[] b = new byte[s.length() / 2];
         for (int i = 0; i < b.length; i++) {
             b[i] = (byte) ((Character.digit(s.charAt(2 * i), 16) << 4)
@@ -125,21 +167,57 @@ public final class InlineKey {
         return b;
     }
 
-    /** Accepts padded/unpadded standard base64 and base64url. */
+    private static final String B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+    /**
+     * Accepts padded/unpadded standard base64 and base64url (whitespace ignored). Plain Java, so it
+     * works the same on the device and in unit tests. Returns null for anything that isn't base64.
+     */
     static byte[] b64urlDecode(String s) {
-        String std = s.replace('-', '+').replace('_', '/');
-        StringBuilder padded = new StringBuilder(std);
-        while (padded.length() % 4 != 0) padded.append('=');
-        try {
-            byte[] b = Base64.decode(padded.toString(), Base64.DEFAULT);
-            return b.length == 0 ? null : b;
-        } catch (IllegalArgumentException e) {
-            return null;
+        if (s == null) return null;
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        int buf = 0, bits = 0;
+        boolean padding = false;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (Character.isWhitespace(ch)) continue;
+            if (ch == '=') {
+                padding = true;
+                continue;
+            }
+            if (padding) return null; // data after padding
+            if (ch == '-') ch = '+';
+            else if (ch == '_') ch = '/';
+            int v = B64.indexOf(ch);
+            if (v < 0) return null;
+            buf = (buf << 6) | v;
+            bits += 6;
+            if (bits >= 8) {
+                bits -= 8;
+                out.write((buf >> bits) & 0xFF);
+            }
         }
+        if (bits >= 6) return null; // a lone leftover character can't be valid
+        byte[] b = out.toByteArray();
+        return b.length == 0 ? null : b;
     }
 
     /** Unpadded base64url, the spelling the ClearKey JSON format uses. */
     static String b64url(byte[] b) {
-        return Base64.encodeToString(b, Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+        StringBuilder sb = new StringBuilder();
+        int i = 0;
+        for (; i + 2 < b.length; i += 3) {
+            int n = ((b[i] & 0xFF) << 16) | ((b[i + 1] & 0xFF) << 8) | (b[i + 2] & 0xFF);
+            sb.append(B64.charAt((n >> 18) & 63)).append(B64.charAt((n >> 12) & 63))
+                    .append(B64.charAt((n >> 6) & 63)).append(B64.charAt(n & 63));
+        }
+        if (b.length - i == 1) {
+            int n = (b[i] & 0xFF) << 16;
+            sb.append(B64.charAt((n >> 18) & 63)).append(B64.charAt((n >> 12) & 63));
+        } else if (b.length - i == 2) {
+            int n = ((b[i] & 0xFF) << 16) | ((b[i + 1] & 0xFF) << 8);
+            sb.append(B64.charAt((n >> 18) & 63)).append(B64.charAt((n >> 12) & 63)).append(B64.charAt((n >> 6) & 63));
+        }
+        return sb.toString().replace('+', '-').replace('/', '_');
     }
 }

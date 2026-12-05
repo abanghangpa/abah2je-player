@@ -20,6 +20,7 @@ import java.util.regex.Pattern;
  * ({@link Channel#inlineKey()}) — no licence server, no network: the "licence" is simply the
  * keys in the ClearKey JSON format the platform MediaDrm expects.
  */
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class) // uses Media3 APIs marked unstable on purpose
 final class InlineClearKeyCallback implements MediaDrmCallback {
 
     private static final Uri INLINE = Uri.parse("inline://clearkey");
@@ -66,8 +67,21 @@ final class InlineClearKeyCallback implements MediaDrmCallback {
                 Collections.emptyMap(), 0L, cause != null ? cause : new Exception(message));
     }
 
+    /** Key ids MediaDrm asks for: {@code {"kids":["…"],"type":"temporary"}}. */
     private static List<byte[]> parseKids(String request) {
         List<byte[]> out = new ArrayList<>();
+        try {
+            org.json.JSONArray arr = new org.json.JSONObject(request).optJSONArray("kids");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    byte[] b = InlineKey.b64urlDecode(arr.optString(i, null));
+                    if (b != null && b.length == 16) out.add(b);
+                }
+                return out;
+            }
+        } catch (org.json.JSONException ignored) {
+            // fall back to the pattern scan below
+        }
         Matcher m = KIDS_ARRAY.matcher(request);
         if (m.find()) {
             Matcher q = QUOTED.matcher(m.group(1));

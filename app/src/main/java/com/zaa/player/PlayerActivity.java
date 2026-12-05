@@ -72,6 +72,7 @@ import java.util.concurrent.Executors;
  * Remote: ▲/▼ = channel, OK = info (OK again = pause), ◀/▶ = rewind/forward (or menu/aspect when the
  *         channel can't rewind), MENU = player menu, CC = captions.
  */
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class) // uses Media3 APIs marked unstable on purpose
 public class PlayerActivity extends Activity {
 
     private static final int MAX_RETRIES = 3;
