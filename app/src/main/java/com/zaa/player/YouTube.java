@@ -108,9 +108,10 @@ public final class YouTube {
                 AppLog.i("youtube", "engine answered in " + (System.currentTimeMillis() - t0) + " ms"
                         + (r.live ? " (live)" : ""));
                 return r;
-            } catch (Exception e) {
-                engineFailure = e;
-                AppLog.w("youtube", "engine couldn't play " + id + " (" + e.getMessage() + "); trying NewPipe");
+            } catch (Throwable e) { // also a missing library method (Error): never crash, use the backup
+                engineFailure = e instanceof Exception ? (Exception) e : new Exception(e);
+                AppLog.w("youtube", "engine couldn't play " + id + " (" + e.getClass().getSimpleName() + ": "
+                        + e.getMessage() + "); trying NewPipe");
             }
         }
         try {

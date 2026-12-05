@@ -59,6 +59,10 @@ configurations.all {
     // Media3 stays at 1.5.1 everywhere: newer versions need Android 6+, and live TV supports Android 5
     resolutionStrategy.eachDependency {
         if (requested.group == "androidx.media3") useVersion("1.5.1")
+        // the engine asks for androidx libraries that now need Android 6; these still support 5
+        if (requested.group == "androidx.core" && (requested.name == "core" || requested.name == "core-ktx")) {
+            useVersion("1.15.0")
+        }
     }
 }
 
