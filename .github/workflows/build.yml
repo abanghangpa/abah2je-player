@@ -70,9 +70,10 @@ jobs:
           name: abah2jer-apk
           path: abah2jer-*.apk
 
-      # only changes that land on main become a release; pull requests just get a test build
+      # Releases happen only when asked: Actions > Build APK > Run workflow (on main).
+      # Pushes and pull requests just build, test and lint.
       - uses: softprops/action-gh-release@v2
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: abah2jer 1.0.${{ github.run_number }}
