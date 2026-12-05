@@ -135,8 +135,8 @@ public class MainActivity extends Activity {
     private final java.util.concurrent.atomic.AtomicBoolean normalLaneBusy = new java.util.concurrent.atomic.AtomicBoolean();
 
     // ----- background sweep: checks every channel once, keeps "online" results -----
-    private static final int SWEEP_WORKERS = 4;
-    private static final long SWEEP_MIN_MS_PER_CHECK = 800;   // 4 workers -> at most 5 checks/second
+    private static final int SWEEP_WORKERS = 6;
+    private static final long SWEEP_MIN_MS_PER_CHECK = 600;   // 6 workers -> at most 10 checks/second
     private final ExecutorService sweepExec = Executors.newFixedThreadPool(SWEEP_WORKERS + 1);
     private final java.util.concurrent.atomic.AtomicBoolean sweeping = new java.util.concurrent.atomic.AtomicBoolean();
     private final java.util.concurrent.LinkedBlockingDeque<Channel> sweepQueue = new java.util.concurrent.LinkedBlockingDeque<>();
@@ -152,6 +152,7 @@ public class MainActivity extends Activity {
     private View chipScroll, continueBox, headerLogo, clock;
     private TextView screenChip;
     private TextView playLink;
+    private View playLinkRow;
     private final Map<String, View[]> navItems = new LinkedHashMap<>();
     /** Channel numbers that don't change with sorting: the playlist's own number, else its position there. */
     private Map<Channel, Integer> chNumber = new java.util.IdentityHashMap<>();
@@ -190,11 +191,18 @@ public class MainActivity extends Activity {
         clock = findViewById(R.id.clock);
         screenChip = findViewById(R.id.screenChip);
         playLink = findViewById(R.id.playLink);
-        playLink.setOnClickListener(v -> playPastedLink(search.getText().toString()));
+        playLinkRow = findViewById(R.id.playLinkRow);
+        playLink.setOnClickListener(v -> {
+            String t = search.getText().toString().trim();
+            if (isPlaylistPaste(t)) addPastedPlaylist(t);
+            else playPastedLink(t);
+        });
+        findViewById(R.id.saveLink).setOnClickListener(v -> saveLinkDialog(search.getText().toString().trim()));
         search.setOnEditorActionListener((v, actionId, ev) -> {
-            String t = search.getText().toString();
+            String t = search.getText().toString().trim();
             if (!looksLikeLink(t)) return false;
-            playPastedLink(t);
+            if (isPlaylistPaste(t)) addPastedPlaylist(t);
+            else playPastedLink(t);
             return true;
         });
         buildBars();
@@ -238,6 +246,14 @@ public class MainActivity extends Activity {
             @Override
             public void onNothingSelected(AdapterView<?> p) {}
         });
+        // swipe a playlist or GitHub list left/right to delete it (other groups: hide)
+        SwipeRows.attach(groupList, pos -> pos >= 0 && pos < groupKeys.size() && isUserRow(groupKeys.get(pos)),
+                pos -> {
+                    if (pos >= groupKeys.size()) return;
+                    String k = groupKeys.get(pos);
+                    if (canDelete(k)) guardedDelete(k);
+                    else offerHide(k);
+                });
         groupList.setOnItemLongClickListener((p, v, pos, id) -> {
             if (pos >= 0 && pos < groupKeys.size()) showRowMenu(groupKeys.get(pos));
             return true;
@@ -260,7 +276,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        findViewById(R.id.refresh).setOnClickListener(v -> refreshSelected());
+        findViewById(R.id.refresh).setOnClickListener(v -> askRefreshSelected());
         findViewById(R.id.sources).setOnClickListener(v -> showPlaylists());
         sourceTitle.setOnClickListener(v -> showPlaylists());
         sortAz = Store.sortAz(this);
@@ -325,6 +341,7 @@ public class MainActivity extends Activity {
         handler.postDelayed(periodicCheck, 1500);
         startSweep();
         updateScreenChip();
+        if (LinkSaver.takeChanged()) reloadEverything(); // a link was saved from the player
         // the player saves a still as it closes; pick it up once it's written
         handler.removeCallbacks(refreshContinue);
         handler.postDelayed(refreshContinue, 700);
@@ -770,13 +787,91 @@ public class MainActivity extends Activity {
         if (playLink == null) return;
         String t = search.getText().toString().trim();
         if (!looksLikeLink(t)) {
-            playLink.setVisibility(View.GONE);
+            playLinkRow.setVisibility(View.GONE);
             return;
         }
-        playLink.setText(YouTube.isYouTube(withScheme(t)) ? "▶  Play this YouTube link" : "▶  Play this link");
+        boolean list = isPlaylistPaste(t);
+        playLink.setText(list ? (RepoLists.isRepoPage(withScheme(t)) ? "＋  Add this GitHub repo as a playlist"
+                : "＋  Add this as a playlist")
+                : YouTube.isYouTube(withScheme(t)) ? "▶  Play this YouTube link" : "▶  Play this link");
+        findViewById(R.id.saveLink).setVisibility(list ? View.GONE : View.VISIBLE);
         playLink.setActivated(true);
         playLink.setTextColor(getResources().getColor(R.color.on_accent));
-        playLink.setVisibility(View.VISIBLE);
+        playLinkRow.setVisibility(View.VISIBLE);
+    }
+
+    /** Saves a pasted link to a playlist (YouTube folder or Saved links), optionally as a favourite. */
+    private void saveLinkDialog(String text) {
+        if (!looksLikeLink(text)) return;
+        final String link = withScheme(text);
+        final boolean yt = YouTube.isYouTube(link.split("\\|")[0]);
+        final EditText nameBox = new EditText(this);
+        String host = "Link";
+        try {
+            String h = android.net.Uri.parse(link.split("\\|")[0]).getHost();
+            if (h != null && !h.isEmpty()) host = h;
+        } catch (Exception ignored) {
+        }
+        nameBox.setText(host);
+        nameBox.setSelectAllOnFocus(true);
+        nameBox.setSingleLine(true);
+        nameBox.setHint("Name for this channel");
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle("Save this link")
+                .setMessage(yt ? "It goes into your YouTube playlist, named after its channel."
+                        : "It goes into your Saved links playlist.")
+                .setPositiveButton("Save", (d, w) -> doSaveLink(link, yt ? null : nameBox.getText().toString(), false))
+                .setNeutralButton("Save + ★ Favourite",
+                        (d, w) -> doSaveLink(link, yt ? null : nameBox.getText().toString(), true))
+                .setNegativeButton("Cancel", null);
+        if (!yt) {
+            android.widget.FrameLayout box = new android.widget.FrameLayout(this);
+            box.setPadding(dp(20), dp(8), dp(20), 0);
+            box.addView(nameBox);
+            b.setView(box);
+        }
+        b.show();
+    }
+
+    private void doSaveLink(String link, String name, boolean favourite) {
+        String where = LinkSaver.save(this, link, name, favourite);
+        LinkSaver.takeChanged(); // reloading here and now
+        search.setText("");
+        hideKeyboard();
+        Toast.makeText(this, "Saved to " + where + (favourite ? " and favourites" : ""), Toast.LENGTH_SHORT).show();
+        reloadEverything();
+    }
+
+    /** A link saved "with favourite" gets its star once its playlist has loaded and the row has its name. */
+    private void applyPendingFavourite() {
+        String url = Store.pendingFavourite(this);
+        if (url == null) return;
+        for (Channel c : lib.all) {
+            if (c.key != null && url.equals(c.url)) {
+                if (!favs.contains(c.key)) {
+                    Store.toggleFavourite(this, c.key);
+                    favs = Store.favourites(this);
+                    favCount++;
+                }
+                Store.setPendingFavourite(this, null);
+                AppLog.i("link", "favourite added: " + c.name);
+                return;
+            }
+        }
+    }
+
+    /** A GitHub repo page or a playlist file: added as a playlist, not played as a stream. */
+    private static boolean isPlaylistPaste(String t) {
+        String u = withScheme(t);
+        return !YouTube.isYouTube(u) && (RepoLists.isRepoPage(u) || RepoLists.isPlaylistLink(u));
+    }
+
+    private void addPastedPlaylist(String t) {
+        hideKeyboard();
+        Intent i = new Intent(this, SourceActivity.class);
+        i.putExtra(SourceActivity.EXTRA_LINK, withScheme(t));
+        search.setText("");
+        startActivityForResult(i, REQ_SOURCE);
     }
 
     private static String withScheme(String t) {
@@ -891,12 +986,37 @@ public class MainActivity extends Activity {
             if (background) status.setText("Updating " + nameOf(s) + "…");
             else if (refresh || !hadCache) status.setText("Downloading " + nameOf(s) + "…");
             else status.setText("Loading " + nameOf(s) + "…");
+            final String verb = background ? "Updating " : refresh || !hadCache ? "Downloading " : "Loading ";
+            final boolean showPartial = !hadCache && !background && !channelsBySource.containsKey(s.id);
+            final long[] lastShown = {0};
+            final ChannelLoader.Listener listener = new ChannelLoader.Listener() {
+                @Override
+                public void progress(String text) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastShown[0] < 250 && !text.startsWith("0 /")) return; // keep the screen calm
+                    lastShown[0] = now;
+                    runOnUiThread(() -> {
+                        if (isFinishing() || token != loadToken) return;
+                        status.setText(verb + nameOf(s) + ": " + text);
+                    });
+                }
+
+                @Override
+                public void partial(List<Channel> soFar) {
+                    if (!showPartial) return; // a refresh keeps showing the old channels until it's done
+                    runOnUiThread(() -> {
+                        if (isFinishing() || token != loadToken || building) return;
+                        channelsBySource.put(s.id, soFar);
+                        rebuildGroups(); // you can start watching while the rest download
+                    });
+                }
+            };
             exec.execute(() -> {
                 List<Channel> list = null;
                 Throwable err = null;
                 long t0 = System.currentTimeMillis();
                 try {
-                    list = ChannelLoader.load(getApplicationContext(), s, refresh);
+                    list = ChannelLoader.load(getApplicationContext(), s, refresh, listener);
                     AppLog.i("playlist", nameOf(s) + ": " + list.size() + " channels "
                             + (refresh || !hadCache ? "downloaded" : "from saved copy") + " in "
                             + (System.currentTimeMillis() - t0) + " ms");
@@ -922,8 +1042,15 @@ public class MainActivity extends Activity {
                             channelsBySource.put(s.id, new ArrayList<>());
                         }
                     }
-                    if (notice != null) Toast.makeText(MainActivity.this, nameOf(s) + ": " + notice,
-                            Toast.LENGTH_LONG).show();
+                    if (notice != null) {
+                        Toast.makeText(MainActivity.this, nameOf(s) + ": " + notice, Toast.LENGTH_LONG).show();
+                    } else if (result != null && !hadCache && !background && result.size() <= HUGE_PLAYLIST) {
+                        Toast.makeText(MainActivity.this, String.format(Locale.US, "%s added: %,d channels",
+                                nameOf(s), result.size()), Toast.LENGTH_LONG).show();
+                    }
+                    if (result != null && !hadCache && !background && result.size() > HUGE_PLAYLIST) {
+                        adviseHugePlaylist(s, result.size());
+                    }
                     rebuildGroups();
                     if (loadingCount == 0) {
                         if (!background) maybeAutoRefresh();
@@ -949,6 +1076,70 @@ public class MainActivity extends Activity {
         loadSources(sources, false, false);
     }
 
+    /** Big playlists cost real data to download: on mobile data, ask first. */
+    private void askRefreshSelected() {
+        if (sources.isEmpty()) return;
+        String sid = sourceIdOfKey(selectedKey);
+        long kb = 0;
+        int big = 0;
+        for (Source s : sources) {
+            if (sid != null && !s.id.equals(sid)) continue;
+            if (isBig(s)) {
+                big++;
+                kb += Store.cacheFile(this, s.id).length() / 1024;
+            }
+        }
+        if (big == 0 || !isMeteredNetwork()) {
+            refreshSelected();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Refresh on mobile data?")
+                .setMessage(String.format(Locale.US, "This is a large playlist (about %,d MB). Lists that haven't "
+                        + "changed are skipped, but the first refresh can still use a lot of data.", Math.max(1, kb / 1024)))
+                .setPositiveButton("Refresh", (d, w) -> refreshSelected())
+                .setNegativeButton("Wait for Wi-Fi", null)
+                .show();
+    }
+
+    private static final int BIG_PLAYLIST = 20000;
+    private static final int HUGE_PLAYLIST = 50000;
+
+    /** Once, after adding a very large playlist: what it means for slower devices, and what to do. */
+    private void adviseHugePlaylist(Source s, int count) {
+        android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        boolean lowRam = am != null && am.isLowRamDevice();
+        long maxMb = Runtime.getRuntime().maxMemory() / (1024 * 1024);
+        AppLog.i("playlist", String.format(Locale.US, "%s: %,d channels added; app memory limit %d MB%s",
+                nameOf(s), count, maxMb, lowRam ? " (low-memory device)" : ""));
+        new AlertDialog.Builder(this)
+                .setTitle(String.format(Locale.US, "%s added: %,d channels", nameOf(s), count))
+                .setMessage((lowRam ? "This device has little memory, so a playlist this big will likely be slow."
+                        : "On TV boxes with 2 GB of memory or less, a playlist this big can make the app slow.")
+                        + "\n\nIf it feels slow, untick lists you don't need: Playlists → edit "
+                        + nameOf(s) + " → Find playlists."
+                        + (Store.hideDuplicates(this) ? "\n\nThe same channel found in several lists is shown once." : "")
+                        + "\n\nChecking which channels work runs in the background, starting with your "
+                        + "favourites and the group you open.")
+                .setPositiveButton("OK", null)
+                .show();
+    }
+
+    private boolean isBig(Source s) {
+        List<Channel> l = channelsBySource.get(s.id);
+        return l != null && l.size() > BIG_PLAYLIST;
+    }
+
+    private boolean isMeteredNetwork() {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+                    getSystemService(CONNECTIVITY_SERVICE);
+            return cm != null && cm.isActiveNetworkMetered();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private void refreshSelected() {
         if (sources.isEmpty()) return;
         String sid = sourceIdOfKey(selectedKey);
@@ -960,8 +1151,14 @@ public class MainActivity extends Activity {
     private void maybeAutoRefresh() {
         if (loadingCount > 0) return;
         List<Source> due = new ArrayList<>();
+        boolean metered = isMeteredNetwork();
         for (Source s : sources) {
-            if (channelsBySource.containsKey(s.id) && isRefreshDue(s)) due.add(s);
+            if (!channelsBySource.containsKey(s.id) || !isRefreshDue(s)) continue;
+            if (metered && isBig(s)) { // large playlists wait for Wi-Fi to update on their own
+                AppLog.i("playlist", nameOf(s) + ": update due, waiting for Wi-Fi (on mobile data)");
+                continue;
+            }
+            due.add(s);
         }
         if (!due.isEmpty()) loadSources(due, true, true);
     }
@@ -1046,7 +1243,9 @@ public class MainActivity extends Activity {
             AppLog.i("library", built.all.size() + " channels ready in " + (System.currentTimeMillis() - b0)
                     + " ms (" + built.offlineList.size() + " offline, " + built.onlineSet.size() + " online, "
                     + built.protectedSet.size() + " DRM, " + built.endedCount + " ended, "
-                    + built.hiddenCount + " hidden, " + built.lockedCount + " locked)");
+                    + built.hiddenCount + " hidden, " + built.lockedCount + " locked; memory "
+                    + (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / (1024 * 1024) + " / "
+                    + Runtime.getRuntime().maxMemory() / (1024 * 1024) + " MB)");
             runOnUiThread(() -> {
                 if (isFinishing() || token != modelToken) return;
                 building = false;
@@ -1068,6 +1267,7 @@ public class MainActivity extends Activity {
             resumeLastPending = false; // reopen the channel you watched last
             openChannel(lib.recentList, 0);
         }
+        applyPendingFavourite();
         buildGroupKeys();
         rebuildNumbers();
         rebuildContinue();
@@ -1341,6 +1541,7 @@ public class MainActivity extends Activity {
         final int gen = sweepGen.incrementAndGet(); // older workers notice and stop
         final List<Channel> everything = lib.all;
         final Set<String> favSnapshot = new HashSet<>(favs);
+        final Set<String> recentKeys = new HashSet<>(recentSnapshot);
         final android.content.Context app = getApplicationContext();
         sweepQueue.clear();
         sweepExec.execute(() -> {
@@ -1349,13 +1550,19 @@ public class MainActivity extends Activity {
                 sweeping.set(false);
                 return;
             }
-            // favourites first, then channels with a quality tag (fills the Quality folder fast), then the rest
+            // favourites first, then what you watched lately, then channels with a quality tag (fills the
+            // Quality folder fast), then the rest. Results are kept per link, so a refresh doesn't start over.
             for (Channel c : everything) if (favSnapshot.contains(c.key) && st.needsSweep(c)) sweepQueue.add(c);
             for (Channel c : everything) {
-                if (!favSnapshot.contains(c.key) && c.nameTier() != null && st.needsSweep(c)) sweepQueue.add(c);
+                if (!favSnapshot.contains(c.key) && recentKeys.contains(c.key) && st.needsSweep(c)) sweepQueue.add(c);
             }
             for (Channel c : everything) {
-                if (!favSnapshot.contains(c.key) && c.nameTier() == null && st.needsSweep(c)) sweepQueue.add(c);
+                if (favSnapshot.contains(c.key) || recentKeys.contains(c.key)) continue;
+                if (c.nameTier() != null && st.needsSweep(c)) sweepQueue.add(c);
+            }
+            for (Channel c : everything) {
+                if (favSnapshot.contains(c.key) || recentKeys.contains(c.key)) continue;
+                if (c.nameTier() == null && st.needsSweep(c)) sweepQueue.add(c);
             }
             if (sweepQueue.isEmpty() && sweepPriority.isEmpty()) {
                 sweeping.set(false);
@@ -1437,13 +1644,19 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** The rows you're looking at get checked before everything else. */
+    /** The rows you're looking at get checked before everything else, then the rest of the open group. */
     private void prioritiseVisible() {
         if (!sweeping.get() || shown.isEmpty()) return;
         int first = Math.max(0, channelList.getFirstVisiblePosition());
         int last = Math.min(shown.size(), first + 40);
         sweepPriority.clear();
         for (int i = first; i < last; i++) sweepPriority.add(shown.get(i));
+        // the open group comes next (not for the big All / A–Z views)
+        if (shown.size() <= 2000) {
+            int extra = 0;
+            for (int i = last; i < shown.size() && extra < 300; i++, extra++) sweepPriority.add(shown.get(i));
+            for (int i = 0; i < first && extra < 300; i++, extra++) sweepPriority.add(shown.get(i));
+        }
     }
 
     // =====================================================================================
@@ -1549,18 +1762,155 @@ public class MainActivity extends Activity {
         final boolean isLocked = Store.locked(this).contains(key);
         final boolean isPlaylist = key.startsWith(P_PREFIX);
         List<String> items = new ArrayList<>();
+        final List<Runnable> actions = new ArrayList<>();
         items.add("Hide \"" + name + "\"…");
+        actions.add(() -> offerHide(key));
         items.add(isLocked ? "🔓 Remove PIN lock" : "🔒 Lock with PIN");
-        if (isPlaylist) items.add("✎ Rename playlist…");
+        actions.add(() -> {
+            if (isLocked) askPin(() -> setLock(key, name, false));
+            else lockRow(key, name);
+        });
+        if (isPlaylist) {
+            items.add("✎ Rename playlist…");
+            actions.add(() -> renamePlaylist(key.substring(P_PREFIX.length())));
+        }
+        if (canDelete(key)) {
+            items.add(isPlaylist ? "🗑 Delete playlist…" : "🗑 Delete this list…");
+            actions.add(() -> guardedDelete(key));
+        }
         new AlertDialog.Builder(this)
                 .setTitle(name)
-                .setItems(items.toArray(new String[0]), (d, which) -> {
-                    if (which == 0) offerHide(key);
-                    else if (which == 2) renamePlaylist(key.substring(P_PREFIX.length()));
-                    else if (isLocked) askPin(() -> setLock(key, name, false));
-                    else lockRow(key, name);
-                })
+                .setItems(items.toArray(new String[0]), (d, which) -> actions.get(which).run())
                 .setNegativeButton("Close", null)
+                .show();
+    }
+
+    // ---------- deleting playlists and GitHub lists ----------
+
+    /** Playlist, list and group rows (not Favourites, A–Z, Quality and the like). */
+    private boolean isUserRow(String key) {
+        return key != null && (key.startsWith(P_PREFIX) || key.startsWith(F_PREFIX) || key.startsWith(G_PREFIX));
+    }
+
+    /** A playlist, or one whole list picked from a GitHub repo, can really be deleted. */
+    private boolean canDelete(String key) {
+        if (key == null) return false;
+        return key.startsWith(P_PREFIX) || repoListLabel(key) != null;
+    }
+
+    /** For a row that is one whole list of a "GitHub lists" playlist, that list's name; otherwise null. */
+    private String repoListLabel(String key) {
+        if (key == null || !(key.startsWith(F_PREFIX) || key.startsWith(G_PREFIX))) return null;
+        String sid = sourceIdOfKey(key);
+        Source s = sid == null ? null : sourcesById.get(sid);
+        if (s == null || !Source.TYPE_REPO.equals(s.type)) return null;
+        String name = key.substring(2 + sid.length() + 1);
+        if (key.startsWith(G_PREFIX) && name.contains(Library.SEP)) return null; // a group inside a list
+        // a list, or a folder of one-stream files (shown as one group named after the folder)
+        for (String[] p : s.parts) if (partIn(p, name)) return name;
+        return null;
+    }
+
+    /** Deleting something locked needs the PIN, so kids can't remove what a parent locked. */
+    private void guardedDelete(final String key) {
+        Set<String> l = Store.locked(this);
+        boolean locked = false;
+        for (String k = key; k != null && !locked; k = lib.parentOf.get(k)) locked = l.contains(k);
+        if (locked && Store.pinHash(this) != null) askPin(() -> askDelete(key));
+        else askDelete(key);
+    }
+
+    private void askDelete(final String key) {
+        if (key.startsWith(P_PREFIX)) {
+            askDeletePlaylist(key.substring(P_PREFIX.length()));
+            return;
+        }
+        final String label = repoListLabel(key);
+        if (label == null) {
+            offerHide(key); // a group inside an online list can't be removed from that file
+            return;
+        }
+        final String sid = sourceIdOfKey(key);
+        final Source s = Store.source(this, sid);
+        if (s == null) return;
+        int others = 0;
+        for (String[] p : s.parts) if (!partIn(p, label)) others++;
+        if (others == 0) { // its only list: that's the whole playlist
+            askDeletePlaylist(sid);
+            return;
+        }
+        String pl = s.name.isEmpty() ? "this playlist" : "\"" + s.name + "\"";
+        new AlertDialog.Builder(this)
+                .setTitle("Delete \"" + label + "\"?")
+                .setMessage(String.format(Locale.US, "Removes this list and its %,d channels from %s. It won't be "
+                        + "downloaded again, even when the playlist refreshes.\n\nTo add it back: Playlists → edit %s "
+                        + "→ Find playlists.", groupCount(key), pl, pl))
+                .setPositiveButton("Delete", (d, w) -> deleteRepoList(sid, label))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** Is this picked list the row being deleted (by its name, or the folder its stream files share)? */
+    private static boolean partIn(String[] p, String row) {
+        return row.equals(p[0])
+                || (p.length > 2 && isStreamFolderPart(p) && RepoLists.folderLabel(p[2]).equals(row));
+    }
+
+    /** Stream files are .m3u8 in a folder; whole lists usually aren't named after their folder. */
+    private static boolean isStreamFolderPart(String[] p) {
+        return p[2].toLowerCase(Locale.ROOT).endsWith(".m3u8") && !RepoLists.label(p[2]).equals(RepoLists.folderLabel(p[2]));
+    }
+
+    private void deleteRepoList(String sid, String label) {
+        Source s = Store.source(this, sid);
+        if (s == null) return;
+        List<String[]> keep = new ArrayList<>();
+        for (String[] p : s.parts) if (!partIn(p, label)) keep.add(p);
+        s.parts = keep;
+        Store.saveSource(this, s);
+        setSources(Store.sources(this));
+        final String inside = label + Library.SEP;
+        List<Channel> old = channelsBySource.get(sid);
+        if (old != null) { // drop its channels now, no need to download the rest again
+            final List<Channel> left = new ArrayList<>();
+            for (Channel c : old) {
+                if (c.group == null || !(c.group.equals(label) || c.group.startsWith(inside))) left.add(c);
+            }
+            channelsBySource.put(sid, left);
+            final File cache = Store.cacheFile(this, sid);
+            modelExec.execute(() -> {
+                try {
+                    ChannelCache.write(cache, left);
+                } catch (java.io.IOException ignored) {
+                }
+            });
+        }
+        String g = G_PREFIX + sid + "|";
+        if (selectedKey != null && (selectedKey.equals(F_PREFIX + sid + "|" + label)
+                || selectedKey.equals(g + label) || selectedKey.startsWith(g + inside))) {
+            selectedKey = KEY_ALL;
+        }
+        rebuildGroups();
+        Toast.makeText(this, "Deleted: " + label, Toast.LENGTH_SHORT).show();
+    }
+
+    private void askDeletePlaylist(final String sid) {
+        final Source s = Store.source(this, sid);
+        if (s == null) return;
+        final String name = s.name.isEmpty() ? "this playlist" : s.name;
+        List<Channel> l = channelsBySource.get(sid);
+        new AlertDialog.Builder(this)
+                .setTitle("Delete playlist \"" + name + "\"?")
+                .setMessage((l != null ? String.format(Locale.US, "Its %,d channels", l.size()) : "Its channels")
+                        + ", and its favourites, hidden and locked rows, are removed from the app.\n\n"
+                        + "You can add it again later with its link.")
+                .setPositiveButton("Delete", (d, w) -> {
+                    Store.deleteSource(this, sid);
+                    if (selectedKey != null && sid.equals(sourceIdOfKey(selectedKey))) selectedKey = KEY_ALL;
+                    reloadEverything();
+                    Toast.makeText(this, "Deleted: " + name, Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
                 .show();
     }
 
@@ -2156,7 +2506,7 @@ public class MainActivity extends Activity {
         items[list.size()] = "+ Add playlist";
         items[list.size() + 1] = "⚙ Settings";
         final AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle(list.isEmpty() ? "Playlists" : "Playlists (tap to edit, hold to rename)")
+                .setTitle(list.isEmpty() ? "Playlists" : "Playlists (tap to edit, hold to rename, swipe to delete)")
                 .setItems(items, (d, which) -> {
                     if (which == list.size()) openSourceEditor(null);
                     else if (which == list.size() + 1) showSettings();
@@ -2164,6 +2514,10 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Close", null)
                 .show();
+        SwipeRows.attach(dlg.getListView(), pos -> pos >= 0 && pos < list.size(), pos -> {
+            dlg.dismiss();
+            guardedDelete(P_PREFIX + list.get(pos).id);
+        });
         dlg.getListView().setOnItemLongClickListener((p, v, pos, id) -> {
             if (pos >= list.size()) return false;
             dlg.dismiss();

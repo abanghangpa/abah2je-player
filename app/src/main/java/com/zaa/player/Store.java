@@ -79,6 +79,21 @@ public final class Store {
         return true;
     }
 
+    /** The "Saved links" playlist, or null if nothing was saved yet. */
+    public static Source savedLinksSource(Context c) {
+        for (Source s : sources(c)) if (Source.TYPE_LINKS.equals(s.type)) return s;
+        return null;
+    }
+
+    /** A saved link to star once its playlist has loaded (its row name isn't known before that). */
+    public static void setPendingFavourite(Context c, String url) {
+        prefs(c).edit().putString("pendingFavUrl", url).apply();
+    }
+
+    public static String pendingFavourite(Context c) {
+        return prefs(c).getString("pendingFavUrl", null);
+    }
+
     /** The YouTube folder, or null if there isn't one yet. */
     public static Source youTubeSource(Context c) {
         for (Source s : sources(c)) {
@@ -93,6 +108,7 @@ public final class Store {
         for (Source s : list) if (!s.id.equals(id)) keep.add(s);
         writeSources(c, keep);
         cacheFile(c, id).delete();
+        deleteRepoDir(c, id);
         if (id.equals(prefs(c).getString(KEY_CURRENT, null))) {
             setCurrent(c, keep.isEmpty() ? null : keep.get(0).id);
         }
@@ -563,6 +579,19 @@ public final class Store {
 
     public static File cacheFile(Context c, String sourceId) {
         return new File(c.getFilesDir(), "channels_" + sourceId + ".tsv");
+    }
+
+    /** Each GitHub list's last download and its ETag, so unchanged lists aren't downloaded again. */
+    public static File repoDir(Context c, String sourceId) {
+        return new File(c.getCacheDir(), "repo_" + sourceId);
+    }
+
+    static void deleteRepoDir(Context c, String sourceId) {
+        File[] files = repoDir(c, sourceId).listFiles();
+        if (files != null) for (File f : files) //noinspection ResultOfMethodCallIgnored
+            f.delete();
+        //noinspection ResultOfMethodCallIgnored
+        repoDir(c, sourceId).delete();
     }
 
     // ---------- measured quality ----------

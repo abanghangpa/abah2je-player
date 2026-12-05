@@ -30,6 +30,15 @@ public final class ChannelLoader {
 
     private ChannelLoader() {}
 
+    /** Progress while a playlist downloads (called from worker threads). */
+    public interface Listener {
+        /** e.g. "37 / 412 lists · 52,310 channels". */
+        void progress(String text);
+
+        /** The channels downloaded so far (a GitHub-lists playlist being added for the first time). */
+        void partial(List<Channel> soFar);
+    }
+
     /** Names the app gives a playlist by itself; a YouTube folder is just called "YouTube". */
     static boolean isAutoName(String name) {
         return name == null || name.trim().isEmpty() || name.equals("My playlist") || name.equals("YouTube");
@@ -76,6 +85,10 @@ public final class ChannelLoader {
     }
 
     public static List<Channel> load(Context ctx, Source s, boolean refresh) throws Exception {
+        return load(ctx, s, refresh, null);
+    }
+
+    public static List<Channel> load(Context ctx, Source s, boolean refresh, Listener listener) throws Exception {
         File cache = Store.cacheFile(ctx, s.id);
         if (!refresh) {
             List<Channel> cached = ChannelCache.read(cache);
@@ -88,7 +101,10 @@ public final class ChannelLoader {
         if (Source.TYPE_XTREAM.equals(s.type)) {
             list = loadXtream(ctx, s);
         } else if (Source.TYPE_REPO.equals(s.type)) {
-            list = loadRepoParts(ctx, s);
+            list = loadRepoParts(ctx, s, listener);
+        } else if (Source.TYPE_LINKS.equals(s.type)) {
+            // links saved one by one: the M3U text lives in the playlist itself
+            list = M3uParser.parse(new java.io.StringReader(s.url == null ? "" : s.url));
         } else if (YouTube.isYouTubeLinks(s.url)) {
             // the YouTube folder: every link (video, live, channel or YouTube playlist), grouped by channel
             list = loadYouTube(s);
@@ -155,38 +171,134 @@ public final class ChannelLoader {
     }
 
     /** Downloads each picked list and merges them; each list's channels are grouped under its name. */
-    private static List<Channel> loadRepoParts(Context ctx, Source s) throws Exception {
+    private static List<Channel> loadRepoParts(Context ctx, Source s, final Listener listener) throws Exception {
         syncWithRepo(ctx, s);
         if (s.parts.isEmpty()) throw new IOException("No lists picked. Edit the playlist and choose some.");
-        // download up to 4 lists at once, keep their order in the result
-        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+        final File dir = Store.repoDir(ctx, s.id);
+        //noinspection ResultOfMethodCallIgnored
+        dir.mkdirs();
+        final int total = s.parts.size();
+        final java.util.concurrent.atomic.AtomicInteger done = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicInteger channels = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicInteger unchanged = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicLong bytes = new java.util.concurrent.atomic.AtomicLong();
+        final java.util.concurrent.atomic.AtomicLong lastPartial = new java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis());
+        final List<String> failed = java.util.Collections.synchronizedList(new ArrayList<>());
+        final List<Channel> soFar = java.util.Collections.synchronizedList(new ArrayList<>());
+        if (listener != null) listener.progress("0 / " + total + " lists");
+
+        // download up to 6 lists at once, keep their order in the result
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(6);
         List<java.util.concurrent.Future<List<Channel>>> jobs = new ArrayList<>();
         for (final String[] part : s.parts) {
             jobs.add(pool.submit(() -> {
-                String label = part[0];
-                List<Channel> got = new ArrayList<>();
-                try (InputStream in = Http.open(ctx, part[1], s.userAgent)) {
-                    for (Channel c : M3uParser.parse(new InputStreamReader(in, StandardCharsets.UTF_8))) {
-                        String g = M3uParser.NO_GROUP.equals(c.group) ? label : label + " · " + c.group;
-                        got.add(new Channel(c.name, c.url, g, c.logo, c.tvgId, c.headers, c.drm,
-                                c.drmType, c.drmLicense, c.hlsKey));
+                List<Channel> got = null;
+                try {
+                    String text = fetchList(dir, part[1], s.userAgent, unchanged, bytes);
+                    got = parseList(part, text);
+                } catch (Exception e) {
+                    String why = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                    failed.add(part[0]);
+                    AppLog.w("repo", "list \"" + part[0] + "\" couldn't be downloaded: " + why);
+                }
+                int d = done.incrementAndGet();
+                if (got != null) {
+                    channels.addAndGet(got.size());
+                    soFar.addAll(got);
+                }
+                if (listener != null) {
+                    listener.progress(String.format(java.util.Locale.US, "%d / %d lists · %,d channels",
+                            d, total, channels.get()));
+                    long now = System.currentTimeMillis(), last = lastPartial.get();
+                    if (now - last > 8000 && d < total && lastPartial.compareAndSet(last, now)) {
+                        List<Channel> snapshot;
+                        synchronized (soFar) {
+                            snapshot = new ArrayList<>(soFar);
+                        }
+                        listener.partial(snapshot);
                     }
                 }
                 return got;
             }));
         }
         List<Channel> out = new ArrayList<>();
-        int failed = 0;
         for (java.util.concurrent.Future<List<Channel>> f : jobs) {
             try {
-                out.addAll(f.get());
+                List<Channel> got = f.get();
+                if (got != null) out.addAll(got);
             } catch (Exception e) {
-                failed++; // one broken list shouldn't stop the others
+                // counted as failed above
             }
         }
         pool.shutdown();
-        if (out.isEmpty() && failed > 0) throw new IOException("Couldn't download the picked lists");
+        AppLog.i("repo", String.format(java.util.Locale.US, "%s: %d lists, %d unchanged since last time, "
+                + "%d failed, %,d channels, %,d KB downloaded", s.name, total, unchanged.get(), failed.size(),
+                out.size(), bytes.get() / 1024));
+        if (out.isEmpty() && !failed.isEmpty()) throw new IOException("Couldn't download the picked lists");
+        if (!failed.isEmpty()) {
+            String msg = (total - failed.size()) + " of " + total + " lists loaded · " + failed.size()
+                    + " couldn't be downloaded: " + joinShort(failed);
+            notice = notice == null ? msg : notice + " · " + msg;
+        }
         return out;
+    }
+
+    /** One GitHub list's text: skipped (read from disk) when GitHub says it hasn't changed. */
+    private static String fetchList(File dir, String url, String ua, java.util.concurrent.atomic.AtomicInteger unchanged,
+                                    java.util.concurrent.atomic.AtomicLong bytes) throws IOException {
+        String id = Integer.toHexString(url.hashCode()) + "_" + url.length();
+        File body = new File(dir, id + ".m3u"), tag = new File(dir, id + ".etag");
+        String etag = null;
+        if (body.exists() && tag.exists()) {
+            try (InputStream in = new java.io.FileInputStream(tag)) {
+                etag = new String(Http.readAll(in), StandardCharsets.UTF_8).trim();
+            } catch (IOException ignored) {
+            }
+        }
+        Http.Fetched f = Http.getIfChanged(url, ua, etag);
+        if (f.notModified) {
+            unchanged.incrementAndGet();
+            try (InputStream in = new java.io.FileInputStream(body)) {
+                return new String(Http.readAll(in), StandardCharsets.UTF_8);
+            }
+        }
+        bytes.addAndGet(f.body.length);
+        try {
+            try (java.io.OutputStream o = new java.io.FileOutputStream(body)) {
+                o.write(f.body);
+            }
+            if (f.etag != null && !f.etag.isEmpty()) {
+                try (java.io.OutputStream o = new java.io.FileOutputStream(tag)) {
+                    o.write(f.etag.getBytes(StandardCharsets.UTF_8));
+                }
+            } else {
+                //noinspection ResultOfMethodCallIgnored
+                tag.delete();
+            }
+        } catch (IOException ignored) {
+            // no room to keep a copy: it's just downloaded again next time
+        }
+        return new String(f.body, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * A list's channels, grouped under the list's name. A file that is really one HLS stream becomes
+     * one channel, grouped by its folder, so a folder of 3,000 stream files is one group, not 3,000.
+     */
+    static List<Channel> parseList(String[] part, String text) throws IOException {
+        String label = part[0], path = part.length > 2 ? part[2] : "";
+        List<Channel> got = new ArrayList<>();
+        if (RepoLists.isHlsStream(text)) {
+            got.add(new Channel(RepoLists.tidyName(label), part[1], RepoLists.folderLabel(path), null, null,
+                    java.util.Collections.<String, String>emptyMap()));
+            return got;
+        }
+        for (Channel c : M3uParser.parse(new java.io.StringReader(text))) {
+            String g = M3uParser.NO_GROUP.equals(c.group) ? label : label + Library.SEP + c.group;
+            got.add(new Channel(c.name, c.url, g, c.logo, c.tvgId, c.headers, c.drm,
+                    c.drmType, c.drmLicense, c.hlsKey));
+        }
+        return got;
     }
 
     /**
@@ -197,12 +309,17 @@ public final class ChannelLoader {
     private static void syncWithRepo(Context ctx, Source s) {
         RepoLists.Ref ref = RepoLists.parse(s.repo);
         if (ref == null) return;
+        // a scan costs GitHub lookups (60 an hour per connection); once every 12 hours is plenty
+        if (System.currentTimeMillis() - s.lastRepoScan < 12L * 3600_000L) return;
         List<String[]> found;
         try {
             found = findRepoLists(ctx, ref);
         } catch (Exception e) {
+            AppLog.w("repo", ref.display() + ": couldn't check for new lists (" + repoError(e)
+                    + "); using the picked lists as they are");
             return;
         }
+        s.lastRepoScan = System.currentTimeMillis();
         if (found.isEmpty()) return;
 
         Map<String, String[]> byPath = new HashMap<>();
@@ -252,7 +369,7 @@ public final class ChannelLoader {
         List<String> added = new ArrayList<>();
         java.util.Set<String> known = new java.util.HashSet<>(s.knownPaths);
         boolean firstScan = known.isEmpty();
-        if (!firstScan) {
+        if (!firstScan && s.autoAddNew) {
             for (String[] f : found) {
                 if (!known.contains(f[2]) && !pickedPaths.contains(f[2])) {
                     newParts.add(new String[]{f[0], f[1], f[2]});
@@ -291,21 +408,88 @@ public final class ChannelLoader {
         return b.toString();
     }
 
-    /** Lists every .m3u/.m3u8 in a GitHub repo (or one folder of it): {label, rawUrl}, sorted by label. */
-    public static List<String[]> findRepoLists(Context ctx, RepoLists.Ref ref) throws Exception {
-        String api = "https://api.github.com/repos/" + ref.owner + "/" + ref.repo;
-        String branch = ref.branch;
-        if (branch.isEmpty()) {
-            branch = new JSONObject(Http.getString(ctx, api, null)).optString("default_branch", "main");
+    /** A short, plain reason for a failed repo lookup (GitHub's hourly limit explained). */
+    public static String repoError(Exception e) {
+        if (e instanceof Http.HttpError && ((Http.HttpError) e).limited) {
+            String at = ((Http.HttpError) e).resetAt;
+            return "GitHub's free limit of 60 lookups an hour is used up on this connection"
+                    + (at.isEmpty() ? "; try again in an hour" : "; try again after " + at);
         }
+        if (e instanceof Http.HttpError && ((Http.HttpError) e).code == 403) {
+            return "GitHub refused the lookup (HTTP 403). It's usually its hourly limit; try again in an hour";
+        }
+        if (e instanceof Http.HttpError && ((Http.HttpError) e).code == 404) {
+            return "repo not found (check the link, or it may be private)";
+        }
+        return e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+    }
+
+    /**
+     * Lists every .m3u/.m3u8 in a GitHub repo (or one folder of it): {label, rawUrl, path}, sorted by label.
+     * Uses one GitHub lookup; if GitHub refuses (hourly limit), asks jsDelivr's file list instead.
+     */
+    public static List<String[]> findRepoLists(Context ctx, RepoLists.Ref ref) throws Exception {
+        try {
+            return fromGitHub(ctx, ref);
+        } catch (Http.HttpError e) {
+            if (e.code != 403 && e.code != 429) throw e;
+            AppLog.w("repo", ref.display() + ": GitHub refused (HTTP " + e.code + (e.limited ? ", hourly limit "
+                    + "used up" + (e.resetAt.isEmpty() ? "" : " until " + e.resetAt) : "") + "); trying jsDelivr");
+            try {
+                List<String[]> l = fromJsDelivr(ctx, ref);
+                AppLog.i("repo", ref.display() + ": " + l.size() + " lists found via jsDelivr");
+                return l;
+            } catch (Exception other) {
+                AppLog.w("repo", ref.display() + ": jsDelivr couldn't list it either (" + other.getMessage() + ")");
+                throw e; // report GitHub's reason, it's the useful one
+            }
+        }
+    }
+
+    private static List<String[]> fromGitHub(Context ctx, RepoLists.Ref ref) throws Exception {
+        String api = "https://api.github.com/repos/" + ref.owner + "/" + ref.repo;
+        // "HEAD" is the default branch: one lookup instead of two (raw file links accept it too)
+        String branch = ref.branch.isEmpty() ? "HEAD" : ref.branch;
         JSONObject tree = new JSONObject(Http.getString(ctx, api + "/git/trees/" + branch + "?recursive=1", null));
         JSONArray items = tree.optJSONArray("tree");
+        List<String> paths = new ArrayList<>();
+        if (items != null) {
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject it = items.getJSONObject(i);
+                if ("blob".equals(it.optString("type"))) paths.add(it.optString("path"));
+            }
+        }
+        return listsFrom(ref, branch, paths);
+    }
+
+    /** jsDelivr mirrors public GitHub repos and lists their files without GitHub's hourly limit. */
+    private static List<String[]> fromJsDelivr(Context ctx, RepoLists.Ref ref) throws Exception {
+        String[] branches = ref.branch.isEmpty() ? new String[]{"main", "master"} : new String[]{ref.branch};
+        Exception last = null;
+        for (String b : branches) {
+            try {
+                JSONObject o = new JSONObject(Http.getString(ctx, "https://data.jsdelivr.com/v1/packages/gh/"
+                        + ref.owner + "/" + ref.repo + "@" + b + "?structure=flat", null));
+                JSONArray files = o.optJSONArray("files");
+                List<String> paths = new ArrayList<>();
+                if (files != null) {
+                    for (int i = 0; i < files.length(); i++) {
+                        String name = files.getJSONObject(i).optString("name");
+                        paths.add(name.startsWith("/") ? name.substring(1) : name);
+                    }
+                }
+                return listsFrom(ref, b, paths);
+            } catch (Exception e) {
+                last = e;
+            }
+        }
+        throw last != null ? last : new IOException("no file list");
+    }
+
+    private static List<String[]> listsFrom(RepoLists.Ref ref, String branch, List<String> paths) {
         List<String[]> out = new ArrayList<>();
-        if (items == null) return out;
-        for (int i = 0; i < items.length(); i++) {
-            JSONObject it = items.getJSONObject(i);
-            String path = it.optString("path");
-            if (!"blob".equals(it.optString("type")) || !RepoLists.isPlaylist(path)) continue;
+        for (String path : paths) {
+            if (!RepoLists.isPlaylist(path)) continue;
             if (!RepoLists.inFolder(path, ref.path)) continue;
             out.add(new String[]{RepoLists.label(path), RepoLists.rawUrl(ref, branch, path), path});
         }

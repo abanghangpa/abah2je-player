@@ -75,6 +75,8 @@ public final class YouTube {
         public VideoStream video;   // video only (with audio) or muxed when audio is null
         public AudioStream audio;
         public String quality = "";
+        /** Heights this video offers (highest first), for the in-player quality picker. */
+        public List<Integer> heights = new ArrayList<>();
     }
 
     static synchronized void init() {
@@ -210,6 +212,9 @@ public final class YouTube {
             r.quality = "Live";
             return r;
         }
+        for (VideoStream v : info.getVideoOnlyStreams()) if (v.getHeight() > 0 && !r.heights.contains(v.getHeight())) r.heights.add(v.getHeight());
+        for (VideoStream v : info.getVideoStreams()) if (v.getHeight() > 0 && !r.heights.contains(v.getHeight())) r.heights.add(v.getHeight());
+        Collections.sort(r.heights, Collections.reverseOrder());
         r.video = pickVideo(info.getVideoOnlyStreams(), maxHeight);
         if (r.video != null) {
             r.audio = pickAudio(info.getAudioStreams());
