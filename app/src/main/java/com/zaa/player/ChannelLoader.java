@@ -200,12 +200,17 @@ public final class ChannelLoader {
     private static void syncWithRepo(Context ctx, Source s) {
         RepoLists.Ref ref = RepoLists.parse(s.repo);
         if (ref == null) return;
+        // a scan costs GitHub lookups (60 an hour per connection); once every 12 hours is plenty
+        if (System.currentTimeMillis() - s.lastRepoScan < 12L * 3600_000L) return;
         List<String[]> found;
         try {
             found = findRepoLists(ctx, ref);
         } catch (Exception e) {
+            AppLog.w("repo", ref.display() + ": couldn't check for new lists (" + repoError(e)
+                    + "); using the picked lists as they are");
             return;
         }
+        s.lastRepoScan = System.currentTimeMillis();
         if (found.isEmpty()) return;
 
         Map<String, String[]> byPath = new HashMap<>();
@@ -294,21 +299,88 @@ public final class ChannelLoader {
         return b.toString();
     }
 
-    /** Lists every .m3u/.m3u8 in a GitHub repo (or one folder of it): {label, rawUrl}, sorted by label. */
-    public static List<String[]> findRepoLists(Context ctx, RepoLists.Ref ref) throws Exception {
-        String api = "https://api.github.com/repos/" + ref.owner + "/" + ref.repo;
-        String branch = ref.branch;
-        if (branch.isEmpty()) {
-            branch = new JSONObject(Http.getString(ctx, api, null)).optString("default_branch", "main");
+    /** A short, plain reason for a failed repo lookup (GitHub's hourly limit explained). */
+    public static String repoError(Exception e) {
+        if (e instanceof Http.HttpError && ((Http.HttpError) e).limited) {
+            String at = ((Http.HttpError) e).resetAt;
+            return "GitHub's free limit of 60 lookups an hour is used up on this connection"
+                    + (at.isEmpty() ? "; try again in an hour" : "; try again after " + at);
         }
+        if (e instanceof Http.HttpError && ((Http.HttpError) e).code == 403) {
+            return "GitHub refused the lookup (HTTP 403). It's usually its hourly limit; try again in an hour";
+        }
+        if (e instanceof Http.HttpError && ((Http.HttpError) e).code == 404) {
+            return "repo not found (check the link, or it may be private)";
+        }
+        return e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+    }
+
+    /**
+     * Lists every .m3u/.m3u8 in a GitHub repo (or one folder of it): {label, rawUrl, path}, sorted by label.
+     * Uses one GitHub lookup; if GitHub refuses (hourly limit), asks jsDelivr's file list instead.
+     */
+    public static List<String[]> findRepoLists(Context ctx, RepoLists.Ref ref) throws Exception {
+        try {
+            return fromGitHub(ctx, ref);
+        } catch (Http.HttpError e) {
+            if (e.code != 403 && e.code != 429) throw e;
+            AppLog.w("repo", ref.display() + ": GitHub refused (HTTP " + e.code + (e.limited ? ", hourly limit "
+                    + "used up" + (e.resetAt.isEmpty() ? "" : " until " + e.resetAt) : "") + "); trying jsDelivr");
+            try {
+                List<String[]> l = fromJsDelivr(ctx, ref);
+                AppLog.i("repo", ref.display() + ": " + l.size() + " lists found via jsDelivr");
+                return l;
+            } catch (Exception other) {
+                AppLog.w("repo", ref.display() + ": jsDelivr couldn't list it either (" + other.getMessage() + ")");
+                throw e; // report GitHub's reason, it's the useful one
+            }
+        }
+    }
+
+    private static List<String[]> fromGitHub(Context ctx, RepoLists.Ref ref) throws Exception {
+        String api = "https://api.github.com/repos/" + ref.owner + "/" + ref.repo;
+        // "HEAD" is the default branch: one lookup instead of two (raw file links accept it too)
+        String branch = ref.branch.isEmpty() ? "HEAD" : ref.branch;
         JSONObject tree = new JSONObject(Http.getString(ctx, api + "/git/trees/" + branch + "?recursive=1", null));
         JSONArray items = tree.optJSONArray("tree");
+        List<String> paths = new ArrayList<>();
+        if (items != null) {
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject it = items.getJSONObject(i);
+                if ("blob".equals(it.optString("type"))) paths.add(it.optString("path"));
+            }
+        }
+        return listsFrom(ref, branch, paths);
+    }
+
+    /** jsDelivr mirrors public GitHub repos and lists their files without GitHub's hourly limit. */
+    private static List<String[]> fromJsDelivr(Context ctx, RepoLists.Ref ref) throws Exception {
+        String[] branches = ref.branch.isEmpty() ? new String[]{"main", "master"} : new String[]{ref.branch};
+        Exception last = null;
+        for (String b : branches) {
+            try {
+                JSONObject o = new JSONObject(Http.getString(ctx, "https://data.jsdelivr.com/v1/packages/gh/"
+                        + ref.owner + "/" + ref.repo + "@" + b + "?structure=flat", null));
+                JSONArray files = o.optJSONArray("files");
+                List<String> paths = new ArrayList<>();
+                if (files != null) {
+                    for (int i = 0; i < files.length(); i++) {
+                        String name = files.getJSONObject(i).optString("name");
+                        paths.add(name.startsWith("/") ? name.substring(1) : name);
+                    }
+                }
+                return listsFrom(ref, b, paths);
+            } catch (Exception e) {
+                last = e;
+            }
+        }
+        throw last != null ? last : new IOException("no file list");
+    }
+
+    private static List<String[]> listsFrom(RepoLists.Ref ref, String branch, List<String> paths) {
         List<String[]> out = new ArrayList<>();
-        if (items == null) return out;
-        for (int i = 0; i < items.length(); i++) {
-            JSONObject it = items.getJSONObject(i);
-            String path = it.optString("path");
-            if (!"blob".equals(it.optString("type")) || !RepoLists.isPlaylist(path)) continue;
+        for (String path : paths) {
+            if (!RepoLists.isPlaylist(path)) continue;
             if (!RepoLists.inFolder(path, ref.path)) continue;
             out.add(new String[]{RepoLists.label(path), RepoLists.rawUrl(ref, branch, path), path});
         }

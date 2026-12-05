@@ -225,6 +225,7 @@ public class SourceActivity extends Activity {
                 // remember everything the repo has now, so only lists added later count as new
                 source.knownPaths = new ArrayList<>();
                 for (String[] f : foundLists) source.knownPaths.add(f[2]);
+                source.lastRepoScan = System.currentTimeMillis(); // just scanned
             }
             source.url = "";
             if (source.name.isEmpty()) {
@@ -346,8 +347,10 @@ public class SourceActivity extends Activity {
                     showListPicker();
                 });
             } catch (final Exception e) {
-                runOnUiThread(() -> repoStatus.setText("Couldn't read the repo: "
-                        + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName())));
+                final String why = ChannelLoader.repoError(e);
+                AppLog.e("repo", ref.display() + ": couldn't read the repo (" + why + ")");
+                runOnUiThread(() -> repoStatus.setText("Couldn't read the repo: " + why
+                        + (pickedParts.isEmpty() ? "" : ". Your picked lists still work.")));
             }
         });
     }

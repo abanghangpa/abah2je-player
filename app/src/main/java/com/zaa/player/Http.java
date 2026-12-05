@@ -45,12 +45,40 @@ public final class Http {
                 continue;
             }
             if (code >= 400) {
+                String resetAt = null;
+                if ((code == 403 || code == 429) && "0".equals(c.getHeaderField("X-RateLimit-Remaining"))) {
+                    resetAt = resetTime(c.getHeaderField("X-RateLimit-Reset"));
+                }
                 c.disconnect();
-                throw new IOException("Server replied HTTP " + code);
+                throw new HttpError(code, resetAt);
             }
             return c.getInputStream();
         }
         throw new IOException("Too many redirects");
+    }
+
+    /** An HTTP error reply. {@code limited}: the server's lookup limit (e.g. GitHub's 60 an hour) is used up. */
+    public static final class HttpError extends IOException {
+        public final int code;
+        public final boolean limited;
+        /** When the limit resets, as a local time like "21:45", or "" if unknown. */
+        public final String resetAt;
+
+        HttpError(int code, String resetAt) {
+            super("Server replied HTTP " + code + (resetAt != null ? " (lookup limit reached)" : ""));
+            this.code = code;
+            this.limited = resetAt != null;
+            this.resetAt = resetAt != null ? resetAt : "";
+        }
+    }
+
+    private static String resetTime(String epochSeconds) {
+        try {
+            long t = Long.parseLong(epochSeconds.trim()) * 1000L;
+            return new java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(new java.util.Date(t));
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     public static String getString(Context ctx, String url, String userAgent) throws IOException {
