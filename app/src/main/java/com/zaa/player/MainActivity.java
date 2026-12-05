@@ -1065,11 +1065,16 @@ public class MainActivity extends Activity {
         final String name = lib.labelOf.get(key);
         if (name == null) return;
         final boolean isLocked = Store.locked(this).contains(key);
-        String[] items = {"Hide \"" + name + "\"…", isLocked ? "🔓 Remove PIN lock" : "🔒 Lock with PIN"};
+        final boolean isPlaylist = key.startsWith(P_PREFIX);
+        List<String> items = new ArrayList<>();
+        items.add("Hide \"" + name + "\"…");
+        items.add(isLocked ? "🔓 Remove PIN lock" : "🔒 Lock with PIN");
+        if (isPlaylist) items.add("✎ Rename playlist…");
         new AlertDialog.Builder(this)
                 .setTitle(name)
-                .setItems(items, (d, which) -> {
+                .setItems(items.toArray(new String[0]), (d, which) -> {
                     if (which == 0) offerHide(key);
+                    else if (which == 2) renamePlaylist(key.substring(P_PREFIX.length()));
                     else if (isLocked) askPin(() -> setLock(key, name, false));
                     else lockRow(key, name);
                 })
@@ -1521,8 +1526,8 @@ public class MainActivity extends Activity {
         }
         items[list.size()] = "+ Add playlist";
         items[list.size() + 1] = "⚙ Settings";
-        new AlertDialog.Builder(this)
-                .setTitle("Playlists (tap to edit)")
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle(list.isEmpty() ? "Playlists" : "Playlists (tap to edit, hold to rename)")
                 .setItems(items, (d, which) -> {
                     if (which == list.size()) openSourceEditor(null);
                     else if (which == list.size() + 1) showSettings();
@@ -1530,6 +1535,55 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Close", null)
                 .show();
+        dlg.getListView().setOnItemLongClickListener((p, v, pos, id) -> {
+            if (pos >= list.size()) return false;
+            dlg.dismiss();
+            renamePlaylist(list.get(pos).id);
+            return true;
+        });
+    }
+
+    /** Asks for a new name for a playlist and saves it. Channels stay loaded; only labels change. */
+    private void renamePlaylist(final String sid) {
+        final Source s = Store.source(this, sid);
+        if (s == null) return;
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setText(s.name);
+        input.setSelectAllOnFocus(true);
+        input.setHint("Playlist name");
+        int pad = (int) (20 * getResources().getDisplayMetrics().density);
+        android.widget.FrameLayout box = new android.widget.FrameLayout(this);
+        box.setPadding(pad, pad / 2, pad, 0);
+        box.addView(input);
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("Rename playlist")
+                .setView(box)
+                .setPositiveButton("Save", null)
+                .setNegativeButton("Cancel", null)
+                .show();
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String newName = input.getText().toString().trim();
+            if (newName.isEmpty()) {
+                Toast.makeText(this, "Enter a name", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            dlg.dismiss();
+            if (newName.equals(s.name)) return;
+            s.name = newName;
+            Store.saveSource(this, s);
+            String key = P_PREFIX + sid;
+            if (Store.locked(this).contains(key) || Store.hidden(this).contains(key)) {
+                Store.setHiddenLabel(this, key, newName); // keep the Hidden / Locked lists in step
+            }
+            setSources(Store.sources(this));
+            rebuildGroups();
+            Toast.makeText(this, "Renamed to " + newName, Toast.LENGTH_SHORT).show();
+        });
+        input.requestFocus();
+        if (dlg.getWindow() != null) {
+            dlg.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        }
     }
 
     private void showSettings() {
