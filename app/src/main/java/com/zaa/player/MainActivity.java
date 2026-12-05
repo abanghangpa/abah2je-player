@@ -539,8 +539,16 @@ public class MainActivity extends Activity {
         tv.setTextSize(11);
         tv.setTypeface(null, android.graphics.Typeface.BOLD);
         tv.setPadding(0, dp(3), 0, 0);
-        item.addView(iv, new android.widget.LinearLayout.LayoutParams(dp(24), dp(24)));
-        item.addView(tv);
+        tv.setGravity(android.view.Gravity.CENTER);
+        tv.setSingleLine(true);
+        // icon and label both centred in the item (the label used to start at the item's left edge)
+        android.widget.LinearLayout.LayoutParams ilp = new android.widget.LinearLayout.LayoutParams(dp(24), dp(24));
+        ilp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
+        android.widget.LinearLayout.LayoutParams tlp = new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
+        item.addView(iv, ilp);
+        item.addView(tv, tlp);
         item.setOnClickListener(v -> action.run());
         bottomNav.addView(item, new android.widget.LinearLayout.LayoutParams(0,
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT, 1f));
