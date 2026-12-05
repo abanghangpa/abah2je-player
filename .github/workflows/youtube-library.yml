@@ -1,0 +1,118 @@
+# Keeps YouTube playing: once a day, looks for a newer NewPipe Extractor (the library that talks to
+# YouTube). If there is one, it tries it (unit tests, lint, a build). When that passes it updates
+# main and starts a release, so phones and TV boxes get the fix through the in-app updater.
+# When it fails it opens an issue and tries again the next day.
+name: Keep YouTube working
+
+on:
+  schedule:
+    - cron: "17 2 * * *" # every day, 10:17 Malaysia time
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: youtube-library
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_TITLE: "YouTube library update needs attention"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+
+      - name: Look for a newer NewPipe Extractor
+        id: v
+        run: |
+          set -euo pipefail
+          current=$(grep -oP 'NewPipeExtractor:\Kv[0-9]+\.[0-9]+\.[0-9]+' app/build.gradle.kts)
+          latest=$(git ls-remote --tags --refs https://github.com/TeamNewPipe/NewPipeExtractor.git \
+                   | awk -F/ '{print $3}' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          newest=$(printf '%s\n%s\n' "$current" "$latest" | sort -V | tail -1)
+          if [ -n "$latest" ] && [ "$newest" != "$current" ]; then
+            echo "update=true" >> "$GITHUB_OUTPUT"
+            echo "New YouTube library: $current -> $latest"
+          else
+            echo "update=false" >> "$GITHUB_OUTPUT"
+            echo "Already on the newest YouTube library ($current)"
+          fi
+
+      - uses: actions/setup-java@v5
+        if: steps.v.outputs.update == 'true'
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.v.outputs.update == 'true'
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Try the new version (tests, lint, build)
+        id: try
+        if: steps.v.outputs.update == 'true'
+        continue-on-error: true
+        env:
+          CURRENT: ${{ steps.v.outputs.current }}
+          LATEST: ${{ steps.v.outputs.latest }}
+        run: |
+          set -euo pipefail
+          sed -i "s/NewPipeExtractor:${CURRENT}/NewPipeExtractor:${LATEST}/" app/build.gradle.kts
+          gradle testReleaseUnitTest lintRelease assembleDebug --stacktrace
+
+      - name: Update main and start a release
+        if: steps.v.outputs.update == 'true' && steps.try.outcome == 'success'
+        env:
+          CURRENT: ${{ steps.v.outputs.current }}
+          LATEST: ${{ steps.v.outputs.latest }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/build.gradle.kts
+          git commit -m "YouTube library ${CURRENT} -> ${LATEST} (automatic, tests and build passed)"
+          if git push origin HEAD:main; then
+            gh workflow run build.yml --ref main
+            echo "Release started for YouTube library ${LATEST}"
+          else
+            # main may be protected: hand it over as a pull request instead
+            branch="youtube-library-${LATEST}"
+            git push -f origin HEAD:"refs/heads/${branch}"
+            gh pr create --base main --head "$branch" \
+              --title "YouTube library ${CURRENT} -> ${LATEST}" \
+              --body "Automatic update: tests, lint and build passed. Merge, then run Actions > Build APK > Run workflow to release." || true
+          fi
+          # close the "needs attention" issue if one is open
+          for n in $(gh issue list --state open --search "in:title \"$ISSUE_TITLE\"" --json number --jq '.[].number'); do
+            gh issue close "$n" --comment "Fixed: now on ${LATEST}."
+          done
+
+      - name: Report a failed update
+        if: steps.v.outputs.update == 'true' && steps.try.outcome != 'success'
+        env:
+          CURRENT: ${{ steps.v.outputs.current }}
+          LATEST: ${{ steps.v.outputs.latest }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          body="The YouTube library ${LATEST} (now on ${CURRENT}) didn't pass tests/lint/build: ${RUN_URL}
+
+          Often JitPack is still building the new version and tomorrow's run works by itself.
+          If it keeps failing, the library changed in a way the app's code has to follow."
+          open=$(gh issue list --state open --search "in:title \"$ISSUE_TITLE\"" --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "$body"
+          else
+            gh issue create --title "$ISSUE_TITLE" --body "$body"
+          fi

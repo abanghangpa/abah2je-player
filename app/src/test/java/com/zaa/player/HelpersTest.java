@@ -40,6 +40,15 @@ public class HelpersTest {
     }
 
     @Test
+    public void updateVersionsCompare() {
+        assertTrue(Updater.compare("v1.0.52", "1.0.51") > 0);
+        assertTrue(Updater.compare("v1.0.9", "1.0.10") < 0);
+        assertEquals(0, Updater.compare("v1.0.52", "1.0.52"));
+        assertTrue(Updater.compare("v1.1.0", "1.0.99") > 0);
+        assertTrue(Updater.compare("nightly", "1.0.1") < 0);
+    }
+
+    @Test
     public void qualityTiers() {
         assertEquals(Quality.UHD, Quality.fromHeight(2160));
         assertEquals(Quality.FHD, Quality.fromHeight(1080));

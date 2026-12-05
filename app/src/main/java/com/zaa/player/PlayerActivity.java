@@ -2107,7 +2107,25 @@ public class PlayerActivity extends Activity {
         else if (msg.contains("isn't live")) why = "This channel isn't live right now.";
         else if (what.contains("ContentNotAvailable")) why = "This video isn't available.";
         else why = "YouTube may have changed something; if every video fails, the app needs an update.\n(" + what + ")";
-        return "▶ Couldn't play this YouTube video\n\n" + why + "\n\nPress ▲/▼ or swipe to change channel";
+        return "▶ Couldn't play this YouTube video\n\n" + why
+                + "\n\nHold the screen (or MENU) → Open in another YouTube app, e.g. NewPipe or SmartTube"
+                + "\nPress ▲/▼ or swipe to change channel";
+    }
+
+    /** Hands a YouTube link to another app (NewPipe, SmartTube, YouTube…) — e.g. while YouTube is broken here. */
+    private void openInOtherApp(String url) {
+        Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+        try {
+            Intent chooser = Intent.createChooser(view, "Open with");
+            if (Build.VERSION.SDK_INT >= 24) {
+                chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,
+                        new android.content.ComponentName[]{new android.content.ComponentName(this, PlayerActivity.class)});
+            }
+            startActivity(chooser);
+        } catch (Exception e) {
+            Toast.makeText(this, "No other app can open YouTube links. Install NewPipe or SmartTube.",
+                    Toast.LENGTH_LONG).show();
+        }
     }
 
     /** SponsorBlock: jump over each chosen segment once (seeking back into it later plays it). */
@@ -2295,6 +2313,10 @@ public class PlayerActivity extends Activity {
             actions.add(() -> seekBy(-30_000));
             labels.add("🔴 Go to live");
             actions.add(this::goLive);
+        }
+        if (YouTube.isPlayable(list.get(index).url)) {
+            labels.add("▶ Open in another YouTube app…");
+            actions.add(() -> openInOtherApp(list.get(index).url));
         }
         if (inAdBreak) {
             labels.add("🔊 Unmute this ad break");
