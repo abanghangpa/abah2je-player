@@ -1285,11 +1285,9 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** A licence server or key was provided (in the playlist or the playlist settings): it can play. */
+    /** A licence server was provided (in the playlist or the playlist settings): it can play. */
     static boolean hasLicence(Channel c, Source s) {
         return c.licenseServer() != null
-                || c.inlineKey() != null
-                || c.hlsKey != null
                 || (s != null && s.drmLicenseUrl != null && s.drmLicenseUrl.trim().startsWith("http"));
     }
 

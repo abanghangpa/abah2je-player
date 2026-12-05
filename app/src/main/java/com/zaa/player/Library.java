@@ -111,11 +111,6 @@ public final class Library {
         Library lib = new Library(in.favs);
         lib.offlineTimes = in.offline;
         lib.offlineInfo = in.offlineInfo;
-        // Lists that strip key lines may link the same streams as lists that keep them: share
-        // the key material between same-link copies before anything else looks at the channels
-        List<Channel> every = new ArrayList<>();
-        for (List<Channel> l : in.channels.values()) every.addAll(l);
-        Dedupe.shareKeys(every);
         Map<String, List<Channel>> visible = new HashMap<>();
         for (String sid : in.sourceIds) {
             List<Channel> l = in.channels.get(sid);

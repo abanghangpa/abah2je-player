@@ -177,8 +177,6 @@ public class PlayerActivity extends Activity {
     private boolean backupOffered;
     /** Links already tried for the current channel (other copies of the same channel). */
     private final java.util.Set<String> triedLinks = new java.util.HashSet<>();
-    private final java.util.Set<String> refreshTried = new java.util.HashSet<>();
-    private final java.util.Set<String> upstreamTried = new java.util.HashSet<>();
     private boolean keepTried;
     private long startRequestedAt;
     private boolean hasBeenReadyLogged;
@@ -805,15 +803,13 @@ public class PlayerActivity extends Activity {
         playerView.setResizeMode(RESIZE_MODES[resizeIdx]);
 
         // Every request (playlist, segments, keys) carries the stream's headers, like a browser would.
-        // StreamKeys also serves data: keys and adds the channel list's #EXT-X-KEY to playlists
         Map<String, String> headers = new HashMap<>(
                 StreamHeaders.forChannel(c, sourceUa(c)));
         String ua = headers.remove(Channel.UA);
         OkHttpDataSource.Factory http = new OkHttpDataSource.Factory(httpClient()).setUserAgent(ua)
                 .setTransferListener(meter); // counts every byte downloaded (data meter)
         if (!headers.isEmpty()) http.setDefaultRequestProperties(headers);
-        DataSource.Factory dataSource = StreamKeys.wrap(
-                new DefaultDataSource.Factory(this, http), c.hlsKey);
+        DataSource.Factory dataSource = new DefaultDataSource.Factory(this, http);
 
         MediaItem.Builder item = new MediaItem.Builder().setUri(c.url);
         if (asHls) item.setMimeType(MimeTypes.APPLICATION_M3U8);
@@ -822,16 +818,14 @@ public class PlayerActivity extends Activity {
             item.setLiveConfiguration(new MediaItem.LiveConfiguration.Builder()
                     .setTargetOffsetMs(liveOffset).build());
         }
-        // Licensed DRM: the provider's licence server issues the keys (as in their own apps);
-        // a key written straight into the playlist is used directly instead
+        // Licensed DRM: the provider's licence server issues the keys (as in their own apps)
         MediaItem.DrmConfiguration drmConfig = drmConfigFor(c);
         if (drmConfig != null) {
             item.setDrmConfiguration(drmConfig);
             AppLog.i("play", "DRM: " + drmName(drmConfig.scheme)
-                    + (c.inlineKey() != null ? " · key written in the playlist (no licence server)"
-                    : " · licence " + AppLog.safe(String.valueOf(drmConfig.licenseUri))));
+                    + " · licence " + AppLog.safe(String.valueOf(drmConfig.licenseUri)));
         } else if (c.drm) {
-            AppLog.w("play", "DRM: flagged protected but no key or licence was found");
+            AppLog.w("play", "DRM: flagged protected but no licence server was given");
         }
         MediaSource media = new DefaultMediaSourceFactory(dataSource)
                 .setDrmSessionManagerProvider(drmSessionManagerProvider(c, http))
@@ -928,29 +922,15 @@ public class PlayerActivity extends Activity {
     }
 
     private void showDrmMessage(Channel c) {
-        if (tryKeyedAlternative()) return; // a version with keys may exist in another playlist
-        if (tryUpstreamKeys(c)) return;    // or the list reveals where its keys come from
         showError("🔒 \"" + c.name + "\" is encrypted (DRM)\n\n"
                 + "It can only be played in the broadcaster's own app, so abah2jer can't play it.\n"
                 + "This isn't a problem with your internet or the app.\n\nPress ▲/▼ or swipe to change channel");
         offerBackup("is encrypted", false); // maybe another version isn't
     }
 
-    /**
-     * DRM session manager: ClearKey answered from the playlist's own key when one is written
-     * there, otherwise the usual licence-server session manager.
-     */
+    /** DRM session manager: licences come from the provider's licence server. */
     private androidx.media3.exoplayer.drm.DrmSessionManagerProvider drmSessionManagerProvider(
             Channel c, DataSource.Factory http) {
-        InlineKey inline = c.inlineKey();
-        if (inline != null) {
-            androidx.media3.exoplayer.drm.DrmSessionManager local =
-                    new androidx.media3.exoplayer.drm.DefaultDrmSessionManager.Builder()
-                            .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID,
-                                    androidx.media3.exoplayer.drm.FrameworkMediaDrm.DEFAULT_PROVIDER)
-                            .build(new InlineClearKeyCallback(inline));
-            return item -> local;
-        }
         androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider provider =
                 new androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider();
         provider.setDrmHttpDataSourceFactory(http);
@@ -959,10 +939,6 @@ public class PlayerActivity extends Activity {
 
     /** Licence settings for a channel: from the playlist line, else from the playlist's settings. */
     private MediaItem.DrmConfiguration drmConfigFor(Channel c) {
-        if (c.inlineKey() != null) {
-            // Key written straight into the playlist: ClearKey, answered locally (no server)
-            return new MediaItem.DrmConfiguration.Builder(C.CLEARKEY_UUID).build();
-        }
         String server = c.licenseServer();
         String type = c.drmType;
         Map<String, String> headers = c.licenseHeaders();
@@ -1003,10 +979,8 @@ public class PlayerActivity extends Activity {
         if (isDrmError(e)) {
             Channel c = list.get(index);
             if (MainActivity.hasLicence(c, PlaybackQueue.sourceFor(c))) {
-                if (tryKeyedAlternative()) return;   // another playlist may have fresher keys
-                if (refreshSourceAndRetry(c)) return; // or the keys rotated: re-download and retry
                 showError("🔒 Couldn't decrypt this channel\n" + e.getErrorCodeName()
-                        + "\n\nCheck the licence details or key from your provider (playlist settings), "
+                        + "\n\nCheck the licence details from your provider (playlist settings), "
                         + "or that your subscription covers this channel.\n\nPress ▲/▼ to change channel");
                 return;
             }
@@ -1065,7 +1039,6 @@ public class PlayerActivity extends Activity {
                 }
                 if (probe == StreamProbe.PROTECTED) {
                     if (MainActivity.hasLicence(failing, PlaybackQueue.sourceFor(failing))) {
-                        if (tryKeyedAlternative()) return;
                         showError("🔒 Couldn't get a licence for this channel\n\nCheck the licence details "
                                 + "from your provider, or that your subscription covers it.\n\nPress ▲/▼ to change channel");
                         return;
@@ -1288,94 +1261,6 @@ public class PlayerActivity extends Activity {
             return true;
         }
         return false;
-    }
-
-    /**
-     * The list stripped the keys but its companion file (Name/URL/Source) reveals the upstream
-     * playlist the channel came from: fetch that list and take over its keys — automatically.
-     */
-    private boolean tryUpstreamKeys(Channel c) {
-        final Source s = PlaybackQueue.sourceFor(c);
-        if (s == null || !upstreamTried.add(c.url)) return false;
-        showError("🔒 \"" + c.name + "\" is encrypted and this list carries no keys.\n\n"
-                + "Fetching keys from the upstream list…");
-        netExec.execute(() -> {
-            final boolean got = ChannelLoader.harvestKeys(getApplicationContext(), s, c);
-            handler.post(() -> {
-                if (player == null || index >= list.size() || !list.get(index).url.equals(c.url)) return;
-                if (got) {
-                    startChannel(usingHls);
-                } else {
-                    showError("🔒 \"" + c.name + "\" is encrypted (DRM)\n\n"
-                            + "It can only be played in the broadcaster's own app, so abah2jer can't play it.\n"
-                            + "This isn't a problem with your internet or the app.\n\n"
-                            + "Press ▲/▼ or swipe to change channel");
-                    offerBackup("is encrypted", false);
-                }
-            });
-        });
-        return true;
-    }
-
-    /** Silently switches to a version of this channel that has key material (another playlist). */
-    private boolean tryKeyedAlternative() {
-        Channel cur = list.get(index);
-        List<Channel> pool = PlaybackQueue.versionsIndex != null
-                ? PlaybackQueue.versionsIndex.get(cur.baseName())
-                : (PlaybackQueue.allChannels != null ? PlaybackQueue.allChannels : list);
-        for (Channel alt : ChannelMatch.alternatives(cur, pool)) {
-            if (triedLinks.contains(Dedupe.urlKey(alt))) continue;
-            if (!MainActivity.hasLicence(alt, PlaybackQueue.sourceFor(alt))) continue;
-            Source s = PlaybackQueue.sourceFor(alt);
-            Toast.makeText(this, "Trying the version with keys"
-                    + (s != null && !s.name.isEmpty() ? " from " + s.name : "") + "…",
-                    Toast.LENGTH_SHORT).show();
-            triedLinks.add(Dedupe.urlKey(cur));
-            triedLinks.add(Dedupe.urlKey(alt));
-            keepTried = true;
-            originals.put(alt, originalOf(cur));
-            playAlternative(alt);
-            return true;
-        }
-        return false;
-    }
-
-    /**
-     * The keys may have rotated: re-download the channel's playlist (fresh keys land in the
-     * cache too), swap in the re-parsed channel and try again — once per link per session.
-     */
-    private boolean refreshSourceAndRetry(Channel c) {
-        final Source s = PlaybackQueue.sourceFor(c);
-        if (s == null || !refreshTried.add(c.url)) return false;
-        showError("🔒 Couldn't decrypt \"" + c.name + "\" — the keys may have changed.\n\n"
-                + "Updating the playlist and retrying…");
-        netExec.execute(() -> {
-            Channel updated = null;
-            try {
-                for (Channel x : ChannelLoader.load(getApplicationContext(), s, true)) {
-                    if (x.url.equals(c.url)) {
-                        updated = x;
-                        break;
-                    }
-                }
-            } catch (Exception ignored) {
-            }
-            final Channel fresh = updated;
-            handler.post(() -> {
-                if (player == null || index >= list.size()) return;
-                if (!list.get(index).url.equals(c.url)) return; // user moved on
-                if (fresh == null) {
-                    showError("🔒 Couldn't decrypt \"" + c.name + "\"\n\nCouldn't update the playlist "
-                            + "to check for new keys — use Refresh in the channel list.\n\n"
-                            + "Press ▲/▼ to change channel");
-                    return;
-                }
-                originals.put(fresh, originalOf(c));
-                list.set(index, fresh);
-                startChannel(usingHls);
-            });
-        });
-        return true;
     }
 
     private void playAlternative(Channel alt) {
