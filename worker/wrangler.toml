@@ -5,7 +5,7 @@ compatibility_date = "2024-11-01"
 # Point these at your PRIVATE repo holding users.json + catalog.json.
 [vars]
 GH_OWNER = "abanghangpa"
-GH_REPO = "abah2je-private"       # a PRIVATE repo (users + catalogue). NOT the public X001 test repo.
+GH_REPO = "suka2jer"            # PRIVATE repo: users.json + catalog.json
 GH_BRANCH = "main"
 GH_USERS_PATH = "users.json"
 GH_CATALOG_PATH = "catalog.json"
