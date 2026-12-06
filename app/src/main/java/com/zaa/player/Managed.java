@@ -33,11 +33,15 @@ public final class Managed {
      * Worker just redirects; for your own lessons it signs a short-lived Cloudflare Stream link.
      *
      * Leave empty to disable the built-in playlist entirely (the app then behaves as before).
+     *
+     * TEST (current): pointing straight at a public free-to-air list in this repo, so the locked
+     * playlist can be tried without any backend. Swap this for the Worker URL when ready.
      */
-    public static final String WORKER_PLAYLIST_URL = "";
+    public static final String WORKER_PLAYLIST_URL =
+            "https://raw.githubusercontent.com/abanghangpa/abah2je-player/main/test/abah2jer-test.m3u";
 
     /** The name shown for the built-in playlist. */
-    public static final String NAME = "Lessons";
+    public static final String NAME = "Free-to-air (test)";
 
     /** -1 off, 0 every time the app opens, otherwise every N hours. Catalogue changes appear on refresh. */
     public static final int REFRESH_HOURS = 0;
