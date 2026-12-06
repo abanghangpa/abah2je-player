@@ -39,7 +39,9 @@ public class SourceActivity extends Activity {
 
     private EditText name, url, server, username, password, userAgent;
     private RadioGroup type, format;
-    private View fileGroup, xtreamGroup, repoGroup;
+    private View fileGroup, xtreamGroup, repoGroup, jsonGroup;
+    private EditText jsonUrl, jsonTemplate;
+    private TextView jsonStatus;
     private EditText repoUrl;
     private TextView repoStatus;
     /** Lists picked from the repo: {label, rawUrl}. */
@@ -72,6 +74,11 @@ public class SourceActivity extends Activity {
         xtreamGroup = findViewById(R.id.xtreamGroup);
         fileLabel = findViewById(R.id.fileLabel);
         repoGroup = findViewById(R.id.repoGroup);
+        jsonGroup = findViewById(R.id.jsonGroup);
+        jsonUrl = findViewById(R.id.jsonUrl);
+        jsonTemplate = findViewById(R.id.jsonTemplate);
+        jsonStatus = findViewById(R.id.jsonStatus);
+        findViewById(R.id.jsonTest).setOnClickListener(v -> testJson());
         repoUrl = findViewById(R.id.repoUrl);
         repoStatus = findViewById(R.id.repoStatus);
         findViewById(R.id.findLists).setOnClickListener(v -> findLists());
@@ -114,6 +121,11 @@ public class SourceActivity extends Activity {
                     ((android.widget.CheckBox) findViewById(R.id.autoAddNew)).setChecked(source.autoAddNew);
                     pickedParts.addAll(source.parts);
                     updateRepoStatus();
+                    break;
+                case Source.TYPE_JSON:
+                    type.check(R.id.typeJson);
+                    jsonUrl.setText(source.url);
+                    jsonTemplate.setText(source.linkTemplate);
                     break;
                 case Source.TYPE_FILE:
                     type.check(R.id.typeFile);
@@ -172,6 +184,7 @@ public class SourceActivity extends Activity {
         fileGroup.setVisibility(t == R.id.typeFile ? View.VISIBLE : View.GONE);
         xtreamGroup.setVisibility(t == R.id.typeXtream ? View.VISIBLE : View.GONE);
         repoGroup.setVisibility(t == R.id.typeRepo ? View.VISIBLE : View.GONE);
+        jsonGroup.setVisibility(t == R.id.typeJson ? View.VISIBLE : View.GONE);
     }
 
     private void pickFile() {
@@ -301,6 +314,25 @@ public class SourceActivity extends Activity {
                 RepoLists.Ref ref = RepoLists.parse(source.repo);
                 source.name = ref != null ? ref.repo : "GitHub lists";
             }
+        } else if (t == R.id.typeJson) {
+            String link = text(jsonUrl);
+            if (link.isEmpty()) {
+                toast("Enter the channel list link");
+                return;
+            }
+            if (!link.contains("://")) link = "https://" + link;
+            String pattern = text(jsonTemplate);
+            if (!pattern.isEmpty() && !pattern.contains("://")) {
+                toast("The link pattern must be a full link (https://…)");
+                return;
+            }
+            source.type = Source.TYPE_JSON;
+            source.url = link;
+            source.linkTemplate = pattern;
+            if (source.name.isEmpty()) {
+                String host = KodiImport.hostOf(link);
+                source.name = host.isEmpty() ? "JSON channels" : host;
+            }
         } else if (t == R.id.typeFile) {
             if (fileUri.isEmpty()) {
                 toast("Choose a playlist file first");
@@ -380,6 +412,45 @@ public class SourceActivity extends Activity {
         Store.setCurrent(this, source.id);
         setResult(RESULT_OK);
         finish();
+    }
+
+    // ---------- JSON channel lists ----------
+
+    /** Reads the list with the pattern and shows how many channels it gives, with an example link. */
+    private void testJson() {
+        String link = text(jsonUrl);
+        if (link.isEmpty()) {
+            jsonStatus.setText("Enter the channel list link first");
+            return;
+        }
+        final String url = link.contains("://") ? link : "https://" + link;
+        final String pattern = text(jsonTemplate);
+        final String ua = text(userAgent);
+        jsonStatus.setText("Reading the list…");
+        Executors.newSingleThreadExecutor().execute(() -> {
+            String msg;
+            try {
+                JsonChannels.Result r = ChannelLoader.readJson(getApplicationContext(), url, ua, pattern);
+                StringBuilder b = new StringBuilder();
+                b.append(String.format(java.util.Locale.US, "%,d channels", r.items.size()));
+                if (r.skipped > 0) {
+                    b.append(String.format(java.util.Locale.US, ", %,d left out", r.skipped));
+                    if (!r.missing.isEmpty()) b.append(" (no ").append(JsonChannels.missingText(r)).append(")");
+                    else if (pattern.isEmpty()) b.append(" (no link of their own: add a pattern)");
+                }
+                if (!r.items.isEmpty()) {
+                    JsonChannels.Item it = r.items.get(0);
+                    b.append("\nFirst: ").append(it.name).append(" → ").append(it.url);
+                }
+                msg = b.toString();
+            } catch (Exception e) {
+                msg = "Couldn't read it: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            }
+            final String show = msg;
+            runOnUiThread(() -> {
+                if (!isFinishing()) jsonStatus.setText(show);
+            });
+        });
     }
 
     // ---------- GitHub repo lists ----------

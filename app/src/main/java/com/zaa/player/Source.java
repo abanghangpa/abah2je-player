@@ -16,6 +16,8 @@ public final class Source {
     public static final String TYPE_REPO = "repo";
     /** Links saved one by one (from search or the player), kept as M3U text in {@link #url}. */
     public static final String TYPE_LINKS = "links";
+    /** A JSON channel list ({@link #url}) whose links may be built from {@link #linkTemplate}. */
+    public static final String TYPE_JSON = "json";
 
     public String id = UUID.randomUUID().toString();
     public String name = "";
@@ -40,6 +42,8 @@ public final class Source {
     /** Optional DRM licence server your provider gave you for this playlist (widevine/playready/clearkey). */
     public String drmType = "widevine";
     public String drmLicenseUrl = "";
+    /** JSON channel lists: the stream link pattern, e.g. https://host/play/{id}.m3u8 (empty: links in the list). */
+    public String linkTemplate = "";
 
     JSONObject toJson() throws JSONException {
         JSONObject o = new JSONObject();
@@ -64,6 +68,7 @@ public final class Source {
         o.put("autoAddNew", autoAddNew);
         o.put("drmType", drmType);
         o.put("drmLicenseUrl", drmLicenseUrl);
+        o.put("linkTemplate", linkTemplate);
         return o;
     }
 
@@ -91,6 +96,7 @@ public final class Source {
         }
         s.drmType = o.optString("drmType", "widevine");
         s.drmLicenseUrl = o.optString("drmLicenseUrl", "");
+        s.linkTemplate = o.optString("linkTemplate", "");
         JSONArray known = o.optJSONArray("knownPaths");
         if (known != null) for (int i = 0; i < known.length(); i++) s.knownPaths.add(known.optString(i));
         s.lastRepoScan = o.optLong("lastRepoScan", 0);

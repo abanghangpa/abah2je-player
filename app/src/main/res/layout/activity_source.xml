@@ -59,6 +59,12 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="M3U file on this device" />
+
+            <RadioButton
+                android:id="@+id/typeJson"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="JSON channel list (with a link pattern)" />
         </RadioGroup>
 
         <Button
@@ -121,6 +127,58 @@
                 android:layout_height="wrap_content"
                 android:checked="true"
                 android:text="Add lists the repo gains later automatically" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/jsonGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <EditText
+                android:id="@+id/jsonUrl"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="Channel list link (https://…/channels.json, .json.gz is fine)"
+                android:inputType="textUri"
+                android:singleLine="true" />
+
+            <EditText
+                android:id="@+id/jsonTemplate"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="Link pattern, e.g. https://host/play/{id}.m3u8 (optional)"
+                android:inputType="textUri"
+                android:singleLine="true" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Leave the pattern empty if each channel has its own link. In the pattern, {field} is any field of a channel (e.g. {slug}, {stream.id}), {key} is the channel's key when channels are listed by id, and {parent} is the key the list sits under (e.g. a region)."
+                android:textColor="@color/text_dim"
+                android:textSize="12sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/jsonTest"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Test" />
+
+                <TextView
+                    android:id="@+id/jsonStatus"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:layout_weight="1"
+                    android:textColor="@color/text_dim" />
+            </LinearLayout>
         </LinearLayout>
 
         <LinearLayout
