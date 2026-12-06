@@ -11,12 +11,9 @@ name: Deploy Worker
 #   GH_TOKEN               (only if the X001 catalogue repo is PRIVATE) a GitHub read token
 #   STREAM_KEY_JWK         (only for your own Cloudflare Stream lessons) the signing key JWK
 
+# Manual only: run it from Actions -> Deploy Worker -> Run workflow, once you've added the
+# Cloudflare secrets below. It does not run on its own, so it never fails before you're ready.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'worker/**'
-      - '.github/workflows/deploy-worker.yml'
   workflow_dispatch:
 
 jobs:
