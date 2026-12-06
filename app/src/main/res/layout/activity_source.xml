@@ -61,6 +61,14 @@
                 android:text="M3U file on this device" />
         </RadioGroup>
 
+        <Button
+            android:id="@+id/kodiImport"
+            style="@android:style/Widget.Material.Button.Borderless.Colored"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Import from a Kodi add-on or repo…"
+            android:textAllCaps="false" />
+
         <EditText
             android:id="@+id/url"
             android:layout_width="match_parent"

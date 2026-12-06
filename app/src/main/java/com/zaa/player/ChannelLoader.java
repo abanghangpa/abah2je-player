@@ -527,6 +527,54 @@ public final class ChannelLoader {
         throw last != null ? last : new IOException("no file list");
     }
 
+    /**
+     * Every file in a GitHub repo (or one folder of it) as {path, rawUrl}: used to find Kodi add-on zips and
+     * addons.xml. GitHub first, jsDelivr when GitHub's hourly limit is used up.
+     */
+    public static List<String[]> repoFiles(Context ctx, RepoLists.Ref ref) throws Exception {
+        String api = "https://api.github.com/repos/" + ref.owner + "/" + ref.repo;
+        String branch = ref.branch.isEmpty() ? "HEAD" : ref.branch;
+        List<String> paths = new ArrayList<>();
+        try {
+            JSONObject tree = new JSONObject(Http.getString(ctx, api + "/git/trees/" + branch + "?recursive=1", null));
+            JSONArray items = tree.optJSONArray("tree");
+            if (items != null) {
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject it = items.getJSONObject(i);
+                    if ("blob".equals(it.optString("type"))) paths.add(it.optString("path"));
+                }
+            }
+        } catch (Http.HttpError e) {
+            if (e.code != 403 && e.code != 429) throw e;
+            boolean ok = false;
+            for (String b : ref.branch.isEmpty() ? new String[]{"main", "master"} : new String[]{ref.branch}) {
+                try {
+                    JSONObject o = new JSONObject(Http.getString(ctx, "https://data.jsdelivr.com/v1/packages/gh/"
+                            + ref.owner + "/" + ref.repo + "@" + b + "?structure=flat", null));
+                    JSONArray files = o.optJSONArray("files");
+                    paths.clear();
+                    if (files != null) {
+                        for (int i = 0; i < files.length(); i++) {
+                            String name = files.getJSONObject(i).optString("name");
+                            paths.add(name.startsWith("/") ? name.substring(1) : name);
+                        }
+                    }
+                    branch = b;
+                    ok = true;
+                    break;
+                } catch (Exception other) {
+                    AppLog.w("kodi", ref.display() + "@" + b + ": jsDelivr couldn't list it (" + other.getMessage() + ")");
+                }
+            }
+            if (!ok) throw e; // GitHub's reason is the useful one
+        }
+        List<String[]> out = new ArrayList<>();
+        for (String p : paths) {
+            if (RepoLists.inFolder(p, ref.path)) out.add(new String[]{p, RepoLists.rawUrl(ref, branch, p)});
+        }
+        return out;
+    }
+
     private static List<String[]> listsFrom(RepoLists.Ref ref, String branch, List<String> paths) {
         List<String[]> out = new ArrayList<>();
         for (String path : paths) {
