@@ -136,6 +136,23 @@ public class KodiImportTest {
     }
 
     @Test
+    public void bareRepositoryAddonXml() {
+        String xml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+                + "<addon id=\"repository.x\" name=\"X Repository\" provider-name=\"X\" version=\"0.0.9\">\n"
+                + "  <extension point=\"xbmc.addon.repository\" name=\"X Repository\">\n    <dir>\n"
+                + "      <info compressed=\"false\">https://x.example/.repo/repository.x/addons.xml</info>\n"
+                + "      <datadir zip=\"true\">https://x.example/.repo/repository.x/</datadir>\n"
+                + "    </dir>\n  </extension>\n</addon>\n";
+        assertFalse(KodiImport.isAddonsIndex(xml)); // one add-on, not a repo's list
+        KodiImport.Addon a = KodiImport.parseAddonXml(xml);
+        assertNotNull(a);
+        assertTrue(a.isRepo());
+        assertEquals("https://x.example/.repo/repository.x/addons.xml", a.repoInfo);
+        assertEquals("https://x.example/.repo/repository.x/", a.repoDataDir);
+        assertNull(KodiImport.parseAddonXml("#EXTM3U\n#EXTINF:-1,A\nhttp://a/b.m3u8"));
+    }
+
+    @Test
     public void sourceFolderPage() {
         String html = "<html><a href=\"../\">..</a><a href=\"repository.cool-1.0.zip\">repo</a>"
                 + "<a href='/other/plugin.video.x-2.zip'>x</a><a href=\"readme.txt\">r</a>"
