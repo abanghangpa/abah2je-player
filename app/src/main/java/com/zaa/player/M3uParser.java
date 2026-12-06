@@ -140,7 +140,9 @@ public final class M3uParser {
                 continue;
             }
 
-            // A stream URL line
+            // A stream URL line. Anything without "scheme://" isn't one (stray text, or a binary file such as a
+            // zip read by mistake): skip it, keeping the #EXTINF details for the real link that follows.
+            if (!line.contains("://")) continue;
             String url = line;
             int pipe = url.indexOf('|');
             if (pipe > 0) {

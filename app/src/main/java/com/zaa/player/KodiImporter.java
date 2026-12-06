@@ -97,6 +97,26 @@ final class KodiImporter {
         open(uri.toString(), "Reading the add-on…");
     }
 
+    /** A Kodi link entered somewhere else (e.g. as a playlist link): open it straight away. */
+    void openLink(String link) {
+        hops = 0;
+        open(RepoLists.directFileUrl(link), "Opening the Kodi add-on…");
+    }
+
+    /** Does this link look like a Kodi add-on, repository zip or repo index rather than a playlist? */
+    static boolean isKodiLink(String link) {
+        if (link == null) return false;
+        String l = link.trim().toLowerCase(java.util.Locale.ROOT);
+        int cut = l.length();
+        for (char c : new char[]{'?', '#', '|'}) {
+            int i = l.indexOf(c);
+            if (i >= 0 && i < cut) cut = i;
+        }
+        String path = l.substring(0, cut);
+        return path.endsWith(".zip") || path.endsWith("/addons.xml") || path.endsWith("/addons.xml.gz")
+                || path.endsWith("/addon.xml");
+    }
+
     private void askLink() {
         final EditText box = new EditText(act);
         box.setSingleLine(true);

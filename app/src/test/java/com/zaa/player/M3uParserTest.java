@@ -69,4 +69,15 @@ public class M3uParserTest {
         assertEquals(1, l.size());
         assertTrue(l.get(0).url.startsWith("http://h/solo"));
     }
+
+    @Test
+    public void binaryJunkIsNotChannels() throws Exception {
+        // a zip read as text: no line is a link, so nothing becomes a channel
+        assertEquals(0, parse("PK\u0003\u0004\u0014\u0000repository.slyguy/addon.xml\n\u0000\u00ff\u00fe junk\nR\u0001\u0002$u{>v\n").size());
+        // stray text between #EXTINF and its link keeps the name for the real link
+        List<Channel> l = parse("#EXTM3U\n#EXTINF:-1,TV9\nnot a link\nhttp://h/tv9.m3u8\n");
+        assertEquals(1, l.size());
+        assertEquals("TV9", l.get(0).name);
+        assertEquals("http://h/tv9.m3u8", l.get(0).url);
+    }
 }
