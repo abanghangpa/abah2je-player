@@ -1,0 +1,38 @@
+name: Deploy Worker
+
+# Deploys the gatekeeper Worker to Cloudflare whenever the worker/ folder changes,
+# or when you run it by hand (Actions -> Deploy Worker -> Run workflow).
+# This means you never need Node or wrangler on your own computer.
+#
+# Set these in the repo: Settings -> Secrets and variables -> Actions -> New repository secret
+#   CLOUDFLARE_API_TOKEN   (required) a Cloudflare API token with "Edit Workers" permission
+#   CLOUDFLARE_ACCOUNT_ID  (required) your Cloudflare account id
+#   APP_KEY                (required) any long random string; the same value goes in the app
+#   GH_TOKEN               (only if the X001 catalogue repo is PRIVATE) a GitHub read token
+#   STREAM_KEY_JWK         (only for your own Cloudflare Stream lessons) the signing key JWK
+
+# Manual only: run it from Actions -> Deploy Worker -> Run workflow, once you've added the
+# Cloudflare secrets below. It does not run on its own, so it never fails before you're ready.
+on:
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy to Cloudflare Workers
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: worker
+          # upload the Worker's own secrets on each deploy (empty ones are harmless)
+          secrets: |
+            APP_KEY
+            GH_TOKEN
+            STREAM_KEY_JWK
+        env:
+          APP_KEY: ${{ secrets.APP_KEY }}
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          STREAM_KEY_JWK: ${{ secrets.STREAM_KEY_JWK }}

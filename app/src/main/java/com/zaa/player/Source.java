@@ -44,6 +44,12 @@ public final class Source {
     public String drmLicenseUrl = "";
     /** JSON channel lists: the stream link pattern, e.g. https://host/play/{id}.m3u8 (empty: links in the list). */
     public String linkTemplate = "";
+    /**
+     * A built-in, locked playlist the app seeds by itself (see {@link Managed}). It can't be edited,
+     * renamed, deleted, hidden, exported or shared, and its address is never shown. Default false:
+     * every playlist the user adds is an ordinary one.
+     */
+    public boolean managed = false;
 
     JSONObject toJson() throws JSONException {
         JSONObject o = new JSONObject();
@@ -69,6 +75,7 @@ public final class Source {
         o.put("drmType", drmType);
         o.put("drmLicenseUrl", drmLicenseUrl);
         o.put("linkTemplate", linkTemplate);
+        o.put("managed", managed);
         return o;
     }
 
@@ -97,6 +104,7 @@ public final class Source {
         s.drmType = o.optString("drmType", "widevine");
         s.drmLicenseUrl = o.optString("drmLicenseUrl", "");
         s.linkTemplate = o.optString("linkTemplate", "");
+        s.managed = o.optBoolean("managed", false);
         JSONArray known = o.optJSONArray("knownPaths");
         if (known != null) for (int i = 0; i < known.length(); i++) s.knownPaths.add(known.optString(i));
         s.lastRepoScan = o.optLong("lastRepoScan", 0);

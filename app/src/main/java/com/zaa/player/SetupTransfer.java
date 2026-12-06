@@ -40,7 +40,8 @@ public final class SetupTransfer {
         o.put("format", "abah2jer-setup");
         o.put("version", 1);
         JSONArray src = new JSONArray();
-        for (Source s : Store.sources(c)) src.put(s.toJson());
+        // the built-in playlist is never exported or sent to another device; it re-seeds itself there
+        for (Source s : Managed.withoutManaged(Store.sources(c))) src.put(s.toJson());
         o.put("sources", src);
         o.put("favourites", new JSONArray(Store.favourites(c)));
         Set<String> hidden = Store.hidden(c);
@@ -92,6 +93,7 @@ public final class SetupTransfer {
         if (src != null) {
             for (int i = 0; i < src.length(); i++) {
                 Source s = Source.fromJson(src.getJSONObject(i));
+                if (Managed.isManaged(s)) continue; // the built-in playlist seeds itself; never import one
                 if (!ids.contains(s.id)) added++;
                 Store.saveSource(c, s); // same id = updated, new id = added
                 Store.cacheFile(c, s.id).delete();

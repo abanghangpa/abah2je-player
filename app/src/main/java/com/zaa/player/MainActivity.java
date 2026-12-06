@@ -2033,6 +2033,7 @@ public class MainActivity extends Activity {
 
     /** After a swipe: choose Hide (can be undone in Settings) or Delete; rows that can't be deleted just offer Hide. */
     private void swipeChoice(final String key) {
+        if (key.startsWith(P_PREFIX) && Managed.isManaged(Store.source(this, key.substring(P_PREFIX.length())))) return;
         if (!canDelete(key)) {
             offerHide(key);
             return;
@@ -2140,7 +2141,7 @@ public class MainActivity extends Activity {
 
     private void askDeletePlaylist(final String sid) {
         final Source s = Store.source(this, sid);
-        if (s == null) return;
+        if (s == null || Managed.isManaged(s)) return;
         final String name = s.name.isEmpty() ? "this playlist" : s.name;
         List<Channel> l = channelsBySource.get(sid);
         new AlertDialog.Builder(this)
@@ -2410,6 +2411,7 @@ public class MainActivity extends Activity {
 
     private void offerHide(final String key) {
         if (!(key.startsWith(P_PREFIX) || key.startsWith(F_PREFIX) || key.startsWith(G_PREFIX))) return;
+        if (key.startsWith(P_PREFIX) && Managed.isManaged(Store.source(this, key.substring(P_PREFIX.length())))) return;
         String label = lib.labelOf.get(key);
         if (label == null) return;
         final String name = label;
@@ -2744,7 +2746,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < list.size(); i++) {
             Source s = list.get(i);
             List<Channel> l = channelsBySource.get(s.id);
-            items[i] = "✎ " + (s.name.isEmpty() ? "Playlist " + (i + 1) : s.name)
+            items[i] = (Managed.isManaged(s) ? "🔒 " : "✎ ") + (s.name.isEmpty() ? "Playlist " + (i + 1) : s.name)
                     + (l != null ? String.format(Locale.US, "  (%,d)", l.size()) : "");
         }
         items[list.size()] = "+ Add playlist";
@@ -2754,16 +2756,20 @@ public class MainActivity extends Activity {
                 .setItems(items, (d, which) -> {
                     if (which == list.size()) openSourceEditor(null);
                     else if (which == list.size() + 1) showSettings();
+                    else if (Managed.isManaged(list.get(which)))
+                        Toast.makeText(this, "This playlist is built in and can't be changed.", Toast.LENGTH_SHORT).show();
                     else openSourceEditor(list.get(which).id);
                 })
                 .setNegativeButton("Close", null)
                 .show();
-        SwipeRows.attach(dlg.getListView(), pos -> pos >= 0 && pos < list.size(), pos -> {
-            dlg.dismiss();
-            swipeChoice(P_PREFIX + list.get(pos).id);
-        });
+        // the built-in playlist can't be hidden, deleted or renamed
+        SwipeRows.attach(dlg.getListView(),
+                pos -> pos >= 0 && pos < list.size() && !Managed.isManaged(list.get(pos)), pos -> {
+                    dlg.dismiss();
+                    swipeChoice(P_PREFIX + list.get(pos).id);
+                });
         dlg.getListView().setOnItemLongClickListener((p, v, pos, id) -> {
-            if (pos >= list.size()) return false;
+            if (pos >= list.size() || Managed.isManaged(list.get(pos))) return false;
             dlg.dismiss();
             renamePlaylist(list.get(pos).id);
             return true;
@@ -2773,7 +2779,7 @@ public class MainActivity extends Activity {
     /** Asks for a new name for a playlist and saves it. Channels stay loaded; only labels change. */
     private void renamePlaylist(final String sid) {
         final Source s = Store.source(this, sid);
-        if (s == null) return;
+        if (s == null || Managed.isManaged(s)) return;
         final EditText input = new EditText(this);
         input.setSingleLine(true);
         input.setText(s.name);
