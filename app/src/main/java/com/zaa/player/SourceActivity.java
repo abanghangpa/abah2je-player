@@ -147,6 +147,11 @@ public class SourceActivity extends Activity {
             }
         });
 
+        kodi = new KodiImporter(this, kodiTarget());
+        View kodiButton = findViewById(R.id.kodiImport);
+        kodiButton.setVisibility(editing ? View.GONE : View.VISIBLE);
+        kodiButton.setOnClickListener(v -> kodi.start());
+
         findViewById(R.id.pickFile).setOnClickListener(v -> pickFile());
         findViewById(R.id.save).setOnClickListener(v -> save());
         findViewById(R.id.cancel).setOnClickListener(v -> finish());
@@ -184,6 +189,10 @@ public class SourceActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == KodiImporter.REQ_ZIP) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) kodi.onZipPicked(data.getData());
+            return;
+        }
         if (requestCode != REQ_FILE || resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         try {
@@ -192,6 +201,56 @@ public class SourceActivity extends Activity {
         }
         fileUri = uri.toString();
         fileLabel.setText(uri.getLastPathSegment());
+    }
+
+    // ---------- Kodi add-on import ----------
+
+    private KodiImporter kodi;
+
+    /** What the Kodi import found fills this screen in; you check it and tap Save. */
+    private KodiImporter.Target kodiTarget() {
+        return new KodiImporter.Target() {
+            @Override
+            public void usePlaylist(String n, String link) {
+                type.check(R.id.typeUrl);
+                url.setText(link);
+                if (!n.isEmpty() && text(name).isEmpty()) name.setText(n);
+                toast("Playlist link filled in. Check it and tap Save.");
+            }
+
+            @Override
+            public void useXtream(String n, String srv, String user, String pass) {
+                type.check(R.id.typeXtream);
+                server.setText(srv);
+                username.setText(user);
+                password.setText(pass);
+                if (text(name).isEmpty()) name.setText(n);
+                toast("Xtream login filled in. Check it and tap Save.");
+            }
+
+            @Override
+            public void useStreams(String n, String m3u) {
+                // kept as a playlist file inside the app, so it loads like any M3U file
+                java.io.File dir = new java.io.File(getFilesDir(), "kodi");
+                String safe = n.replaceAll("[^A-Za-z0-9 ._-]", "").trim();
+                if (safe.isEmpty()) safe = "kodi";
+                java.io.File f = new java.io.File(dir, safe + "-" + System.currentTimeMillis() + ".m3u");
+                try {
+                    if (!dir.isDirectory() && !dir.mkdirs()) throw new java.io.IOException("can't make folder");
+                    try (java.io.OutputStream out = new java.io.FileOutputStream(f)) {
+                        out.write(m3u.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                } catch (java.io.IOException e) {
+                    toast("Couldn't save the streams: " + e.getMessage());
+                    return;
+                }
+                type.check(R.id.typeFile);
+                fileUri = Uri.fromFile(f).toString();
+                fileLabel.setText(f.getName());
+                if (text(name).isEmpty()) name.setText(n);
+                toast("Streams ready as a playlist. Tap Save.");
+            }
+        };
     }
 
     private static String text(EditText e) {
