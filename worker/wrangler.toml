@@ -18,7 +18,7 @@ GH_CATALOG_PATH = "catalog.json"
 #   npx wrangler kv namespace create BINDINGS
 [[kv_namespaces]]
 binding = "BINDINGS"
-id = "PASTE_KV_NAMESPACE_ID_HERE"
+id = "94f32085e8a44d238b9141052a4a5d1a"
 
 # Secrets (encrypted, never in the repo):
 #   npx wrangler secret put GH_TOKEN         # GitHub read token for the private repo
