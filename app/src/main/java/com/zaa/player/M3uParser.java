@@ -33,6 +33,9 @@ public final class M3uParser {
 
     private M3uParser() {}
 
+    /** A link line starts with "scheme://" (http, https, rtmp, udp, …), not just contains one somewhere. */
+    private static final java.util.regex.Pattern LINK_START = java.util.regex.Pattern.compile("^[A-Za-z][A-Za-z0-9+.-]*://");
+
     public static List<Channel> parse(Reader reader) throws IOException {
         BufferedReader br = reader instanceof BufferedReader
                 ? (BufferedReader) reader : new BufferedReader(reader, 64 * 1024);
@@ -142,7 +145,7 @@ public final class M3uParser {
 
             // A stream URL line. Anything without "scheme://" isn't one (stray text, or a binary file such as a
             // zip read by mistake): skip it, keeping the #EXTINF details for the real link that follows.
-            if (!line.contains("://")) continue;
+            if (!LINK_START.matcher(line).find()) continue;
             String url = line;
             int pipe = url.indexOf('|');
             if (pipe > 0) {

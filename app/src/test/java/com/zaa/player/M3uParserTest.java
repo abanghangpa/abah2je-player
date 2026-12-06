@@ -80,4 +80,11 @@ public class M3uParserTest {
         assertEquals("TV9", l.get(0).name);
         assertEquals("http://h/tv9.m3u8", l.get(0).url);
     }
+
+    @Test
+    public void linksInsideOtherTextAreNotChannels() throws Exception {
+        assertEquals(0, parse("<addon id=\"r\">\n  <info compressed=\"false\">https://x.example/addons.xml</info>\n</addon>\n").size());
+        List<Channel> l = parse("#EXTM3U\n#EXTINF:-1,A\n  rtmp://h/live/a\n#EXTINF:-1,B\nudp://@239.0.0.1:1234\n");
+        assertEquals(2, l.size());
+    }
 }
