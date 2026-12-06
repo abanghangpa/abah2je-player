@@ -127,6 +127,8 @@ public final class ChannelLoader {
             list = loadXtream(ctx, s);
         } else if (Source.TYPE_REPO.equals(s.type)) {
             list = loadRepoParts(ctx, s, listener);
+        } else if (Source.TYPE_JSON.equals(s.type)) {
+            list = loadJson(ctx, s);
         } else if (Source.TYPE_LINKS.equals(s.type)) {
             // links saved one by one: the M3U text lives in the playlist itself
             list = M3uParser.parse(new java.io.StringReader(s.url == null ? "" : s.url));
@@ -432,6 +434,44 @@ public final class ChannelLoader {
         }
         if (names.size() > 4) b.append(" +").append(names.size() - 4).append(" more");
         return b.toString();
+    }
+
+    /** A JSON channel list: download it (gzip'd is fine) and build the channels. */
+    static List<Channel> loadJson(Context ctx, Source s) throws IOException {
+        JsonChannels.Result r = readJson(ctx, s.url, s.userAgent, s.linkTemplate);
+        AppLog.i("json", s.name + ": " + r.items.size() + " channels" + (r.skipped > 0 ? ", " + r.skipped + " left out"
+                + (r.missing.isEmpty() ? "" : " (no value for " + JsonChannels.missingText(r) + ")") : ""));
+        List<Channel> out = new ArrayList<>(r.items.size());
+        for (JsonChannels.Item it : r.items) {
+            Channel c = new Channel(it.name, it.url, it.group.isEmpty() ? "Channels" : it.group,
+                    it.logo.isEmpty() ? null : it.logo, it.tvgId.isEmpty() ? null : it.tvgId,
+                    new java.util.LinkedHashMap<>(it.headers), it.drm, it.drm ? it.drmType : null,
+                    it.licence.isEmpty() ? null : it.licence, null);
+            if (it.chno > 0) c.chno = it.chno;
+            out.add(c);
+        }
+        if (out.isEmpty()) {
+            throw new IOException(!r.missing.isEmpty()
+                    ? "No channels: the link pattern's " + JsonChannels.missingText(r) + " isn't in this list's channels"
+                    : s.linkTemplate.isEmpty() ? "No channels with their own links: add a link pattern"
+                    : "No channels found in this JSON list");
+        }
+        return out;
+    }
+
+    /** Downloads and reads a JSON channel list; also used by the Add playlist screen's Test button. */
+    static JsonChannels.Result readJson(Context ctx, String url, String userAgent, String template) throws IOException {
+        byte[] body;
+        try (InputStream in = Http.open(ctx, url, userAgent)) {
+            body = KodiImport.gunzipIfNeeded(Http.readAll(in));
+        }
+        String text = new String(body, StandardCharsets.UTF_8);
+        if (!JsonChannels.looksLikeJson(text)) throw new IOException("That link doesn't return JSON");
+        try {
+            return JsonChannels.parse(text, template);
+        } catch (IllegalArgumentException e) {
+            throw new IOException(e.getMessage());
+        }
     }
 
     /**

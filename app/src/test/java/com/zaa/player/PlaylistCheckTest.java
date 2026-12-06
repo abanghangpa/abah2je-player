@@ -22,7 +22,7 @@ public class PlaylistCheckTest {
         assertTrue(zip.contains("Kodi"));
         assertNotNull(check(new byte[]{0, 1, 2, 3, 0, 0, 5, 6, 7, 0, 'a'}));
         assertNull(check("#EXTM3U\n#EXTINF:-1,Café TV ✓\nhttp://h/a.m3u8\n".getBytes(StandardCharsets.UTF_8)));
-        assertNull(check("﻿#EXTM3U\r\n".getBytes(StandardCharsets.UTF_8))); // BOM + CRLF
+        assertNull(check("\uFEFF#EXTM3U\r\n".getBytes(StandardCharsets.UTF_8))); // BOM + CRLF
         assertNull(check(new byte[0]));
         byte[] gz = {(byte) 0x1F, (byte) 0x8B, 8, 0, 0, 0, 0, 0, 0, 3};
         assertNull(check(gz));
