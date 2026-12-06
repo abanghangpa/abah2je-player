@@ -397,7 +397,9 @@ public final class ChannelLoader {
         List<String> added = new ArrayList<>();
         java.util.Set<String> known = new java.util.HashSet<>(s.knownPaths);
         boolean firstScan = known.isEmpty();
-        if (!firstScan && s.autoAddNew) {
+        // the built-in playlist picks up every list from the start (the user can't pick lists for it);
+        // ordinary repo playlists keep their manual picks and only auto-add lists added later
+        if (s.autoAddNew && (!firstScan || Managed.isManaged(s))) {
             for (String[] f : found) {
                 if (!known.contains(f[2]) && !pickedPaths.contains(f[2])) {
                     newParts.add(new String[]{f[0], f[1], f[2]});
