@@ -1,0 +1,17 @@
+{
+  "_comment": "This file lives in your SEPARATE playlist repo (e.g. abah2je-lessons), not in the app repo. A channel has EITHER a direct 'url' (the Worker redirects to it) OR a 'uid' (a Cloudflare Stream video UID, which the Worker signs). Add a channel = add a line here.",
+  "groups": [
+    {
+      "name": "Test (free-to-air)",
+      "channels": [
+        { "name": "Al Jazeera English", "url": "https://live-hls-apps-aje-fa.getaj.net/AJE/index.m3u8" }
+      ]
+    },
+    {
+      "name": "Form 4 · Add Maths",
+      "channels": [
+        { "name": "Chapter 1: Functions", "uid": "REPLACE_WITH_CLOUDFLARE_STREAM_UID" }
+      ]
+    }
+  ]
+}

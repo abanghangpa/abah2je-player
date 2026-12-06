@@ -97,6 +97,11 @@ public class SourceActivity extends Activity {
 
         String id = getIntent().getStringExtra(EXTRA_ID);
         source = id != null ? Store.source(this, id) : null;
+        if (Managed.isManaged(source)) { // the built-in playlist can't be edited
+            Toast.makeText(this, "This playlist is built in and can't be changed.", Toast.LENGTH_SHORT).show();
+            finish();
+            return;
+        }
         editing = source != null;
         if (!editing) source = new Source();
         for (int i = 0; i < DRM_TYPES.length; i++) if (DRM_TYPES[i].equals(source.drmType)) drmType.setSelection(i);
