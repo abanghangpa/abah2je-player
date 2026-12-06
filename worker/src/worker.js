@@ -1,23 +1,10 @@
 /**
- * abah2jer gatekeeper Worker — access-code sign-in, 1 device per code
- * ------------------------------------------------------------------
- *   GET /playlist?code=CODE&device=DEV   -> that user's M3U (only their lists); binds the code to the
- *                                           first device that uses it. Links point back at this Worker.
- *   GET /play/<id>.m3u8?code=CODE&device=DEV -> checks the code + device, then 302-redirects to the real
- *                                           stream (direct "url", or a signed Cloudflare Stream "uid").
- *   GET /reset?code=CODE&admin=ADMIN_KEY -> clears a code's device binding, so the user can move phones.
- *
- * Users live in a PRIVATE repo as users.json; the catalogue as catalog.json. Device bindings live in a
- * Cloudflare KV namespace (bound as BINDINGS). The phone only ever holds Worker addresses.
- *
- * Environment (see wrangler.toml / README.md):
- *   GH_OWNER, GH_REPO, GH_BRANCH         the PRIVATE repo holding users.json + catalog.json
- *   GH_USERS_PATH   (default users.json)
- *   GH_CATALOG_PATH (default catalog.json)
- *   GH_TOKEN                             GitHub read token for that private repo (secret)
- *   ADMIN_KEY                            secret; required to call /reset
- *   CF_CUSTOMER_SUBDOMAIN, STREAM_KEY_ID, STREAM_KEY_JWK   only for "uid" (Cloudflare Stream) channels
- *   BINDINGS                             KV namespace (code -> device id)
+ * abah2jer gatekeeper Worker — access codes, 1 device per code, auto-merged catalogue
+ *   GET /playlist?code=CODE&device=DEV   -> user's M3U = catalog.json (private) + every .m3u in X001 (public)
+ *   GET /play/<id>.m3u8?code=CODE&device=DEV -> checks code+device, 302 to the real stream
+ *   GET /reset?code=CODE&admin=ADMIN_KEY -> clears a code's device binding
+ *   GET /debug                           -> temporary health check (no secrets)
+ * YouTube links pass straight through to the app; everything else goes through /play (hidden/signed).
  */
 
 const TOKEN_TTL_SECONDS = 6 * 60 * 60;
@@ -27,12 +14,11 @@ export default {
     try {
       const url = new URL(request.url);
       if (request.method !== "GET" && request.method !== "HEAD") return text("Method not allowed", 405);
-
+      if (url.pathname === "/debug") return debug(env);
       if (url.pathname === "/reset") return reset(url, env);
       if (url.pathname === "/playlist") return playlist(url, env);
       const m = url.pathname.match(/^\/play\/([A-Za-z0-9_-]+)\.m3u8$/);
       if (m) return play(m[1], url, env);
-
       return text("abah2jer worker is running.", 200);
     } catch (e) {
       return text("Error: " + (e && e.message ? e.message : e), 500);
@@ -40,54 +26,115 @@ export default {
   },
 };
 
-// ---- auth: code + 1-device binding --------------------------------------
-
-/** Returns { user } when the code is valid and this device owns it, else { error: Response }. */
 async function authorize(url, env) {
   const code = (url.searchParams.get("code") || "").trim();
   const device = (url.searchParams.get("device") || "").trim();
   if (!code || !device) return { error: text("Sign in required", 401) };
-
   const users = await loadJson(env, env.GH_USERS_PATH || "users.json");
   const user = (Array.isArray(users) ? users : []).find((u) => u && u.code === code && u.active !== false);
   if (!user) return { error: text("Invalid or disabled code", 403) };
-
   if (!env.BINDINGS) return { error: text("Server not configured (no device store)", 500) };
   const key = "bind:" + code;
   const bound = await env.BINDINGS.get(key);
-  if (!bound) {
-    await env.BINDINGS.put(key, device); // first device claims the code
-  } else if (bound !== device) {
-    return { error: text("This code is already in use on another device.", 403) };
-  }
+  if (!bound) await env.BINDINGS.put(key, device);
+  else if (bound !== device) return { error: text("This code is already in use on another device.", 403) };
   return { user };
 }
 
-// ---- /playlist -----------------------------------------------------------
+async function loadGroups(env) {
+  const groups = [];
+  try {
+    const catalog = await loadJson(env, env.GH_CATALOG_PATH || "catalog.json");
+    for (const g of (catalog && catalog.groups) || []) {
+      const channels = (g.channels || []).filter((c) => c && c.name && (c.url || c.uid));
+      if (channels.length) groups.push({ id: g.id || slug(g.name || "lessons"), name: g.name || "", channels });
+    }
+  } catch (e) { /* catalog optional */ }
+  for (const g of await loadRepoM3uGroups(env)) groups.push(g);
+  return groups;
+}
+
+async function loadRepoM3uGroups(env) {
+  const owner = env.X001_OWNER, repo = env.X001_REPO, branch = env.X001_BRANCH || "main";
+  if (!owner || !repo) return [];
+  let paths = [];
+  try {
+    const r = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/trees/${branch}?recursive=1`,
+      { headers: { "User-Agent": "abah2jer-worker", Accept: "application/vnd.github+json" }, cf: { cacheTtl: 60, cacheEverything: true } });
+    if (!r.ok) return [];
+    const tree = await r.json();
+    paths = (tree.tree || []).filter((t) => t.type === "blob" && /\.m3u8?$/i.test(t.path)).map((t) => t.path);
+  } catch (e) { return []; }
+  const byName = new Map();
+  for (const path of paths) {
+    let body;
+    try {
+      const r = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${path}`,
+        { headers: { "User-Agent": "abah2jer-worker" }, cf: { cacheTtl: 60, cacheEverything: true } });
+      if (!r.ok) continue;
+      body = await r.text();
+    } catch (e) { continue; }
+    const fileName = path.replace(/^.*\//, "").replace(/\.m3u8?$/i, "");
+    for (const ch of parseM3u(body, fileName)) {
+      const gname = ch.group || fileName;
+      if (!byName.has(gname)) byName.set(gname, { id: slug(gname), name: gname, channels: [] });
+      byName.get(gname).channels.push(ch);
+    }
+  }
+  return [...byName.values()];
+}
+
+function parseM3u(body, defaultGroup) {
+  const out = [];
+  let name = null, group = null, logo = null, referrer = null;
+  for (const raw of String(body).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith("#EXTINF")) {
+      name = line.replace(/^#EXTINF:[^,]*,/, "").trim();
+      const gm = line.match(/group-title="([^"]*)"/i); group = gm ? gm[1] : null;
+      const lm = line.match(/tvg-logo="([^"]*)"/i); logo = lm ? lm[1] : null;
+      referrer = null;
+    } else if (line.toUpperCase().startsWith("#EXTVLCOPT")) {
+      const rm = line.match(/http-referrer=(.+)$/i); if (rm) referrer = rm[1].trim();
+    } else if (line && !line.startsWith("#")) {
+      if (name !== null) out.push({ name, url: line, group: group || defaultGroup, logo: logo || undefined, referrer: referrer || undefined });
+      name = null; group = null; logo = null; referrer = null;
+    }
+  }
+  return out;
+}
+
+function allowedFilter(user) {
+  if (!user || !Array.isArray(user.lists) || user.lists.includes("*")) return null;
+  return new Set(user.lists);
+}
+
+function isYouTube(u) {
+  return /(^https?:\/\/)?([a-z0-9-]+\.)*(youtube\.com|youtu\.be)\//i.test(u || "");
+}
 
 async function playlist(url, env) {
   const auth = await authorize(url, env);
   if (auth.error) return auth.error;
-
-  const catalog = await loadJson(env, env.GH_CATALOG_PATH || "catalog.json");
-  const groups = Array.isArray(catalog.groups) ? catalog.groups : [];
-  const allowAll = !Array.isArray(auth.user.lists) || auth.user.lists.includes("*");
-  const allowed = allowAll ? null : new Set(auth.user.lists);
-
+  const groups = await loadGroups(env);
+  const allowed = allowedFilter(auth.user);
   const code = encodeURIComponent(url.searchParams.get("code") || "");
   const device = encodeURIComponent(url.searchParams.get("device") || "");
   const base = url.origin;
   const lines = ["#EXTM3U"];
   for (const g of groups) {
     if (allowed && !allowed.has(g.id)) continue;
-    const channels = Array.isArray(g && g.channels) ? g.channels : [];
-    for (const ch of channels) {
+    for (const ch of g.channels) {
       if (!ch || !ch.name || (!ch.url && !ch.uid)) continue;
-      const id = await channelId(ch);
       const logo = ch.logo ? ` tvg-logo="${attr(ch.logo)}"` : "";
       lines.push(`#EXTINF:-1 group-title="${attr(g.name || "")}"${logo},${ch.name}`);
-      if (ch.referrer) lines.push(`#EXTVLCOPT:http-referrer=${ch.referrer}`);
-      lines.push(`${base}/play/${encodeURIComponent(id)}.m3u8?code=${code}&device=${device}`);
+      if (ch.url && isYouTube(ch.url)) {
+        lines.push(ch.url);
+      } else {
+        if (ch.referrer) lines.push(`#EXTVLCOPT:http-referrer=${ch.referrer}`);
+        const id = await channelId(ch);
+        lines.push(`${base}/play/${encodeURIComponent(id)}.m3u8?code=${code}&device=${device}`);
+      }
     }
   }
   return new Response(lines.join("\n") + "\n", {
@@ -97,21 +144,15 @@ async function playlist(url, env) {
 
 function attr(s) { return String(s).replace(/"/g, "'").replace(/[\r\n]/g, " "); }
 
-// ---- /play/<id> ----------------------------------------------------------
-
 async function play(id, url, env) {
   const auth = await authorize(url, env);
   if (auth.error) return auth.error;
-
-  const catalog = await loadJson(env, env.GH_CATALOG_PATH || "catalog.json");
-  const groups = Array.isArray(catalog.groups) ? catalog.groups : [];
-  const allowAll = !Array.isArray(auth.user.lists) || auth.user.lists.includes("*");
-  const allowed = allowAll ? null : new Set(auth.user.lists);
-
+  const groups = await loadGroups(env);
+  const allowed = allowedFilter(auth.user);
   for (const g of groups) {
     if (allowed && !allowed.has(g.id)) continue;
-    for (const ch of (g.channels || [])) {
-      if (!ch || (!ch.url && !ch.uid)) continue;
+    for (const ch of g.channels) {
+      if (!ch || (!ch.url && !ch.uid) || (ch.url && isYouTube(ch.url))) continue;
       if ((await channelId(ch)) !== id) continue;
       const target = ch.uid ? await signStreamUrl(ch.uid, env) : ch.url;
       return new Response(null, { status: 302, headers: { Location: target, "Cache-Control": "no-store" } });
@@ -125,7 +166,22 @@ async function channelId(ch) {
   return (await sha256hex(ch.url)).slice(0, 16);
 }
 
-// ---- /reset (admin: free a code for a new device) ------------------------
+async function debug(env) {
+  const out = {
+    hasGhToken: !!env.GH_TOKEN, hasBindings: !!env.BINDINGS,
+    gh: { owner: env.GH_OWNER, repo: env.GH_REPO, branch: env.GH_BRANCH },
+    x001: { owner: env.X001_OWNER, repo: env.X001_REPO, branch: env.X001_BRANCH },
+  };
+  try { const u = await loadJson(env, env.GH_USERS_PATH || "users.json"); out.users = Array.isArray(u) ? u.length : "not-array"; }
+  catch (e) { out.usersError = String((e && e.message) || e); }
+  try { const c = await loadJson(env, env.GH_CATALOG_PATH || "catalog.json"); out.catalogGroups = (c.groups || []).length; }
+  catch (e) { out.catalogError = String((e && e.message) || e); }
+  try { const g = await loadRepoM3uGroups(env); out.x001Groups = g.length; out.x001Channels = g.reduce((n, x) => n + x.channels.length, 0); }
+  catch (e) { out.x001Error = String((e && e.message) || e); }
+  try { if (env.BINDINGS) { await env.BINDINGS.put("debug:ping", "1"); out.kvWrite = "ok"; } }
+  catch (e) { out.kvError = String((e && e.message) || e); }
+  return new Response(JSON.stringify(out, null, 2), { headers: { "Content-Type": "application/json" } });
+}
 
 async function reset(url, env) {
   if (!env.ADMIN_KEY || (url.searchParams.get("admin") || "") !== env.ADMIN_KEY) return text("Forbidden", 403);
@@ -135,27 +191,18 @@ async function reset(url, env) {
   return text("Device binding cleared for " + code, 200);
 }
 
-// ---- Cloudflare Stream signing (for "uid" channels) ----------------------
-
 async function signStreamUrl(uid, env) {
   const sub = env.CF_CUSTOMER_SUBDOMAIN, kid = env.STREAM_KEY_ID, jwkJson = env.STREAM_KEY_JWK;
   if (!sub || !kid || !jwkJson) throw new Error("Cloudflare Stream signing is not configured");
   const now = Math.floor(Date.now() / 1000);
-  const token = await signJwtRS256(
-    { alg: "RS256", kid },
-    { sub: uid, kid, exp: now + TOKEN_TTL_SECONDS, nbf: now - 60 },
-    JSON.parse(jwkJson)
-  );
+  const token = await signJwtRS256({ alg: "RS256", kid }, { sub: uid, kid, exp: now + TOKEN_TTL_SECONDS, nbf: now - 60 }, JSON.parse(jwkJson));
   return `https://${sub}.cloudflarestream.com/${token}/manifest/video.m3u8`;
 }
-
-// ---- private-repo JSON ---------------------------------------------------
 
 async function loadJson(env, path) {
   const { GH_OWNER, GH_REPO, GH_BRANCH, GH_TOKEN } = env;
   if (!GH_OWNER || !GH_REPO || !GH_TOKEN) throw new Error("GitHub is not configured");
-  const api = `https://api.github.com/repos/${GH_OWNER}/${GH_REPO}/contents/${path}` +
-    `?ref=${encodeURIComponent(GH_BRANCH || "main")}`;
+  const api = `https://api.github.com/repos/${GH_OWNER}/${GH_REPO}/contents/${path}?ref=${encodeURIComponent(GH_BRANCH || "main")}`;
   const res = await fetch(api, {
     headers: { Authorization: `Bearer ${GH_TOKEN}`, Accept: "application/vnd.github.raw", "User-Agent": "abah2jer-worker" },
     cf: { cacheTtl: 30, cacheEverything: true },
@@ -164,7 +211,7 @@ async function loadJson(env, path) {
   return JSON.parse(await res.text());
 }
 
-// ---- crypto helpers ------------------------------------------------------
+function slug(s) { return String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "group"; }
 
 async function sha256hex(s) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
