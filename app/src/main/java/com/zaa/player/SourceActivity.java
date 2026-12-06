@@ -306,6 +306,10 @@ public class SourceActivity extends Activity {
                 toast("Choose a playlist file first");
                 return;
             }
+            if (!editing && KodiImporter.isKodiLink(Uri.decode(fileUri))) {
+                kodi.openLink(fileUri); // a Kodi zip picked as a playlist file
+                return;
+            }
             source.type = Source.TYPE_FILE;
             source.url = fileUri;
         } else {
@@ -345,6 +349,11 @@ public class SourceActivity extends Activity {
                     finish();
                     return;
                 }
+            }
+            if (!editing && KodiImporter.isKodiLink(link)) {
+                // a Kodi add-on / repo isn't a playlist: look inside it instead of saving junk channels
+                kodi.openLink(link.contains("://") ? link : "http://" + link);
+                return;
             }
             if (YouTube.isYouTubeLinks(link)) link = android.text.TextUtils.join("\n", YouTube.links(link));
             else if (!link.contains("://")) link = "http://" + link;

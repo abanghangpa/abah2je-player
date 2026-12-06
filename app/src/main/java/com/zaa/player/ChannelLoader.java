@@ -135,7 +135,7 @@ public final class ChannelLoader {
             list = loadYouTube(ctx, s);
             autoName(ctx, s, "YouTube");
         } else {
-            try (InputStream in = Http.open(ctx, s.url, s.userAgent)) {
+            try (InputStream in = playlistStream(Http.open(ctx, s.url, s.userAgent))) {
                 list = M3uParser.parse(new InputStreamReader(in, StandardCharsets.UTF_8));
             }
         }
@@ -432,6 +432,26 @@ public final class ChannelLoader {
         }
         if (names.size() > 4) b.append(" +").append(names.size() - 4).append(" more");
         return b.toString();
+    }
+
+    /**
+     * A playlist download checked before parsing: a gzip'd list is unpacked, and a zip (e.g. a Kodi add-on)
+     * or other binary file is refused, instead of its bytes turning into hundreds of junk "channels".
+     */
+    static InputStream playlistStream(InputStream raw) throws IOException {
+        java.io.BufferedInputStream in = new java.io.BufferedInputStream(raw, 64 * 1024);
+        in.mark(4096);
+        byte[] head = new byte[4096];
+        int n = 0, r;
+        while (n < head.length && (r = in.read(head, n, head.length - n)) > 0) n += r;
+        in.reset();
+        String why = PlaylistCheck.notAPlaylist(head, n);
+        if (why != null) {
+            in.close();
+            throw new IOException(why);
+        }
+        if (PlaylistCheck.isGzip(head, n)) return new java.util.zip.GZIPInputStream(in, 64 * 1024);
+        return in;
     }
 
     /** GitHub cut the last repo listing short (repos with ~100,000+ files): some lists may be missing. */
