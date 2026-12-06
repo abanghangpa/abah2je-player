@@ -15,7 +15,8 @@ public final class PlaylistCheck {
                     + "on the Add playlist screen.";
         }
         if (t.startsWith("<!doctype html") || t.startsWith("<html") || t.contains("<head") || t.contains("<body")) {
-            return "This link returns a web page, not a playlist. Check the link (it may need signing in or may have moved).";
+            return "This link returns a web page, not a playlist. If it's a site with folders of playlists, add it as "
+                    + "\"Lists from a GitHub repo or website folders\". Otherwise check the link (it may need signing in or may have moved).";
         }
         if (t.contains("<tv") || t.contains("<programme")) return "This is a TV guide (XMLTV), not a playlist.";
         return "This is an XML file, not a playlist.";

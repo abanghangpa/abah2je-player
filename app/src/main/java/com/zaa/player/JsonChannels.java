@@ -40,9 +40,9 @@ public final class JsonChannels {
     }
 
     private static final String[] NAME = {"name", "title", "channel_name", "channelName", "display_name", "displayName", "callsign"};
-    private static final String[] LINK = {"url", "stream_url", "streamUrl", "stream", "hls", "m3u8", "mpd", "link", "src", "playback_url"};
+    private static final String[] LINK = {"url", "stream_url", "streamUrl", "stream", "hls", "m3u8", "mpd", "link", "src", "playback_url", "mjh_master"};
     private static final String[] LOGO = {"logo", "logo_url", "logoUrl", "tvg_logo", "icon", "image", "thumbnail", "thumb"};
-    private static final String[] GROUP = {"group", "group_title", "category", "genre", "groups", "categories", "genres"};
+    private static final String[] GROUP = {"group", "group_title", "category", "genre", "groups", "categories", "genres", "network"};
     private static final String[] NUMBER = {"chno", "channel_number", "channelNumber", "number", "lcn", "num"};
     private static final String[] TVG = {"tvg_id", "tvgId", "epg_id", "epgId", "guide_id", "xmltv_id"};
     private static final String[] LICENCE = {"license_url", "licence_url", "licenseUrl", "license", "licence", "drm_license", "la_url"};
@@ -152,7 +152,7 @@ public final class JsonChannels {
         Object h = m.get("headers");
         if (h instanceof Map) {
             for (Map.Entry<String, Object> e : ((Map<String, Object>) h).entrySet()) {
-                if (e.getValue() instanceof String) it.headers.put(e.getKey(), (String) e.getValue());
+                if (e.getValue() instanceof String && !((String) e.getValue()).trim().isEmpty()) it.headers.put(e.getKey(), (String) e.getValue());
             }
         }
         r.items.add(it);

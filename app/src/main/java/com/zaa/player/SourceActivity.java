@@ -147,6 +147,11 @@ public class SourceActivity extends Activity {
             if (RepoLists.isRepoPage(pasted)) {
                 type.check(R.id.typeRepo);
                 repoUrl.setText(pasted);
+            } else if (WebFolders.isFolderLink(pasted)) {
+                // a site or folder: look through it for playlists straight away
+                type.check(R.id.typeRepo);
+                repoUrl.setText(pasted);
+                repoUrl.post(this::findLists);
             } else {
                 type.check(R.id.typeUrl);
                 url.setText(RepoLists.directFileUrl(pasted));
@@ -317,6 +322,7 @@ public class SourceActivity extends Activity {
             }
             source.type = Source.TYPE_REPO;
             source.repo = text(repoUrl);
+            if (RepoLists.parse(source.repo) == null && !source.repo.contains("://")) source.repo = "https://" + source.repo;
             source.autoAddNew = ((android.widget.CheckBox) findViewById(R.id.autoAddNew)).isChecked();
             source.parts = new ArrayList<>(pickedParts);
             if (foundLists != null) {
@@ -328,7 +334,7 @@ public class SourceActivity extends Activity {
             source.url = "";
             if (source.name.isEmpty()) {
                 RepoLists.Ref ref = RepoLists.parse(source.repo);
-                source.name = ref != null ? ref.repo : "GitHub lists";
+                source.name = ref != null ? ref.repo : WebFolders.display(source.repo);
             }
         } else if (t == R.id.typeJson) {
             String link = text(jsonUrl);
@@ -403,6 +409,10 @@ public class SourceActivity extends Activity {
                 kodi.openLink(link.contains("://") ? link : "http://" + link);
                 return;
             }
+            if (!editing && !folderChecked && WebFolders.mightBeFolder(link.contains("://") ? link : "https://" + link)) {
+                checkFolder(link.contains("://") ? link : "https://" + link);
+                return;
+            }
             if (YouTube.isYouTubeLinks(link)) link = android.text.TextUtils.join("\n", YouTube.links(link));
             else if (!link.contains("://")) link = "http://" + link;
             // An Xtream get.php link loads faster and with proper groups via the Xtream API
@@ -428,6 +438,43 @@ public class SourceActivity extends Activity {
         Store.setCurrent(this, source.id);
         setResult(RESULT_OK);
         finish();
+    }
+
+    // ---------- a web folder typed as a playlist link ----------
+
+    /** The playlist link was checked: it's a real playlist (or couldn't be told), so Save goes ahead. */
+    private boolean folderChecked;
+
+    /**
+     * A link like "i.mjh.nz" may be a site's folders of playlists rather than one playlist. If it's a web
+     * page, switch to picking lists from its folders; otherwise save it as the playlist it is.
+     */
+    private void checkFolder(final String link) {
+        final View saveButton = findViewById(R.id.save);
+        saveButton.setEnabled(false);
+        toast("Checking the link…");
+        Executors.newSingleThreadExecutor().execute(() -> {
+            String html = null;
+            try {
+                html = ChannelLoader.webPage(link);
+            } catch (Exception e) {
+                AppLog.w("repo", link + ": couldn't check it (" + e.getMessage() + ")");
+            }
+            final boolean folder = html != null;
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                saveButton.setEnabled(true);
+                if (folder) {
+                    AppLog.i("repo", link + ": a web page, looking through its folders for playlists");
+                    type.check(R.id.typeRepo);
+                    repoUrl.setText(link);
+                    findLists();
+                } else {
+                    folderChecked = true;
+                    save();
+                }
+            });
+        });
     }
 
     // ---------- JSON channel lists ----------
@@ -486,26 +533,30 @@ public class SourceActivity extends Activity {
     }
 
     private void findLists() {
-        final String link = text(repoUrl);
-        final RepoLists.Ref ref = RepoLists.parse(link);
-        if (ref == null) {
-            toast("That doesn't look like a GitHub repo link");
+        String typed = text(repoUrl);
+        if (RepoLists.parse(typed) == null && !typed.isEmpty() && !typed.contains("://")) typed = "https://" + typed;
+        final String link = typed;
+        if (RepoLists.parse(link) == null && !WebFolders.isWebLink(link)) {
+            toast("Enter a GitHub repo link or a web folder link");
             return;
         }
+        final String where = ChannelLoader.listsDisplay(link);
         if (foundLists != null && link.equals(foundFor)) {
             showListPicker();
             return;
         }
-        repoStatus.setText("Looking for playlists in " + ref.display() + "…");
+        repoStatus.setText(RepoLists.parse(link) != null ? "Looking for playlists in " + where + "…"
+                : "Looking through " + where + "'s folders for playlists… (can take a minute)");
         Executors.newSingleThreadExecutor().execute(() -> {
             try {
-                final List<String[]> found = ChannelLoader.findRepoLists(getApplicationContext(), ref);
+                final List<String[]> found = ChannelLoader.findLists(getApplicationContext(), link);
                 final boolean cut = ChannelLoader.lastListingCut;
                 final Set<String> streams = findStreamFolders(found);
                 runOnUiThread(() -> {
                     if (isFinishing()) return;
                     if (found.isEmpty()) {
-                        repoStatus.setText("No .m3u playlists found there");
+                        repoStatus.setText(RepoLists.parse(link) != null ? "No .m3u playlists found there"
+                                : "No playlists or JSON channel lists found in those folders");
                         return;
                     }
                     foundLists = found;
@@ -526,9 +577,9 @@ public class SourceActivity extends Activity {
                     }
                 });
             } catch (final Exception e) {
-                final String why = ChannelLoader.repoError(e);
-                AppLog.e("repo", ref.display() + ": couldn't read the repo (" + why + ")");
-                runOnUiThread(() -> repoStatus.setText("Couldn't read the repo: " + why
+                final String why = ChannelLoader.listsError(link, e);
+                AppLog.e("repo", where + ": couldn't read it (" + why + ")");
+                runOnUiThread(() -> repoStatus.setText("Couldn't read " + where + ": " + why
                         + (pickedParts.isEmpty() ? "" : ". Your picked lists still work.")));
             }
         });

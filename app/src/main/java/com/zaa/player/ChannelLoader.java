@@ -286,7 +286,7 @@ public final class ChannelLoader {
         if (f.notModified) {
             unchanged.incrementAndGet();
             try (InputStream in = new java.io.FileInputStream(body)) {
-                return new String(Http.readAll(in), StandardCharsets.UTF_8);
+                return new String(KodiImport.gunzipIfNeeded(Http.readAll(in)), StandardCharsets.UTF_8);
             }
         }
         bytes.addAndGet(f.body.length);
@@ -305,7 +305,7 @@ public final class ChannelLoader {
         } catch (IOException ignored) {
             // no room to keep a copy: it's just downloaded again next time
         }
-        return new String(f.body, StandardCharsets.UTF_8);
+        return new String(KodiImport.gunzipIfNeeded(f.body), StandardCharsets.UTF_8);
     }
 
     /**
@@ -315,6 +315,22 @@ public final class ChannelLoader {
     static List<Channel> parseList(String[] part, String text) throws IOException {
         String label = part[0], path = part.length > 2 ? part[2] : "";
         List<Channel> got = new ArrayList<>();
+        if (WebFolders.isJson(part[1]) || JsonChannels.looksLikeJson(text)) {
+            // a JSON channel list (e.g. from a web folder): its own groups go under the list's name
+            JsonChannels.Result r;
+            try {
+                r = JsonChannels.parse(text, "");
+            } catch (IllegalArgumentException e) {
+                throw new IOException(e.getMessage());
+            }
+            for (Channel c : jsonChannels(r)) {
+                Channel g = new Channel(c.name, c.url, "Channels".equals(c.group) ? label : label + Library.SEP + c.group,
+                        c.logo, c.tvgId, c.headers, c.drm, c.drmType, c.drmLicense, c.hlsKey);
+                g.chno = c.chno;
+                got.add(g);
+            }
+            return got;
+        }
         if (RepoLists.isHlsStream(text)) {
             got.add(new Channel(path.isEmpty() ? RepoLists.tidyName(label) : RepoLists.streamName(path), part[1],
                     RepoLists.folderLabel(path), null, null,
@@ -335,15 +351,14 @@ public final class ChannelLoader {
      * rate limit just means the saved picks are used as they are.
      */
     private static void syncWithRepo(Context ctx, Source s) {
-        RepoLists.Ref ref = RepoLists.parse(s.repo);
-        if (ref == null) return;
+        if (RepoLists.parse(s.repo) == null && !WebFolders.isWebLink(s.repo)) return;
         // a scan costs GitHub lookups (60 an hour per connection); once every 12 hours is plenty
         if (System.currentTimeMillis() - s.lastRepoScan < 12L * 3600_000L) return;
         List<String[]> found;
         try {
-            found = findRepoLists(ctx, ref);
+            found = findLists(ctx, s.repo);
         } catch (Exception e) {
-            AppLog.w("repo", ref.display() + ": couldn't check for new lists (" + repoError(e)
+            AppLog.w("repo", listsDisplay(s.repo) + ": couldn't check for new lists (" + listsError(s.repo, e)
                     + "); using the picked lists as they are");
             return;
         }
@@ -443,6 +458,18 @@ public final class ChannelLoader {
         JsonChannels.Result r = readJson(ctx, s.url, s.userAgent, s.linkTemplate);
         AppLog.i("json", s.name + ": " + r.items.size() + " channels" + (r.skipped > 0 ? ", " + r.skipped + " left out"
                 + (r.missing.isEmpty() ? "" : " (no value for " + JsonChannels.missingText(r) + ")") : ""));
+        List<Channel> out = jsonChannels(r);
+        if (out.isEmpty()) {
+            throw new IOException(!r.missing.isEmpty()
+                    ? "No channels: the link pattern's " + JsonChannels.missingText(r) + " isn't in this list's channels"
+                    : s.linkTemplate.isEmpty() ? "No channels with their own links: add a link pattern"
+                    : "No channels found in this JSON list");
+        }
+        return out;
+    }
+
+    /** A JSON list's channels; ones without a group go under "Channels". */
+    static List<Channel> jsonChannels(JsonChannels.Result r) {
         List<Channel> out = new ArrayList<>(r.items.size());
         for (JsonChannels.Item it : r.items) {
             Channel c = new Channel(it.name, it.url, it.group.isEmpty() ? "Channels" : it.group,
@@ -451,12 +478,6 @@ public final class ChannelLoader {
                     it.licence.isEmpty() ? null : it.licence, null);
             if (it.chno > 0) c.chno = it.chno;
             out.add(c);
-        }
-        if (out.isEmpty()) {
-            throw new IOException(!r.missing.isEmpty()
-                    ? "No channels: the link pattern's " + JsonChannels.missingText(r) + " isn't in this list's channels"
-                    : s.linkTemplate.isEmpty() ? "No channels with their own links: add a link pattern"
-                    : "No channels found in this JSON list");
         }
         return out;
     }
@@ -509,6 +530,13 @@ public final class ChannelLoader {
         }
     }
 
+    /** Why finding a GitHub repo's or web folder's lists failed, in plain words. */
+    public static String listsError(String link, Exception e) {
+        if (RepoLists.parse(link) != null) return repoError(e);
+        if (e instanceof Http.HttpError && ((Http.HttpError) e).code == 404) return "not found (check the link)";
+        return e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+    }
+
     /** A short, plain reason for a failed repo lookup (GitHub's hourly limit explained). */
     public static String repoError(Exception e) {
         if (e instanceof Http.HttpError && ((Http.HttpError) e).limited) {
@@ -524,6 +552,81 @@ public final class ChannelLoader {
         }
         return e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
     }
+
+    /** A GitHub repo's lists, or a web folder's (walked page by page); {label, url, path}. */
+    public static List<String[]> findLists(Context ctx, String link) throws Exception {
+        RepoLists.Ref ref = RepoLists.parse(link);
+        if (ref != null) return findRepoLists(ctx, ref);
+        lastListingCut = false;
+        long t0 = System.currentTimeMillis();
+        List<String[]> l = WebFolders.crawl(link, WEB);
+        AppLog.i("repo", WebFolders.display(link) + ": " + l.size() + " lists found in web folders ("
+                + (System.currentTimeMillis() - t0) / 1000 + " s)");
+        return l;
+    }
+
+    /** The link's HTML if it's a web page (a site or folder), else null. */
+    public static String webPage(String link) throws IOException {
+        return WEB.page(link);
+    }
+
+    /** "owner/repo" for GitHub, "site/folder" for a web folder. */
+    public static String listsDisplay(String link) {
+        RepoLists.Ref ref = RepoLists.parse(link);
+        return ref != null ? ref.display() : WebFolders.display(link);
+    }
+
+    /** Up to {@code max} bytes from the start of a link, without failing when the file is bigger. */
+    private static byte[] head(String url, int max) throws IOException {
+        try (InputStream in = Http.open(null, url, null)) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while (out.size() < max && (n = in.read(buf, 0, Math.min(buf.length, max - out.size()))) > 0) {
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    /** The network side of walking web folders. */
+    private static final WebFolders.Fetcher WEB = new WebFolders.Fetcher() {
+        @Override
+        public String page(String url) throws IOException {
+            byte[] b = head(url, 4 * 1024 * 1024);
+            String text = new String(b, StandardCharsets.UTF_8);
+            String t = text.trim().toLowerCase(java.util.Locale.ROOT);
+            boolean html = t.startsWith("<!doctype html") || t.startsWith("<html") || t.contains("<body")
+                    || t.contains("<a href");
+            return html ? text : null;
+        }
+
+        @Override
+        public boolean isPlaylist(String url) {
+            try {
+                String t = new String(head(url, 1024), StandardCharsets.UTF_8);
+                if (t.startsWith("\uFEFF")) t = t.substring(1);
+                return t.trim().startsWith("#EXTM3U");
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @Override
+        public int jsonChannels(String url) {
+            try {
+                byte[] b;
+                try (InputStream in = Http.open(null, url, null)) {
+                    b = KodiImport.gunzipIfNeeded(Http.readAll(in));
+                }
+                String text = new String(b, StandardCharsets.UTF_8);
+                if (!JsonChannels.looksLikeJson(text)) return 0;
+                return JsonChannels.parse(text, "").items.size();
+            } catch (Exception | OutOfMemoryError e) {
+                return 0;
+            }
+        }
+    };
 
     /**
      * Lists every .m3u/.m3u8 in a GitHub repo (or one folder of it): {label, rawUrl, path}, sorted by label.
