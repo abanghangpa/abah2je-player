@@ -1872,6 +1872,8 @@ public class MainActivity extends Activity {
         items.add(fav ? "☆ Remove from favourites" : "★ Add to favourites");
         actions.add(() -> toggleFavouriteChannel(c));
         if (deletable) {
+            items.add("✎ Rename");
+            actions.add(() -> renameLink(s, c));
             items.add("🗑 Delete this link");
             actions.add(() -> new AlertDialog.Builder(this)
                     .setMessage("Delete \"" + c.name + "\" from " + nameOf(s) + "?")
@@ -1882,6 +1884,63 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle(c.name)
                 .setItems(items.toArray(new String[0]), (d, which) -> actions.get(which).run())
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** Renames a link you added (YouTube folder or Saved links); favourites follow the new name. */
+    private void renameLink(final Source s, final Channel c) {
+        final EditText box = new EditText(this);
+        box.setSingleLine(true);
+        box.setText(c.name);
+        box.setSelectAllOnFocus(true);
+        new AlertDialog.Builder(this)
+                .setTitle("Rename")
+                .setView(box)
+                .setPositiveButton("Save", (d, w) -> {
+                    String name = box.getText().toString().trim();
+                    if (name.isEmpty() || name.equals(c.name)) return;
+                    if (Source.TYPE_LINKS.equals(s.type)) {
+                        String line = savedLinkOf(s, c);
+                        String[] lines = s.url.split("\n", -1);
+                        for (int i = 1; i < lines.length; i++) {
+                            if (lines[i].trim().equals(line) && lines[i - 1].trim().startsWith("#EXTINF")) {
+                                String inf = lines[i - 1];
+                                int comma = inf.lastIndexOf(',');
+                                lines[i - 1] = (comma >= 0 ? inf.substring(0, comma + 1) : inf + ",") + name;
+                                break;
+                            }
+                        }
+                        s.url = android.text.TextUtils.join("\n", lines);
+                        Store.saveSource(this, s);
+                    } else {
+                        Store.setYtName(this, c.url, name);
+                    }
+                    Channel renamed = new Channel(name, c.url, c.group, c.logo, c.tvgId, c.headers, c.drm,
+                            c.drmType, c.drmLicense, c.hlsKey);
+                    renamed.key = s.id + "|" + name;
+                    if (c.key != null && favs.remove(c.key)) { // keep it a favourite
+                        favs.add(renamed.key);
+                        Store.setFavourites(this, favs);
+                    }
+                    List<Channel> l = channelsBySource.get(s.id);
+                    if (l != null) {
+                        final List<Channel> now = new ArrayList<>(l);
+                        for (int i = 0; i < now.size(); i++) {
+                            if (now.get(i) == c || now.get(i).url.equals(c.url)) now.set(i, renamed);
+                        }
+                        channelsBySource.put(s.id, now);
+                        final File cache = Store.cacheFile(this, s.id);
+                        modelExec.execute(() -> {
+                            try {
+                                ChannelCache.write(cache, now);
+                            } catch (java.io.IOException ignored) {
+                            }
+                        });
+                    }
+                    rebuildGroups();
+                    Toast.makeText(this, "Renamed: " + name, Toast.LENGTH_SHORT).show();
+                })
                 .setNegativeButton("Cancel", null)
                 .show();
     }

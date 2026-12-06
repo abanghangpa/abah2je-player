@@ -537,6 +537,27 @@ public final class Store {
         return h != null && n.length() == 8 && h.equals(hashPin("recovery:" + n));
     }
 
+    /** Names you gave YouTube links (video id or link -> name); they win over YouTube's own. */
+    public static String ytName(Context c, String link) {
+        String id = YouTube.videoId(link);
+        try {
+            return new org.json.JSONObject(prefs(c).getString("ytNames", "{}")).optString(id != null ? id : link, null);
+        } catch (org.json.JSONException e) {
+            return null;
+        }
+    }
+
+    public static void setYtName(Context c, String link, String name) {
+        String id = YouTube.videoId(link);
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(prefs(c).getString("ytNames", "{}"));
+            if (name == null || name.trim().isEmpty()) o.remove(id != null ? id : link);
+            else o.put(id != null ? id : link, name.trim());
+            prefs(c).edit().putString("ytNames", o.toString()).apply();
+        } catch (org.json.JSONException ignored) {
+        }
+    }
+
     public static void setFavourites(Context c, Set<String> favs) {
         prefs(c).edit().putStringSet(KEY_FAVS, new HashSet<>(favs)).apply();
     }
