@@ -141,6 +141,23 @@ public class MainActivity extends Activity {
     private final java.util.concurrent.atomic.AtomicBoolean sweeping = new java.util.concurrent.atomic.AtomicBoolean();
     private final java.util.concurrent.LinkedBlockingDeque<Channel> sweepQueue = new java.util.concurrent.LinkedBlockingDeque<>();
     private final java.util.concurrent.LinkedBlockingDeque<Channel> sweepPriority = new java.util.concurrent.LinkedBlockingDeque<>();
+    /**
+     * Links the sweep already checked while the app is open ("key|link hash"). Channels with the same name in
+     * one playlist share a status entry, so without this two working links would keep overwriting each
+     * other's result and the sweep would re-check them, and rebuild the list, every few seconds forever.
+     */
+    private final Set<String> sweptLinks =
+            java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+    private final java.util.concurrent.atomic.AtomicInteger sweepRoundStart = new java.util.concurrent.atomic.AtomicInteger();
+
+    private static String sweptKey(Channel c) {
+        return c.key + "|" + c.url.hashCode();
+    }
+
+    /** Still needs its first check, and wasn't already checked since the app opened. */
+    private boolean wantsSweep(StatusStore st, Channel c) {
+        return st.needsSweep(c) && !sweptLinks.contains(sweptKey(c));
+    }
     private final java.util.concurrent.atomic.AtomicInteger sweptNow = new java.util.concurrent.atomic.AtomicInteger();
     private final java.util.concurrent.atomic.AtomicInteger sweepWorkersLeft = new java.util.concurrent.atomic.AtomicInteger();
     private long lastSweepRebuild;
@@ -1596,22 +1613,25 @@ public class MainActivity extends Activity {
             }
             // favourites first, then what you watched lately, then channels with a quality tag (fills the
             // Quality folder fast), then the rest. Results are kept per link, so a refresh doesn't start over.
-            for (Channel c : everything) if (favSnapshot.contains(c.key) && st.needsSweep(c)) sweepQueue.add(c);
+            Set<String> queued = new HashSet<>();
+            for (Channel c : everything) if (favSnapshot.contains(c.key) && wantsSweep(st, c) && queued.add(sweptKey(c))) sweepQueue.add(c);
             for (Channel c : everything) {
-                if (!favSnapshot.contains(c.key) && recentKeys.contains(c.key) && st.needsSweep(c)) sweepQueue.add(c);
+                if (!favSnapshot.contains(c.key) && recentKeys.contains(c.key) && wantsSweep(st, c)
+                        && queued.add(sweptKey(c))) sweepQueue.add(c);
             }
             for (Channel c : everything) {
                 if (favSnapshot.contains(c.key) || recentKeys.contains(c.key)) continue;
-                if (c.nameTier() != null && st.needsSweep(c)) sweepQueue.add(c);
+                if (c.nameTier() != null && wantsSweep(st, c) && queued.add(sweptKey(c))) sweepQueue.add(c);
             }
             for (Channel c : everything) {
                 if (favSnapshot.contains(c.key) || recentKeys.contains(c.key)) continue;
-                if (c.nameTier() == null && st.needsSweep(c)) sweepQueue.add(c);
+                if (c.nameTier() == null && wantsSweep(st, c) && queued.add(sweptKey(c))) sweepQueue.add(c);
             }
             if (sweepQueue.isEmpty() && sweepPriority.isEmpty()) {
                 sweeping.set(false);
                 return;
             }
+            sweepRoundStart.set(sweptNow.get());
             sweepWorkersLeft.set(SWEEP_WORKERS);
             for (int i = 0; i < SWEEP_WORKERS; i++) sweepExec.execute(() -> sweepWorker(app, st, gen));
         });
@@ -1637,7 +1657,7 @@ public class MainActivity extends Activity {
                 Channel c = sweepPriority.pollFirst();
                 if (c == null) c = sweepQueue.pollFirst();
                 if (c == null) break; // all done
-                if (!st.needsSweep(c)) continue;
+                if (!wantsSweep(st, c)) continue;
                 long start = System.currentTimeMillis();
                 Source s = sourcesById.get(lib.sourceIdOf.get(c));
                 int r = StreamProbe.check(c.url, StreamHeaders.forChannel(c, s != null ? s.userAgent : null));
@@ -1656,6 +1676,7 @@ public class MainActivity extends Activity {
                     }
                     st.setOffline(c);
                 }
+                sweptLinks.add(sweptKey(c));
                 int n = sweptNow.incrementAndGet();
                 if (n % 100 == 0) st.save();
                 if (n % 25 == 0) runOnUiThread(this::onSweepProgress);
@@ -1666,9 +1687,10 @@ public class MainActivity extends Activity {
         } finally {
             if (gen == sweepGen.get() && sweepWorkersLeft.decrementAndGet() == 0) {
                 sweeping.set(false);
-                AppLog.i("sweep", "round finished: " + sweptNow.get() + " checked so far");
+                int thisRound = sweptNow.get() - sweepRoundStart.get();
+                AppLog.i("sweep", "round finished: " + thisRound + " checked, " + sweptNow.get() + " so far");
                 st.save();
-                runOnUiThread(() -> {
+                if (thisRound > 0) runOnUiThread(() -> {
                     if (isFinishing()) return;
                     lastSweepRebuild = System.currentTimeMillis();
                     rebuildGroups(); // show the final results
