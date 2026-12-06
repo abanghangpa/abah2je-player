@@ -33,7 +33,7 @@ public final class Managed {
      * built-in playlist is gated by an access code (see sign-in below) and this takes precedence over
      * the two test options. Empty = no sign-in.
      */
-    public static final String WORKER_BASE = "";
+    public static final String WORKER_BASE = "https://abah2je.jimi72797.workers.dev";
 
     /** TEST: every .m3u in this public repo becomes a list (no sign-in). Used only when WORKER_BASE is empty. */
     public static final String REPO_URL = "https://github.com/abanghangpa/X001";
