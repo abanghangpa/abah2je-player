@@ -2826,6 +2826,26 @@ public class MainActivity extends Activity {
     private android.app.Dialog settingsDialog;
     private android.widget.LinearLayout settingsBody;
 
+    private void promptSignIn() {
+        final EditText box = new EditText(this);
+        box.setHint("Access code");
+        box.setSingleLine(true);
+        new AlertDialog.Builder(this)
+                .setTitle("Sign in to abah2jer")
+                .setMessage("Enter the access code you were given. It works on this one device only.")
+                .setView(box)
+                .setPositiveButton("Sign in", (d, w) -> {
+                    String code = box.getText().toString().trim();
+                    if (code.isEmpty()) return;
+                    Managed.signIn(this, code);
+                    reloadEverything();
+                    renderSettings();
+                    Toast.makeText(this, "Signed in. Loading your lessons…", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
     private void showSettings() {
         if (settingsDialog != null && settingsDialog.isShowing()) return;
         settingsDialog = new android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar);
@@ -2900,6 +2920,25 @@ public class MainActivity extends Activity {
         settingsRow(pl, 0, "Manage playlists", String.valueOf(Store.sources(this).size()), false, this::showPlaylists);
         settingsRow(pl, 0, "Hidden playlists, lists & groups", String.valueOf(Store.hidden(this).size()), false,
                 this::showHiddenManager);
+
+        // ABAH2JER (access-code sign-in), only when the Worker is configured
+        if (Managed.authMode()) {
+            android.widget.LinearLayout acc = settingsSection("ABAH2JER", false);
+            if (Managed.isSignedIn(this)) {
+                settingsRow(acc, 0, "abah2jer sign-in", "Signed in", false, () -> new AlertDialog.Builder(this)
+                        .setTitle("Sign out of abah2jer?")
+                        .setMessage("The locked playlist is removed from this device until you sign in again with a code.")
+                        .setPositiveButton("Sign out", (d, w) -> {
+                            Managed.signOut(this);
+                            reloadEverything();
+                            renderSettings();
+                        })
+                        .setNegativeButton("Cancel", null)
+                        .show());
+            } else {
+                settingsRow(acc, 0, "Sign in to abah2jer", "Enter your access code", false, this::promptSignIn);
+            }
+        }
 
         // PLAYBACK
         android.widget.LinearLayout pb = settingsSection("PLAYBACK", false);

@@ -7,7 +7,7 @@ name: Deploy Worker
 # Set these in the repo: Settings -> Secrets and variables -> Actions -> New repository secret
 #   CLOUDFLARE_API_TOKEN   (required) a Cloudflare API token with "Edit Workers" permission
 #   CLOUDFLARE_ACCOUNT_ID  (required) your Cloudflare account id
-#   APP_KEY                (required) any long random string; the same value goes in the app
+#   ADMIN_KEY                (required) any long random string; the same value goes in the app
 #   GH_TOKEN               (only if the X001 catalogue repo is PRIVATE) a GitHub read token
 #   STREAM_KEY_JWK         (only for your own Cloudflare Stream lessons) the signing key JWK
 
@@ -29,10 +29,10 @@ jobs:
           workingDirectory: worker
           # upload the Worker's own secrets on each deploy (empty ones are harmless)
           secrets: |
-            APP_KEY
+            ADMIN_KEY
             GH_TOKEN
             STREAM_KEY_JWK
         env:
-          APP_KEY: ${{ secrets.APP_KEY }}
+          ADMIN_KEY: ${{ secrets.ADMIN_KEY }}
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
           STREAM_KEY_JWK: ${{ secrets.STREAM_KEY_JWK }}

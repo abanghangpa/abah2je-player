@@ -1,41 +1,44 @@
 package com.zaa.player;
 
 import android.content.Context;
+import android.content.SharedPreferences;
+import android.net.Uri;
 
 import java.util.List;
+import java.util.UUID;
 
 /**
- * The built-in, locked default playlist.
+ * The built-in, locked default playlist — and the access-code sign-in that gates it.
  *
- * <p>abah2jer still plays only the playlists the user adds — this adds one playlist on top that the
- * app controls: it can't be edited, renamed, deleted, hidden, exported or shared. The user's own
+ * <p>abah2jer still plays only the playlists the user adds; this adds one playlist on top that the app
+ * controls and that can't be edited, renamed, deleted, hidden, exported or shared. The user's own
  * "Add playlist" flow is untouched.
  *
- * <p>Two ways to point it at your content, in order of precedence:
+ * <p>Three ways to point it at content, in order of precedence:
  * <ol>
- *   <li>{@link #REPO_URL} — a GitHub repo of playlists. The app loads EVERY {@code .m3u} it finds and
- *       auto-adds new ones, so you add lessons/channels by dropping files in the repo, no rebuild.
- *       Best for several lists. The repo must be public (or the app can't read it without a token).</li>
- *   <li>{@link #WORKER_PLAYLIST_URL} — a single M3U link, or your Worker's endpoint (which hides the
- *       real source and signs links). Used only when REPO_URL is empty.</li>
+ *   <li>{@link #WORKER_BASE} — the Worker, with per-user access codes. The user signs in with a code;
+ *       the code is bound to their one device; the Worker returns only that user's lists and signs the
+ *       links. This is the "registered users only, no sharing" setup.</li>
+ *   <li>{@link #REPO_URL} — every {@code .m3u} in a public GitHub repo (no sign-in). Used for testing.</li>
+ *   <li>{@link #WORKER_PLAYLIST_URL} — a single M3U link (no sign-in).</li>
  * </ol>
- * Leave both empty to disable the built-in playlist (the app then behaves as before).
+ * All empty: no built-in playlist (the app behaves as before).
  */
 public final class Managed {
 
     private Managed() {}
 
     /**
-     * A GitHub repo whose {@code .m3u} files become the built-in playlist's lists. New files added to
-     * the repo are picked up automatically. Public repos only.
-     * e.g. "https://github.com/abanghangpa/X001"
+     * The Worker's base address, e.g. "https://abah2je.<your-subdomain>.workers.dev". When set, the
+     * built-in playlist is gated by an access code (see sign-in below) and this takes precedence over
+     * the two test options. Empty = no sign-in.
      */
+    public static final String WORKER_BASE = "";
+
+    /** TEST: every .m3u in this public repo becomes a list (no sign-in). Used only when WORKER_BASE is empty. */
     public static final String REPO_URL = "https://github.com/abanghangpa/X001";
 
-    /**
-     * A single M3U link, or the Worker's "/playlist?app=KEY" endpoint. Used only when {@link #REPO_URL}
-     * is empty. The Worker keeps the real source hidden and signs short-lived links (see worker/).
-     */
+    /** TEST: a single M3U link (no sign-in). Used only when WORKER_BASE and REPO_URL are empty. */
     public static final String WORKER_PLAYLIST_URL = "";
 
     /** The name shown for the built-in playlist. */
@@ -46,6 +49,10 @@ public final class Managed {
 
     /** A fixed id so the seeded playlist is recognised and re-seeded if it ever goes missing. */
     public static final String ID = "managed-default";
+
+    private static final String AUTH_PREFS = "abah2jer";
+    private static final String KEY_CODE = "code";
+    private static final String KEY_DEVICE = "device";
 
     /** Is this the built-in, locked playlist? */
     public static boolean isManaged(Source s) {
@@ -58,32 +65,101 @@ public final class Managed {
         return false;
     }
 
+    // ---- access-code sign-in --------------------------------------------
+
+    /** The content is gated by an access code (the Worker is configured). */
+    public static boolean authMode() {
+        return !WORKER_BASE.trim().isEmpty();
+    }
+
+    /** The signed-in code, or null. */
+    public static String code(Context c) {
+        String s = auth(c).getString(KEY_CODE, null);
+        return s == null || s.isEmpty() ? null : s;
+    }
+
+    public static boolean isSignedIn(Context c) {
+        return authMode() && code(c) != null;
+    }
+
+    /** A random id for this install, made once and kept, so a code can be bound to one device. */
+    public static String deviceId(Context c) {
+        SharedPreferences p = auth(c);
+        String id = p.getString(KEY_DEVICE, null);
+        if (id == null || id.isEmpty()) {
+            id = UUID.randomUUID().toString();
+            p.edit().putString(KEY_DEVICE, id).apply();
+        }
+        return id;
+    }
+
+    /** Save the code and (re)create the built-in playlist pointing at the Worker with code + device. */
+    public static void signIn(Context c, String code) {
+        auth(c).edit().putString(KEY_CODE, code == null ? "" : code.trim()).apply();
+        seedIfNeeded(c);
+        Store.cacheFile(c, ID).delete();
+    }
+
+    /** Forget the code and remove the built-in playlist. */
+    public static void signOut(Context c) {
+        auth(c).edit().remove(KEY_CODE).apply();
+        Store.deleteSource(c, ID);
+    }
+
+    private static String playlistUrl(Context c) {
+        return WORKER_BASE.trim() + "/playlist?code=" + Uri.encode(code(c)) + "&device=" + Uri.encode(deviceId(c));
+    }
+
+    private static SharedPreferences auth(Context c) {
+        return c.getSharedPreferences(AUTH_PREFS, Context.MODE_PRIVATE);
+    }
+
+    // ---- seeding --------------------------------------------------------
+
     /**
-     * Adds the built-in playlist if it isn't there. Called on every launch, so the playlist is
-     * permanent: it comes back on the next start even if its data is ever cleared. Does nothing when
-     * neither {@link #REPO_URL} nor {@link #WORKER_PLAYLIST_URL} is set.
+     * Adds (or refreshes) the built-in playlist. Called on every launch, so it's permanent.
+     * In auth mode it exists only while signed in, and its URL is rebuilt from the current code + device.
      */
     public static void seedIfNeeded(Context c) {
+        if (authMode()) {
+            if (!isSignedIn(c)) {           // signed out: no built-in playlist
+                if (exists(c)) Store.deleteSource(c, ID);
+                return;
+            }
+            Source s = managedSource(c);
+            s.type = Source.TYPE_URL;
+            s.url = playlistUrl(c);
+            save(c, s);
+            return;
+        }
+        // test modes (no sign-in)
         if (exists(c)) return;
         boolean repo = !REPO_URL.trim().isEmpty();
         boolean single = !WORKER_PLAYLIST_URL.trim().isEmpty();
         if (!repo && !single) return;
-
-        Source s = new Source();
-        s.id = ID;
-        s.managed = true;
-        s.name = NAME;
-        s.refreshHours = REFRESH_HOURS;
+        Source s = managedSource(c);
         if (repo) {
-            // every .m3u in the repo becomes a list; new ones are added automatically on the next scan
             s.type = Source.TYPE_REPO;
             s.repo = REPO_URL.trim();
             s.autoAddNew = true;
-            // parts/knownPaths are filled on the first load (see ChannelLoader.syncWithRepo)
         } else {
             s.type = Source.TYPE_URL;
             s.url = WORKER_PLAYLIST_URL.trim();
         }
+        save(c, s);
+    }
+
+    private static Source managedSource(Context c) {
+        for (Source s : Store.sources(c)) if (isManaged(s)) return s;
+        Source s = new Source();
+        s.id = ID;
+        return s;
+    }
+
+    private static void save(Context c, Source s) {
+        s.managed = true;
+        s.name = NAME;
+        s.refreshHours = REFRESH_HOURS;
         Store.saveSource(c, s);
         Store.cacheFile(c, s.id).delete();
         if (Store.current(c) == null) Store.setCurrent(c, s.id);

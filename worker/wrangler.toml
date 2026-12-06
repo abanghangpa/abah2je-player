@@ -2,18 +2,25 @@ name = "abah2je"
 main = "src/worker.js"
 compatibility_date = "2024-11-01"
 
-# Non-secret settings. Point these at your SEPARATE playlist repo (not the app repo).
+# Point these at your PRIVATE repo holding users.json + catalog.json.
 [vars]
 GH_OWNER = "abanghangpa"
-GH_REPO = "X001"              # the catalogue repo
-GH_PATH = "catalog.json"
+GH_REPO = "suka2jer"            # PRIVATE repo: users.json + catalog.json
 GH_BRANCH = "main"
+GH_USERS_PATH = "users.json"
+GH_CATALOG_PATH = "catalog.json"
 
 # For your own lessons on Cloudflare Stream (channels with a "uid"), also set:
 # CF_CUSTOMER_SUBDOMAIN = "customer-xxxxxxxxxxxxxxxx"
 # STREAM_KEY_ID = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 
-# Secrets are NOT set here. Add them once with wrangler (encrypted, never in the repo):
-#   npx wrangler secret put APP_KEY          # required: any long random string (also goes in the app)
-#   npx wrangler secret put GH_TOKEN         # only if the catalogue repo is PRIVATE
+# Device bindings (1 device per code) live here. Create it once, then paste its id below:
+#   npx wrangler kv namespace create BINDINGS
+[[kv_namespaces]]
+binding = "BINDINGS"
+id = "94f32085e8a44d238b9141052a4a5d1a"
+
+# Secrets (encrypted, never in the repo):
+#   npx wrangler secret put GH_TOKEN         # GitHub read token for the private repo
+#   npx wrangler secret put ADMIN_KEY        # a password you choose, to call /reset
 #   npx wrangler secret put STREAM_KEY_JWK   # only for Cloudflare Stream "uid" channels

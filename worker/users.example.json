@@ -1,0 +1,15 @@
+[
+  {
+    "_comment": "One object per registered user. Lives in your PRIVATE repo. To register someone, add a line. To cut them off, set active:false or delete the line. A code is bound to the first device that uses it (1 device per code); clear it with /reset?code=...&admin=YOUR_ADMIN_KEY when they change phones.",
+    "code": "ALI-7F3K9Q",
+    "name": "Ali",
+    "lists": ["*"],
+    "active": true
+  },
+  {
+    "code": "SITI-4M2BX8",
+    "name": "Siti",
+    "lists": ["form4-addmaths", "form5-physics"],
+    "active": true
+  }
+]

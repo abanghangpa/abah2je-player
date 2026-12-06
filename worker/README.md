@@ -1,64 +1,57 @@
-# abah2jer gatekeeper Worker
+# abah2jer gatekeeper Worker — registered users only, 1 device per code
 
-A tiny Cloudflare Worker that serves the app's built-in playlist and keeps the real stream address
-hidden. The phone only ever sees this Worker's address; the Worker redirects to the real stream at
-play time (and, for your own lessons, signs a short-lived link).
+Gives each registered user their own playlist, bound to their one device, with the real stream address
+hidden and links signed. Without a valid code, the app shows nothing.
 
 ```
-app ──GET /playlist?app=KEY──▶ Worker ──reads catalog.json──▶ your SEPARATE playlist repo (GitHub)
-app ──GET /play/<id>.m3u8────▶ Worker ──302 redirect────────▶ the real stream (direct, or signed)
+app ─GET /playlist?code=CODE&device=DEV─▶ Worker ─reads users.json + catalog.json─▶ PRIVATE repo
+                                            │ binds CODE→first DEVICE (Cloudflare KV); refuses other devices
+app ─GET /play/<id>.m3u8?code&device────▶ Worker ─302──▶ real stream (direct, or signed Cloudflare Stream)
 ```
 
-The catalogue lives in its **own repo**, separate from the app, so you manage channels without
-touching the app. A channel is either:
+- **Register a user:** add a line to `users.json`. **Cut them off:** `"active": false` or delete the line.
+- **1 device per code:** the first phone to use a code claims it; any other phone with that code is refused.
+- **Move a user to a new phone:** `GET /reset?code=THEIR-CODE&admin=YOUR_ADMIN_KEY` clears the binding.
+- **Per-user lists:** `"lists": ["*"]` = everything; or list group ids from `catalog.json`.
 
-- `"url": "https://…"` — a direct stream. The Worker just redirects to it. (The free-to-air test
-  channels work this way.)
-- `"uid": "…"` — a Cloudflare Stream video UID. The Worker signs a short-lived link and redirects to
-  it. (Your own lessons work this way.)
+## One-time setup
 
-## Try it with the test channels (no Cloudflare Stream needed)
-
-1. **Create a new GitHub repo** for the catalogue, e.g. `X001`. Public is fine for the
-   test (no token needed); make it private later for real lessons.
-2. Put **`catalog.json`** in it. A ready one with 20 free-to-air channels is in `lessons-repo/catalog.json`
-   in this delivery — upload that.
-3. In `wrangler.toml`, set `GH_OWNER`, `GH_REPO`, `GH_PATH`, `GH_BRANCH` to that repo.
-4. Deploy the Worker and set the app key:
-
+1. **Make a PRIVATE repo** (e.g. `abah2je-private`) and put `users.json` and `catalog.json` in it
+   (copy `users.example.json` / `catalog.example.json`). This repo is read only by the Worker.
+2. Edit `wrangler.toml`: set `GH_OWNER`, `GH_REPO`, `GH_BRANCH` to that private repo.
+3. Create the device-binding store and paste its id into `wrangler.toml` (`kv_namespaces` → `id`):
    ```
    cd worker
-   npx wrangler secret put APP_KEY     # any long random string; also goes in the app
-   npx wrangler deploy
+   npx wrangler kv namespace create BINDINGS
    ```
-
-   (If your catalogue repo is **private**, also run `npx wrangler secret put GH_TOKEN` with a
-   read-only GitHub token.)
-5. Wrangler prints your Worker URL. Open `https://<it>.workers.dev/playlist?app=YOUR_KEY` in a browser
-   — you should see an M3U whose channel links all point back at the Worker. That's the source staying
-   hidden.
-6. In the app, set `app/src/main/java/com/zaa/player/Managed.java`:
-
-   ```java
-   public static final String WORKER_PLAYLIST_URL =
-       "https://<it>.workers.dev/playlist?app=YOUR_KEY";
+4. Add the secrets:
    ```
+   npx wrangler secret put GH_TOKEN      # GitHub read token for the private repo
+   npx wrangler secret put ADMIN_KEY     # a password you pick, for /reset
+   # npx wrangler secret put STREAM_KEY_JWK   # only for Cloudflare Stream "uid" lessons
+   ```
+5. Deploy: `npx wrangler deploy` (or use the GitHub Action: Actions → Deploy Worker → Run workflow,
+   after adding `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `GH_TOKEN`, `ADMIN_KEY` as repo secrets).
 
-   Rebuild the APK. The locked **Lessons** playlist now loads through the Worker.
+## Point the app at it
 
-## Switch to your own lessons later
+In `app/src/main/java/com/zaa/player/Managed.java` set:
 
-1. Upload your lesson videos to **Cloudflare Stream**, turn on **Require signed URLs**, and copy each
-   **UID** into `catalog.json` as `"uid"` (instead of `"url"`).
-2. Make a Stream **signing key** (key id + private JWK). In `wrangler.toml` set
-   `CF_CUSTOMER_SUBDOMAIN` and `STREAM_KEY_ID`; add the secret `STREAM_KEY_JWK`.
-3. Redeploy. Those channels now play through signed, expiring links.
+```java
+public static final String WORKER_BASE = "https://abah2je.<your-subdomain>.workers.dev";
+```
+
+Rebuild the APK. Now **Settings → abah2jer → Sign in** asks for a code; once signed in, the locked
+**abah2jer** playlist loads that user's lists. Signing out removes it until a code is entered again.
+
+While `WORKER_BASE` is empty, the app ignores all this and uses the free-to-air test repo (`REPO_URL`),
+so nothing breaks before you deploy.
 
 ## Notes
 
-- The `app` key stops casual calls, but it sits inside the APK — treat it as a latch. For your own
-  lessons, the real protection is the signed, expiring Stream links.
-- **Bunny Stream instead of Cloudflare:** see the commented `signStreamUrl` at the bottom of
-  `src/worker.js`.
-- **Per-student playlists (later):** have the app send a student token instead of the shared key and
-  return a different catalogue per student.
+- A code works on one device. Casual sharing fails (the second phone is refused). A rooted phone can
+  still spoof the device id or capture a playing stream — but links are short-lived, so this stops
+  everyday sharing.
+- Codes, the catalogue and the real stream addresses never sit in a public place or on the phone.
+- **Bunny Stream instead of Cloudflare:** swap `signStreamUrl` in `src/worker.js` (Bunny signs with a
+  token hash) and set Bunny env vars.
