@@ -52,7 +52,7 @@
                 android:id="@+id/typeRepo"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Lists from a GitHub repo (pick which ones)" />
+                android:text="Lists from a GitHub repo or website folders (pick which ones)" />
 
             <RadioButton
                 android:id="@+id/typeFile"
@@ -95,7 +95,7 @@
                 android:id="@+id/repoUrl"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:hint="Repo link (github.com/owner/repo, optionally /tree/main/folder)"
+                android:hint="github.com/owner/repo, or a site like i.mjh.nz"
                 android:inputType="textUri"
                 android:singleLine="true" />
 

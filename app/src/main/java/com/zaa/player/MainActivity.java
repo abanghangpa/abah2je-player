@@ -853,6 +853,7 @@ public class MainActivity extends Activity {
         }
         boolean list = isPlaylistPaste(t);
         playLink.setText(list ? (RepoLists.isRepoPage(withScheme(t)) ? "＋  Add this GitHub repo as a playlist"
+                : WebFolders.isFolderLink(withScheme(t)) ? "＋  Find playlists on this site"
                 : "＋  Add this as a playlist")
                 : YouTube.isYouTube(withScheme(t)) ? "▶  Play this YouTube link" : "▶  Play this link");
         findViewById(R.id.saveLink).setVisibility(list ? View.GONE : View.VISIBLE);
@@ -924,7 +925,8 @@ public class MainActivity extends Activity {
     /** A GitHub repo page or a playlist file: added as a playlist, not played as a stream. */
     private static boolean isPlaylistPaste(String t) {
         String u = withScheme(t);
-        return !YouTube.isYouTube(u) && (RepoLists.isRepoPage(u) || RepoLists.isPlaylistLink(u));
+        return !YouTube.isYouTube(u) && (RepoLists.isRepoPage(u) || RepoLists.isPlaylistLink(u)
+                || WebFolders.isFolderLink(u));
     }
 
     private void addPastedPlaylist(String t) {
