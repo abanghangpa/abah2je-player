@@ -31,8 +31,6 @@ jobs:
           secrets: |
             ADMIN_KEY
             GH_TOKEN
-            STREAM_KEY_JWK
         env:
           ADMIN_KEY: ${{ secrets.ADMIN_KEY }}
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
-          STREAM_KEY_JWK: ${{ secrets.STREAM_KEY_JWK }}
