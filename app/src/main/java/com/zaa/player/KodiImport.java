@@ -34,7 +34,7 @@ public final class KodiImport {
 
     // ---------- what was found ----------
 
-    public static final int PLAYLIST = 0, XTREAM = 1, STREAM = 2;
+    public static final int PLAYLIST = 0, XTREAM = 1, STREAM = 2, JSON = 3;
 
     /** One usable thing found in the add-on. */
     public static final class Found {
@@ -42,6 +42,8 @@ public final class KodiImport {
         public final String url;                 // playlist / stream link (Xtream: the original link)
         public final String server, user, pass;  // Xtream only
         public String label;
+        /** JSON channel lists: the stream link pattern found next to the list ("" if none). */
+        public String pattern = "";
 
         Found(int kind, String url, String server, String user, String pass, String label) {
             this.kind = kind;
@@ -332,18 +334,24 @@ public final class KodiImport {
     /** Finds M3U playlists, Xtream logins and direct streams anywhere in the add-on's text files. */
     public static List<Found> scan(Map<String, String> files) {
         Set<String> urls = new LinkedHashSet<>();
+        Set<String> patterns = new LinkedHashSet<>();
         for (Map.Entry<String, String> f : files.entrySet()) {
             String text = unescapeXml(f.getValue());
             collectUrls(text, urls);
+            collectPatterns(text, patterns);
             // links hidden as base64 text, a common way add-ons tuck their sources away
             Matcher b = QUOTED_B64.matcher(text);
             int tries = 0;
             while (b.find() && tries++ < 2000) {
                 String decoded = decodeBase64(b.group(1));
-                if (decoded != null && decoded.contains("http")) collectUrls(decoded, urls);
+                if (decoded != null && decoded.contains("http")) {
+                    collectUrls(decoded, urls);
+                    collectPatterns(decoded, patterns);
+                }
             }
         }
-        List<Found> xtream = new ArrayList<>(), lists = new ArrayList<>(), streams = new ArrayList<>();
+        List<Found> xtream = new ArrayList<>(), lists = new ArrayList<>(), streams = new ArrayList<>(), json = new ArrayList<>();
+        String bestPattern = bestPattern(patterns);
         Set<String> logins = new LinkedHashSet<>();
         for (String u : urls) {
             Found f = classify(u);
@@ -352,14 +360,90 @@ public final class KodiImport {
                 if (logins.add(f.server + "\n" + f.user + "\n" + f.pass)) xtream.add(f);
             } else if (f.kind == PLAYLIST) {
                 lists.add(f);
+            } else if (f.kind == JSON) {
+                f.pattern = bestPattern;
+                json.add(f);
             } else {
                 streams.add(f);
             }
         }
         List<Found> out = new ArrayList<>(xtream);
         out.addAll(lists);
+        out.addAll(json);
         out.addAll(streams);
         return out;
+    }
+
+    // ---------- JSON channel lists + link patterns ----------
+
+    /** A link with {placeholders} in it, as add-ons write the pattern their stream links are built from. */
+    private static final Pattern TEMPLATE = Pattern.compile(
+            "https?://[^\\s\"'<>\\\\`)\\]|^,]*\\{[A-Za-z_][A-Za-z0-9_.]*\\}[^\\s\"'<>\\\\`)\\]|^,]*",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern PLACE = Pattern.compile("\\{([^}]*)\\}");
+
+    private static void collectPatterns(String text, Set<String> into) {
+        Matcher m = TEMPLATE.matcher(text);
+        while (m.find()) {
+            String u = m.group();
+            while (!u.isEmpty() && ".;:!*'".indexOf(u.charAt(u.length() - 1)) >= 0) u = u.substring(0, u.length() - 1);
+            if (isStreamPattern(u)) into.add(u);
+        }
+    }
+
+    /** A pattern for stream links: simple {name} placeholders, not in the host, and not a picture, guide or list. */
+    static boolean isStreamPattern(String u) {
+        int hostEnd = u.indexOf('/', u.indexOf("://") + 3);
+        if (hostEnd < 0 || u.substring(0, hostEnd).contains("{")) return false;
+        Matcher p = PLACE.matcher(u);
+        int n = 0;
+        while (p.find()) {
+            if (!p.group(1).matches("[A-Za-z_][A-Za-z0-9_.]*")) return false; // {} or {0} or {x:>2}: Python-only
+            n++;
+        }
+        if (n == 0) return false;
+        String lower = u.toLowerCase(Locale.ROOT);
+        int q = lower.indexOf('?');
+        String path = q >= 0 ? lower.substring(0, q) : lower;
+        for (String ext : new String[]{".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".xml", ".xml.gz", ".json", ".json.gz",
+                ".js", ".css", ".html", ".php", ".txt", ".md5"}) {
+            if (path.endsWith(ext)) return false;
+        }
+        return !lower.contains("/epg") && !lower.contains("epg.") && !lower.contains("/image") && !lower.contains("/logo");
+    }
+
+    /** The pattern most likely to give stream links: .m3u8/.mpd first, then no file type, then the fewest placeholders. */
+    static String bestPattern(Set<String> patterns) {
+        String best = "";
+        int bestScore = Integer.MIN_VALUE;
+        for (String p : patterns) {
+            String lower = p.toLowerCase(Locale.ROOT);
+            int q = lower.indexOf('?');
+            String path = q >= 0 ? lower.substring(0, q) : lower;
+            int score = path.endsWith(".m3u8") || path.endsWith(".mpd") ? 20 : path.substring(path.lastIndexOf('/') + 1).contains(".") ? 0 : 10;
+            Matcher m = PLACE.matcher(p);
+            while (m.find()) score -= 3;
+            if (score > bestScore) {
+                bestScore = score;
+                best = p;
+            }
+        }
+        return best;
+    }
+
+    private static final Set<String> NOT_CHANNEL_JSON = new LinkedHashSet<>(java.util.Arrays.asList(
+            "manifest", "package", "settings", "config", "version", "versions", "addons", "addon", "strings",
+            "update", "updates", "changelog", "news", "metadata", "info"));
+
+    /** A link to a JSON file that may be a channel list (not a config, manifest or API call with a body). */
+    static boolean isJsonList(String url) {
+        String lower = url.toLowerCase(Locale.ROOT);
+        int q = lower.indexOf('?');
+        String path = q >= 0 ? lower.substring(0, q) : lower;
+        if (!path.endsWith(".json") && !path.endsWith(".json.gz")) return false;
+        if (lower.contains("api.github.com")) return false;
+        String file = path.substring(path.lastIndexOf('/') + 1).replaceFirst("\\.json(\\.gz)?$", "").replaceFirst("^\\.", "");
+        return !NOT_CHANNEL_JSON.contains(file);
     }
 
     private static void collectUrls(String text, Set<String> into) {
@@ -381,6 +465,9 @@ public final class KodiImport {
         String path = q >= 0 ? lower.substring(0, q) : lower;
         if (RepoLists.isPlaylistLink(url) || lower.contains("type=m3u") || lower.contains("output=m3u")) {
             return new Found(PLAYLIST, RepoLists.directFileUrl(url), "", "", "", nameFor(url, "Playlist"));
+        }
+        if (isJsonList(url)) {
+            return new Found(JSON, url, "", "", "", hostOf(url) + " · " + fileName(url.split("\\?")[0]));
         }
         // .ts only for Xtream-style "/live/user/pass/1.ts" links: elsewhere it's usually a TypeScript file
         boolean ts = path.endsWith(".ts") && path.contains("/live/");

@@ -242,6 +242,17 @@ public class SourceActivity extends Activity {
             }
 
             @Override
+            public void useJson(String n, String listUrl, String pattern) {
+                type.check(R.id.typeJson);
+                jsonUrl.setText(listUrl);
+                jsonTemplate.setText(pattern);
+                if (text(name).isEmpty()) name.setText(n);
+                // check straight away: the pattern's placeholders may need adjusting for this list
+                testJson();
+                toast("JSON channel list filled in. Check the Test result, adjust the pattern if needed, then Save.");
+            }
+
+            @Override
             public void useStreams(String n, String m3u) {
                 // kept as a playlist file inside the app, so it loads like any M3U file
                 java.io.File dir = new java.io.File(getFilesDir(), "kodi");

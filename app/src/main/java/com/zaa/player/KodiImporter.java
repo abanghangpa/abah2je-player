@@ -31,6 +31,9 @@ final class KodiImporter {
         void useXtream(String name, String server, String user, String pass);
 
         void useStreams(String name, String m3uText);
+
+        /** A JSON channel list plus the link pattern found with it (may be ""). */
+        void useJson(String name, String listUrl, String pattern);
     }
 
     static final int REQ_ZIP = 8;
@@ -329,7 +332,10 @@ final class KodiImporter {
                 streams.add(f);
             } else {
                 rows.add(f);
-                labels.add((f.kind == KodiImport.XTREAM ? "Xtream login: " : "Playlist: ") + f.label);
+                labels.add(f.kind == KodiImport.XTREAM ? "Xtream login: " + f.label
+                        : f.kind == KodiImport.JSON ? "JSON channel list: " + f.label
+                                + (f.pattern.isEmpty() ? "" : "\n   links: " + f.pattern)
+                        : "Playlist: " + f.label);
             }
         }
         if (!streams.isEmpty()) {
@@ -343,6 +349,7 @@ final class KodiImporter {
                     KodiImport.Found f = rows.get(which);
                     if (f == null) target.useStreams(name, KodiImport.toM3u(streams, name));
                     else if (f.kind == KodiImport.XTREAM) target.useXtream(name, f.server, f.user, f.pass);
+                    else if (f.kind == KodiImport.JSON) target.useJson(name, f.url, f.pattern);
                     else target.usePlaylist(rows.size() == 1 ? name : name + " · " + f.label, f.url);
                 })
                 .setNegativeButton("Cancel", null)
