@@ -252,12 +252,76 @@ public final class KodiImport {
                 ? pageUrl : pageUrl + "/";
         while (m.find()) {
             try {
-                out.add(URI.create(base).resolve(m.group(1).replace(" ", "%20")).toString());
+                // a GitHub file page link ("/blob/") becomes the file itself
+                out.add(RepoLists.directFileUrl(URI.create(base).resolve(m.group(1).replace(" ", "%20")).toString()));
             } catch (Exception ignored) {
                 // not a usable link
             }
         }
         return new ArrayList<>(out);
+    }
+
+    /**
+     * From a GitHub repo's files ({path, rawUrl}), what to offer: repository indexes (addons.xml) first,
+     * shallowest first, then repository zips, then add-on zips A–Z. Old versions of the same add-on
+     * ("zips/plugin.video.x/plugin.video.x-1.0.zip" next to "-1.1.zip") are left out.
+     */
+    public static List<String[]> githubPicks(List<String[]> files) {
+        List<String[]> index = new ArrayList<>(), repos = new ArrayList<>(), addons = new ArrayList<>();
+        Map<String, String[]> newest = new LinkedHashMap<>();
+        for (String[] f : files) {
+            String p = f[0], lower = p.toLowerCase(Locale.ROOT);
+            String file = lower.substring(lower.lastIndexOf('/') + 1);
+            if (file.equals("addons.xml") || file.equals("addons.xml.gz")) {
+                index.add(f);
+            } else if (file.endsWith(".zip")) {
+                // "plugin.video.x-1.2.3.zip" -> key "dir|plugin.video.x"
+                String id = file.substring(0, file.length() - 4).replaceFirst("-\\d[\\w.+~-]*$", "");
+                String key = lower.substring(0, lower.lastIndexOf('/') + 1) + id;
+                String[] had = newest.get(key);
+                if (had == null || compareVersions(versionOf(f[0]), versionOf(had[0])) > 0) newest.put(key, f);
+            }
+        }
+        for (String[] f : newest.values()) {
+            String file = f[0].substring(f[0].lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+            (file.startsWith("repository.") ? repos : addons).add(f);
+        }
+        java.util.Collections.sort(index, (a, b) -> depth(a[0]) != depth(b[0]) ? depth(a[0]) - depth(b[0]) : a[0].compareTo(b[0]));
+        java.util.Comparator<String[]> byFile = (a, b) -> fileName(a[0]).compareToIgnoreCase(fileName(b[0]));
+        java.util.Collections.sort(repos, byFile);
+        java.util.Collections.sort(addons, byFile);
+        index.addAll(repos);
+        index.addAll(addons);
+        return index;
+    }
+
+    static String fileName(String path) {
+        return path.substring(path.lastIndexOf('/') + 1);
+    }
+
+    private static String versionOf(String path) {
+        String f = fileName(path);
+        Matcher m = Pattern.compile("-(\\d[\\w.+~-]*)\\.zip$", Pattern.CASE_INSENSITIVE).matcher(f);
+        return m.find() ? m.group(1) : "";
+    }
+
+    /** "1.10.0" vs "1.9.2": number by number. */
+    static int compareVersions(String a, String b) {
+        String[] x = a.split("[^0-9]+"), y = b.split("[^0-9]+");
+        for (int i = 0; i < Math.max(x.length, y.length); i++) {
+            long p = i < x.length && !x[i].isEmpty() ? parseLong(x[i]) : 0;
+            long q = i < y.length && !y[i].isEmpty() ? parseLong(y[i]) : 0;
+            if (p != q) return p < q ? -1 : 1;
+        }
+        return 0;
+    }
+
+    private static long parseLong(String s) {
+        try {
+            return Long.parseLong(s.length() > 15 ? s.substring(0, 15) : s);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
     // ---------- finding sources in the files ----------

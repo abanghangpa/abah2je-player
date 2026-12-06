@@ -147,6 +147,29 @@ public class KodiImportTest {
     }
 
     @Test
+    public void githubRepoFiles() {
+        List<String[]> files = java.util.Arrays.asList(
+                new String[]{"README.md", "r/README.md"},
+                new String[]{"zips/plugin.video.x/plugin.video.x-1.9.2.zip", "r/x192"},
+                new String[]{"zips/plugin.video.x/plugin.video.x-1.10.0.zip", "r/x1100"},
+                new String[]{"zips/addons.xml", "r/zipsindex"},
+                new String[]{"repository.cool-2.0.zip", "r/repo"},
+                new String[]{"old/sub/addons.xml.gz", "r/oldindex"},
+                new String[]{"Abc.zip", "r/abc"});
+        List<String[]> p = KodiImport.githubPicks(files);
+        assertEquals(5, p.size());
+        assertEquals("r/zipsindex", p.get(0)[1]);   // shallowest index first
+        assertEquals("r/oldindex", p.get(1)[1]);
+        assertEquals("r/repo", p.get(2)[1]);        // then repository zips
+        assertEquals("r/abc", p.get(3)[1]);         // then add-ons A-Z
+        assertEquals("r/x1100", p.get(4)[1]);       // newest version only
+        assertTrue(KodiImport.compareVersions("1.10.0", "1.9.2") > 0);
+
+        List<String> z = KodiImport.zipLinks("<a href=\"/o/r/blob/main/repository.x-1.zip\">x</a>", "https://github.com/o/r");
+        assertEquals("https://raw.githubusercontent.com/o/r/main/repository.x-1.zip", z.get(0));
+    }
+
+    @Test
     public void zipAndGzipDetection() throws Exception {
         assertTrue(KodiImport.isZip(zip("a.txt", "x")));
         assertFalse(KodiImport.isZip("#EXTM3U".getBytes(StandardCharsets.UTF_8)));

@@ -55,7 +55,7 @@ final class KodiImporter {
                 .setTitle("Import from a Kodi add-on")
                 .setItems(new String[]{
                         "Choose an add-on or repository .zip on this device",
-                        "Paste a link (add-on zip, repository zip, addons.xml, or a Kodi source folder)",
+                        "Paste a link (add-on zip, repository zip, addons.xml, a Kodi source folder, or a GitHub repo)",
                         "What does this do?"}, (d, which) -> {
                     if (which == 0) pickZip();
                     else if (which == 1) askLink();
@@ -72,7 +72,7 @@ final class KodiImporter {
                         + "But many TV add-ons just wrap an M3U playlist, an Xtream login or a few direct streams. "
                         + "abah2jer reads the add-on's files (without running anything), finds those, and adds them "
                         + "as a normal playlist.\n\n"
-                        + "Give it a repository (zip, addons.xml or the folder link you'd add in Kodi's File manager) "
+                        + "Give it a repository (zip, addons.xml, a GitHub repo, or the folder link you'd add in Kodi's File manager) "
                         + "and you can pick the add-on inside it.\n\n"
                         + "Add-ons that work out their streams only when you press play in Kodi have nothing "
                         + "fixed to take out, so they can't be imported.")
@@ -100,7 +100,7 @@ final class KodiImporter {
     private void askLink() {
         final EditText box = new EditText(act);
         box.setSingleLine(true);
-        box.setHint("https://…/repository.name.zip");
+        box.setHint("https://…/repository.name.zip or github.com/owner/repo");
         int pad = (int) (20 * act.getResources().getDisplayMetrics().density);
         android.widget.FrameLayout wrap = new android.widget.FrameLayout(act);
         wrap.setPadding(pad, pad / 2, pad, 0);
@@ -127,8 +127,13 @@ final class KodiImporter {
             fail("This repository keeps pointing to other repositories. Try the add-on's own zip instead.");
             return;
         }
-        showBusy(what);
+        final RepoLists.Ref gh = isGitHubRepoPage(link) ? RepoLists.parse(link) : null;
+        showBusy(gh != null ? "Looking through " + gh.display() + " on GitHub…" : what);
         worker.execute(() -> {
+            if (gh != null) {
+                openGitHub(gh);
+                return;
+            }
             try {
                 byte[] bytes = KodiImport.gunzipIfNeeded(download(link));
                 if (cancelled) return;
@@ -138,6 +143,48 @@ final class KodiImporter {
                 fail("Couldn't open that: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
             }
         });
+    }
+
+    /** github.com/owner/repo[/tree/…], but not a release download or archive link (those are the zip itself). */
+    static boolean isGitHubRepoPage(String link) {
+        String l = link.toLowerCase(java.util.Locale.ROOT);
+        return RepoLists.isRepoPage(link) && !l.contains("/releases/") && !l.contains("/archive/")
+                && !l.endsWith(".zip") && !l.endsWith(".xml") && !l.endsWith(".gz");
+    }
+
+    /** A GitHub repo page: list its add-on zips and addons.xml files, since the page itself is just HTML. */
+    private void openGitHub(RepoLists.Ref ref) {
+        try {
+            final List<String[]> picks = KodiImport.githubPicks(ChannelLoader.repoFiles(act.getApplicationContext(), ref));
+            AppLog.i("kodi", ref.display() + ": " + picks.size() + " Kodi files on GitHub");
+            if (cancelled) return;
+            if (picks.isEmpty()) {
+                fail("No Kodi add-on zips or addons.xml found in " + ref.display() + ".");
+            } else if (picks.size() == 1) {
+                final String[] only = picks.get(0);
+                ui(() -> open(only[1], "Opening " + KodiImport.fileName(only[0]) + "…"));
+            } else {
+                ui(() -> pickGitHubFile(ref.display(), picks));
+            }
+        } catch (Exception e) {
+            AppLog.e("kodi", ref.display() + ": " + e);
+            fail("Couldn't read that GitHub repo: " + ChannelLoader.repoError(e));
+        }
+    }
+
+    private void pickGitHubFile(String repo, final List<String[]> picks) {
+        String[] labels = new String[picks.size()];
+        for (int i = 0; i < labels.length; i++) {
+            String path = picks.get(i)[0];
+            String file = KodiImport.fileName(path);
+            labels[i] = file.toLowerCase(java.util.Locale.ROOT).startsWith("addons.xml")
+                    ? "Repository index: " + path : file;
+        }
+        new AlertDialog.Builder(act)
+                .setTitle(repo + ": pick one")
+                .setItems(labels, (d, which) -> open(picks.get(which)[1], "Opening " + labels[which] + "…"))
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private byte[] download(String link) throws Exception {
