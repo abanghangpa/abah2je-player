@@ -14,7 +14,6 @@ export default {
     try {
       const url = new URL(request.url);
       if (request.method !== "GET" && request.method !== "HEAD") return text("Method not allowed", 405);
-      if (url.pathname === "/debug") return debug(env);
       if (url.pathname === "/reset") return reset(url, env);
       if (url.pathname === "/playlist") return playlist(url, env);
       const m = url.pathname.match(/^\/play\/([A-Za-z0-9_-]+)\.m3u8$/);
@@ -164,23 +163,6 @@ async function play(id, url, env) {
 async function channelId(ch) {
   if (ch.uid) return ch.uid;
   return (await sha256hex(ch.url)).slice(0, 16);
-}
-
-async function debug(env) {
-  const out = {
-    hasGhToken: !!env.GH_TOKEN, hasBindings: !!env.BINDINGS,
-    gh: { owner: env.GH_OWNER, repo: env.GH_REPO, branch: env.GH_BRANCH },
-    x001: { owner: env.X001_OWNER, repo: env.X001_REPO, branch: env.X001_BRANCH },
-  };
-  try { const u = await loadJson(env, env.GH_USERS_PATH || "users.json"); out.users = Array.isArray(u) ? u.length : "not-array"; }
-  catch (e) { out.usersError = String((e && e.message) || e); }
-  try { const c = await loadJson(env, env.GH_CATALOG_PATH || "catalog.json"); out.catalogGroups = (c.groups || []).length; }
-  catch (e) { out.catalogError = String((e && e.message) || e); }
-  try { const g = await loadRepoM3uGroups(env); out.x001Groups = g.length; out.x001Channels = g.reduce((n, x) => n + x.channels.length, 0); }
-  catch (e) { out.x001Error = String((e && e.message) || e); }
-  try { if (env.BINDINGS) { await env.BINDINGS.put("debug:ping", "1"); out.kvWrite = "ok"; } }
-  catch (e) { out.kvError = String((e && e.message) || e); }
-  return new Response(JSON.stringify(out, null, 2), { headers: { "Content-Type": "application/json" } });
 }
 
 async function reset(url, env) {
