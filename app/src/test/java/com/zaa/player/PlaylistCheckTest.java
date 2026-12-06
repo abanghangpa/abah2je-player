@@ -28,4 +28,15 @@ public class PlaylistCheckTest {
         assertNull(check(gz));
         assertTrue(PlaylistCheck.isGzip(gz, gz.length));
     }
+
+    @Test
+    public void xmlAndWebPagesRefused() {
+        String addon = check(("<?xml version=\"1.0\"?>\n<addon id=\"repository.x\" version=\"1\">\n"
+                + "<info>https://x.example/addons.xml</info></addon>").getBytes(StandardCharsets.UTF_8));
+        assertNotNull(addon);
+        assertTrue(addon.contains("Kodi"));
+        assertTrue(check("<!DOCTYPE html><html><body>Not found</body></html>".getBytes(StandardCharsets.UTF_8)).contains("web page"));
+        assertTrue(check("<?xml version=\"1.0\"?><tv><programme/></tv>".getBytes(StandardCharsets.UTF_8)).contains("guide"));
+        assertNull(check("#EXTM3U\n#EXTINF:-1,<b>Bold</b> TV\nhttp://h/a\n".getBytes(StandardCharsets.UTF_8)));
+    }
 }
