@@ -38,7 +38,7 @@ public final class Managed {
      * playlist can be tried without any backend. Swap this for the Worker URL when ready.
      */
     public static final String WORKER_PLAYLIST_URL =
-            "https://raw.githubusercontent.com/abanghangpa/abah2je-player/main/test/abah2jer-test.m3u";
+            "https://raw.githubusercontent.com/abanghangpa/X001/main/playlist.m3u";
 
     /** The name shown for the built-in playlist. */
     public static final String NAME = "Free-to-air (test)";
