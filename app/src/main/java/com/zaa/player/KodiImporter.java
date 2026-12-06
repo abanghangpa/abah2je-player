@@ -187,6 +187,24 @@ final class KodiImporter {
                 .show();
     }
 
+    /** A repository add-on: download its index (addons.xml) and offer the add-ons in it. Worker thread. */
+    private void followRepo(final KodiImport.Addon repo) throws Exception {
+        if (repo.repoInfo.isEmpty()) {
+            fail(repo.display() + " doesn't say where its add-on list is.");
+            return;
+        }
+        String index = new String(KodiImport.gunzipIfNeeded(download(repo.repoInfo)), StandardCharsets.UTF_8);
+        if (!KodiImport.isAddonsIndex(index)) {
+            AppLog.w("kodi", repo.id + ": " + repo.repoInfo + " isn't an add-on list");
+            fail(repo.display() + ": its add-on list (" + repo.repoInfo + ") couldn't be read.");
+            return;
+        }
+        final String dataDir = repo.repoDataDir.isEmpty() ? KodiImport.folderOf(repo.repoInfo) : repo.repoDataDir;
+        final List<KodiImport.Addon> list = KodiImport.pickable(KodiImport.parseAddonsXml(index));
+        AppLog.i("kodi", repo.id + ": repository with " + list.size() + " add-ons to offer");
+        ui(() -> pickAddon(repo.display(), list, dataDir));
+    }
+
     private byte[] download(String link) throws Exception {
         try (InputStream in = Http.open(act.getApplicationContext(), link, null)) {
             return Http.readAll(in, MAX_DOWNLOAD);
@@ -199,11 +217,7 @@ final class KodiImporter {
             Map<String, String> files = KodiImport.readZip(new ByteArrayInputStream(bytes));
             KodiImport.Addon addon = KodiImport.mainAddon(files);
             if (addon != null && addon.isRepo()) {
-                String index = new String(KodiImport.gunzipIfNeeded(download(addon.repoInfo)), StandardCharsets.UTF_8);
-                String dataDir = addon.repoDataDir.isEmpty() ? KodiImport.folderOf(addon.repoInfo) : addon.repoDataDir;
-                List<KodiImport.Addon> list = KodiImport.pickable(KodiImport.parseAddonsXml(index));
-                AppLog.i("kodi", addon.id + ": repository with " + list.size() + " add-ons to offer");
-                ui(() -> pickAddon(addon.display(), list, dataDir));
+                followRepo(addon);
                 return;
             }
             final String name = addon != null ? addon.display() : "Kodi add-on";
@@ -217,6 +231,18 @@ final class KodiImporter {
         if (KodiImport.isAddonsIndex(text)) {
             List<KodiImport.Addon> list = KodiImport.pickable(KodiImport.parseAddonsXml(text));
             ui(() -> pickAddon("Repository", list, KodiImport.folderOf(link)));
+            return;
+        }
+        // a single add-on's addon.xml on its own (e.g. taken out of a repository zip)
+        KodiImport.Addon single = KodiImport.parseAddonXml(text);
+        if (single != null) {
+            AppLog.i("kodi", single.id + ": addon.xml on its own" + (single.isRepo() ? " (repository)" : ""));
+            if (single.isRepo()) {
+                followRepo(single);
+            } else {
+                fail(single.display() + ": this is only the add-on's description file (addon.xml). "
+                        + "Choose the add-on's whole .zip so its files can be read.");
+            }
             return;
         }
         if (text.trim().startsWith("#EXTM3U")) {
