@@ -59,6 +59,14 @@ public final class ChannelLoader {
         return loadYouTube(null, s);
     }
 
+    static final String PLACEHOLDER_VIDEO = "YouTube video";
+
+    /** A YouTube folder saved while names couldn't be read: look them up again. */
+    private static boolean hasPlaceholders(List<Channel> l) {
+        for (Channel c : l) if (PLACEHOLDER_VIDEO.equals(c.name) || "YouTube link".equals(c.name)) return true;
+        return false;
+    }
+
     static List<Channel> loadYouTube(Context ctx, Source s) {
         List<Channel> out = new ArrayList<>();
         java.util.Map<String, String> none = java.util.Collections.emptyMap();
@@ -70,6 +78,7 @@ public final class ChannelLoader {
                 }
                 if (YouTube.isPlayable(link)) {
                     String channel = null, row = null;
+                    String mine = ctx != null ? Store.ytName(ctx, link) : null;
                     try {
                         YouTube.Meta m = YouTube.meta(link);
                         channel = m.channel;
@@ -87,7 +96,8 @@ public final class ChannelLoader {
                             AppLog.w("youtube", "engine couldn't read the name either: " + e.getClass().getSimpleName());
                         }
                     }
-                    out.add(new Channel(row != null && !row.isEmpty() ? row : "YouTube video", link,
+                    if (mine != null) row = mine; // your name for it
+                    out.add(new Channel(row != null && !row.isEmpty() ? row : PLACEHOLDER_VIDEO, link,
                             channel != null && !channel.isEmpty() ? channel : "YouTube", null, null, none));
                 }
             } catch (Exception e) {
@@ -106,7 +116,8 @@ public final class ChannelLoader {
         File cache = Store.cacheFile(ctx, s.id);
         if (!refresh) {
             List<Channel> cached = ChannelCache.read(cache);
-            if (cached != null && !cached.isEmpty()) {
+            boolean staleNames = cached != null && YouTube.isYouTubeLinks(s.url) && hasPlaceholders(cached);
+            if (cached != null && !cached.isEmpty() && !staleNames) {
                 KeyStore.apply(keyFile(ctx), cached); // keys harvested from upstreams earlier
                 return cached;
             }
