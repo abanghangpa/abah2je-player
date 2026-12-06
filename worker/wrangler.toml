@@ -8,6 +8,10 @@ GH_OWNER = "abanghangpa"
 GH_REPO = "suka2jer"            # PRIVATE repo: users.json + catalog.json
 GH_BRANCH = "main"
 GH_USERS_PATH = "users.json"
+X001_OWNER = "abanghangpa"
+X001_REPO = "X001"
+X001_BRANCH = "main"
+
 GH_CATALOG_PATH = "catalog.json"
 
 # For your own lessons on Cloudflare Stream (channels with a "uid"), also set:
