@@ -198,4 +198,32 @@ public class KodiImportTest {
         assertArrayEquals(new String[]{"http://s:1", "a", "b"},
                 KodiImport.fromPlayerApiLink("http://s:1/player_api.php?username=a&password=b"));
     }
+
+    @Test
+    public void jsonChannelListWithLinkPattern() {
+        Map<String, String> files = new LinkedHashMap<>();
+        files.put("plugin.video.free/resources/lib/constants.py",
+                "DATA_URL = 'https://data.example.net/FreeTV/.channels.json.gz'\n"
+                        + "PLAY_URL = 'https://play.example.net/{slug}'\n"
+                        + "HLS_URL = 'https://cdn.example.net/live/{id}/{quality}.m3u8'\n"
+                        + "LOGO = 'https://img.example.net/{id}.png'\n"
+                        + "EPG = 'https://data.example.net/{region}/epg.xml.gz'\n"
+                        + "POS = 'https://pos.example.net/{}.m3u8'\n"
+                        + "HOST = 'https://{region}.example.net/a.m3u8'\n"
+                        + "CFG = 'https://data.example.net/settings.json'\n");
+        List<KodiImport.Found> found = KodiImport.scan(files);
+        assertEquals(1, found.size());
+        KodiImport.Found f = found.get(0);
+        assertEquals(KodiImport.JSON, f.kind);
+        assertEquals("https://data.example.net/FreeTV/.channels.json.gz", f.url);
+        // .m3u8 pattern beats the extension-less one despite one more placeholder
+        assertEquals("https://cdn.example.net/live/{id}/{quality}.m3u8", f.pattern);
+
+        assertTrue(KodiImport.isStreamPattern("https://play.example.net/{slug}"));
+        assertFalse(KodiImport.isStreamPattern("https://img.example.net/{id}.png"));
+        assertFalse(KodiImport.isStreamPattern("https://pos.example.net/{}.m3u8"));
+        assertFalse(KodiImport.isStreamPattern("https://{region}.example.net/a.m3u8"));
+        assertFalse(KodiImport.isJsonList("https://data.example.net/settings.json"));
+        assertTrue(KodiImport.isJsonList("https://data.example.net/nz/tv.json?x=1"));
+    }
 }

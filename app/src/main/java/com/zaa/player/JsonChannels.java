@@ -160,6 +160,9 @@ public final class JsonChannels {
 
     // ---------- the link pattern ----------
 
+    private static final java.util.Set<String> ID_LIKE = new java.util.HashSet<>(java.util.Arrays.asList(
+            "id", "channel_id", "channelid", "cid", "ch_id", "chid", "slug", "channel", "stream_id", "streamid", "code"));
+
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{([A-Za-z0-9_.\\-]+)\\}");
 
     /** The pattern with every {placeholder} filled in; null when one has no value for this channel. */
@@ -172,6 +175,8 @@ public final class JsonChannels {
             if (name.equals("key")) v = key == null ? "" : key;
             else if (name.equals("parent")) v = parent;
             else v = lookup(m, name);
+            // an id-like name the channel doesn't have as a field is usually its key in a list keyed by id
+            if (v.isEmpty() && key != null && ID_LIKE.contains(name.toLowerCase(java.util.Locale.ROOT))) v = key;
             if (v.isEmpty()) {
                 if (!r.missing.contains(name)) r.missing.add(name);
                 return null;

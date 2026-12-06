@@ -70,4 +70,16 @@ public class JsonChannelsTest {
     public void brokenJsonIsAnError() {
         JsonChannels.parse("{\"channels\": [", "");
     }
+
+    @Test
+    public void idLikePlaceholderFallsBackToTheKey() {
+        JsonChannels.Result r = JsonChannels.parse("{\"channels\":{\"abc-tv\":{\"name\":\"ABC\"}}}",
+                "https://play.example.net/{slug}");
+        assertEquals(1, r.items.size());
+        assertEquals("https://play.example.net/abc-tv", r.items.get(0).url);
+        JsonChannels.Result none = JsonChannels.parse("{\"channels\":{\"abc-tv\":{\"name\":\"ABC\"}}}",
+                "https://play.example.net/{token}");
+        assertEquals(0, none.items.size());
+        assertEquals("{token}", JsonChannels.missingText(none));
+    }
 }
