@@ -47,6 +47,29 @@ Rebuild the APK. Now **Settings → abah2jer → Sign in** asks for a code; once
 While `WORKER_BASE` is empty, the app ignores all this and uses the free-to-air test repo (`REPO_URL`),
 so nothing breaks before you deploy.
 
+## DASH, ClearKey and headers
+
+Each channel's link in the playlist is a short `302` redirect, and its extension matches the real
+stream: `/play/<id>.mpd` for DASH, `.m3u8` for HLS, `.ts` / `.mp4`, or no extension when it can't
+tell. The player then fetches the manifest and every segment straight from the origin and decrypts
+ClearKey itself: no video passes through the Worker.
+
+Everything the player needs is copied from the source playlists into the user's playlist:
+`#KODIPROP` lines (manifest type, ClearKey licence keys, stream headers), `#EXTVLCOPT`
+`http-user-agent` / `http-referrer` / `http-origin` / `http-cookie`, `#EXTHTTP`, and
+`|User-Agent=…&Referer=…&Origin=…` on the link. A ClearKey key written as JSON becomes `kid:key`
+(hex) when it holds one key; several keys stay JSON (abah2jer reads both).
+
+In `catalog.json` a channel can carry the same extras:
+
+```json
+{ "name": "Lesson 1", "url": "https://origin.example/lesson1/manifest.mpd",
+  "userAgent": "…", "referrer": "https://…/", "origin": "https://…",
+  "headers": { "Cookie": "…" },
+  "licenseKey": "<kid hex>:<key hex>",
+  "kodiprop": ["inputstream.adaptive.manifest_type=dash"] }
+```
+
 ## Notes
 
 - A code works on one device. Casual sharing fails (the second phone is refused). A rooted phone can
