@@ -24,7 +24,7 @@ export default {
       if (url.pathname === "/" || url.pathname === "/app" || url.pathname === "/index.html") {
         return new Response(PLAYER_HTML, { headers: { "Content-Type": "text/html; charset=utf-8" } });
       }
-      return text("abah2jer worker is running.", 200);
+      return text("Not found", 404);
     } catch (e) {
       log("error", { path: url.pathname, msg: String((e && e.message) || e) });
       return text("Error: " + (e && e.message ? e.message : e), 500);
@@ -115,7 +115,7 @@ function parseM3u(body, defaultGroup) {
     } else if (line.toUpperCase().startsWith("#EXTVLCOPT")) {
       const rm = line.match(/http-referrer=(.+)$/i); if (rm) referrer = rm[1].trim();
     } else if (line && !line.startsWith("#")) {
-      if (name !== null) out.push({ name, url: line, group: group || defaultGroup, logo: logo || undefined, referrer: referrer || undefined });
+      if (name !== null) out.push({ name, url: cleanUrl(line), group: group || defaultGroup, logo: logo || undefined, referrer: referrer || undefined });
       name = null; group = null; logo = null; referrer = null;
     }
   }
@@ -173,7 +173,7 @@ async function play(id, url, env) {
     for (const ch of g.channels) {
       if (!ch || (!ch.url && !ch.uid) || (ch.url && isYouTube(ch.url))) continue;
       if ((await channelId(ch)) !== id) continue;
-      const target = ch.uid ? await signStreamUrl(ch.uid, env) : ch.url;
+      const target = ch.uid ? await signStreamUrl(ch.uid, env) : cleanUrl(ch.url);
       log("play", { code: auth.user.code, name: ch.name, kind: ch.uid ? "stream" : "url" });
       return new Response(null, { status: 302, headers: { Location: target, "Cache-Control": "no-store" } });
     }
@@ -216,6 +216,9 @@ async function loadJson(env, path) {
 }
 
 function slug(s) { return String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "group"; }
+
+// Strip IPTV pipe options like "URL|User-Agent=..." / "URL|Referer=..." that break a plain redirect.
+function cleanUrl(u) { return String(u || "").split("|")[0].trim(); }
 
 async function sha256hex(s) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
