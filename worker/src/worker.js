@@ -1,6 +1,7 @@
 /**
  * abah2jer gatekeeper Worker — access codes, 1 device per code, auto-merged catalogue
  *   GET /playlist?code=CODE&device=DEV   -> user's M3U = catalog.json (private) + every .m3u in X001 (public)
+ *   GET /playlist?...&part=N             -> one part of it; the #EXTM3U line says x-abah2jer-parts="COUNT"
  *   GET /play/<id>.<ext>?code=CODE&device=DEV -> checks code+device, 302 to the real stream
  *        <ext> matches the real stream (.mpd for DASH, .m3u8 for HLS, .ts / .mp4, or none when
  *        unknown) so players pick the right format. Only the redirect goes through the Worker:
@@ -17,9 +18,15 @@
 import PLAYER_HTML from "./player.html";
 
 const TOKEN_TTL_SECONDS = 6 * 60 * 60;
-// Limits for the .m3u files merged in from the public X001 repo (see loadRepoM3uGroups).
-const MAX_REPO_M3U_BYTES = 400 * 1024;
-const MAX_REPO_M3U_TOTAL_BYTES = 800 * 1024;
+// The X001 lists are served in parts so no single request runs past the Worker's CPU limit
+// (when it does, Cloudflare answers HTTP 503). A part holds about PART_BYTES of source M3U;
+// a list bigger than that is cut into several parts at channel boundaries.
+const PART_BYTES = 256 * 1024;
+// Apps that don't ask for parts get everything in one reply while it stays this small,
+// and only part 0 beyond that (some channels missing beats a 503).
+const LEGACY_MAX_BYTES = 800 * 1024;
+// How far past a cut point to read to finish the channel that straddles it.
+const LOOKAHEAD_BYTES = 64 * 1024;
 
 export default {
   async fetch(request, env) {
@@ -70,52 +77,75 @@ async function authorize(url, env) {
   return { user };
 }
 
-async function loadGroups(env) {
+/**
+ * The channel groups to serve. `part` null: everything (one reply). Otherwise only that part:
+ * part 0 has catalog.json plus the first X001 slices, later parts only X001 slices.
+ */
+async function loadGroups(env, plan, part) {
   const groups = [];
-  try {
-    const catalog = await loadJson(env, env.GH_CATALOG_PATH || "catalog.json");
-    for (const g of (catalog && catalog.groups) || []) {
-      const channels = (g.channels || []).filter((c) => c && c.name && (c.url || c.uid));
-      if (channels.length) groups.push({ id: g.id || slug(g.name || "lessons"), name: g.name || "", channels });
-    }
-  } catch (e) { /* catalog optional */ }
-  for (const g of await loadRepoM3uGroups(env)) groups.push(g);
+  if (part == null || part === 0) {
+    try {
+      const catalog = await loadJson(env, env.GH_CATALOG_PATH || "catalog.json");
+      for (const g of (catalog && catalog.groups) || []) {
+        const channels = (g.channels || []).filter((c) => c && c.name && (c.url || c.uid));
+        if (channels.length) groups.push({ id: g.id || slug(g.name || "lessons"), name: g.name || "", channels });
+      }
+    } catch (e) { /* catalog optional */ }
+  }
+  const slices = part == null ? plan.parts.flat() : plan.parts[part] || [];
+  for (const g of await loadRepoM3uGroups(env, slices)) groups.push(g);
   return groups;
 }
 
-async function loadRepoM3uGroups(env) {
+/**
+ * Which X001 lists (and which byte ranges of them) go in which part.
+ * { parts: [[{ path, size, start, end }]], total } — `end` exclusive, a cut point not yet
+ * moved to a channel boundary (readSlice does that).
+ */
+async function repoPlan(env) {
   const owner = env.X001_OWNER, repo = env.X001_REPO, branch = env.X001_BRANCH || "main";
-  if (!owner || !repo) return [];
-  let paths = [];
+  const plan = { parts: [[]], total: 0 };
+  if (!owner || !repo) return plan;
+  let files = [];
   try {
     const r = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/trees/${branch}?recursive=1`,
       { headers: { "User-Agent": "abah2jer-worker", Accept: "application/vnd.github+json" }, cf: { cacheTtl: 60, cacheEverything: true } });
-    if (!r.ok) return [];
+    if (!r.ok) return plan;
     const tree = await r.json();
-    const files = (tree.tree || []).filter((t) => t.type === "blob" && /\.m3u8?$/i.test(t.path));
-    // A very large list (e.g. a synced upstream dump) makes /playlist run past the Worker's CPU limit,
-    // and Cloudflare then answers HTTP 503 for everyone. Skip oversized files and keep a total budget.
-    let total = 0;
-    for (const t of files) {
-      const size = Number(t.size) || 0;
-      if (size > MAX_REPO_M3U_BYTES || total + size > MAX_REPO_M3U_TOTAL_BYTES) {
-        log("repo_m3u_skipped", { path: t.path, size });
-        continue;
-      }
-      total += size;
-      paths.push(t.path);
+    files = (tree.tree || [])
+      .filter((t) => t.type === "blob" && /\.m3u8?$/i.test(t.path))
+      .map((t) => ({ path: t.path, size: Number(t.size) || 0 }))
+      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  } catch (e) { return plan; }
+  const slices = [];
+  for (const f of files) {
+    plan.total += f.size;
+    if (f.size <= PART_BYTES) { slices.push({ path: f.path, size: f.size, start: 0, end: f.size }); continue; }
+    for (let at = 0; at < f.size; at += PART_BYTES) {
+      slices.push({ path: f.path, size: f.size, start: at, end: Math.min(f.size, at + PART_BYTES) });
     }
-  } catch (e) { return []; }
+  }
+  // pack slices into parts of about PART_BYTES each, in order
+  let used = 0;
+  for (const sl of slices) {
+    const len = sl.end - sl.start;
+    const cur = plan.parts[plan.parts.length - 1];
+    if (cur.length && used + len > PART_BYTES) { plan.parts.push([sl]); used = len; }
+    else { cur.push(sl); used += len; }
+  }
+  return plan;
+}
+
+async function loadRepoM3uGroups(env, slices) {
+  const owner = env.X001_OWNER, repo = env.X001_REPO, branch = env.X001_BRANCH || "main";
   const byName = new Map();
-  for (const path of paths) {
+  for (const sl of slices) {
     let body;
     try {
-      const r = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${path}`,
-        { headers: { "User-Agent": "abah2jer-worker" }, cf: { cacheTtl: 60, cacheEverything: true } });
-      if (!r.ok) continue;
-      body = await r.text();
-    } catch (e) { continue; }
-    const fileName = path.replace(/^.*\//, "").replace(/\.m3u8?$/i, "");
+      body = await readSlice(`https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${sl.path}`, sl);
+    } catch (e) { log("repo_m3u_error", { path: sl.path, msg: String((e && e.message) || e) }); continue; }
+    if (body == null) continue;
+    const fileName = sl.path.replace(/^.*\//, "").replace(/\.m3u8?$/i, "");
     for (const ch of parseM3u(body, fileName)) {
       const gname = ch.group || fileName;
       if (!byName.has(gname)) byName.set(gname, { id: slug(gname), name: gname, channels: [] });
@@ -123,6 +153,58 @@ async function loadRepoM3uGroups(env) {
     }
   }
   return [...byName.values()];
+}
+
+/**
+ * The text of one slice of a list. A whole file is fetched as is. A slice of a big file is fetched
+ * with a Range request and both ends are moved to channel boundaries, so every channel lands in
+ * exactly one slice: see channelBoundary.
+ */
+async function readSlice(fileUrl, sl) {
+  const whole = sl.start === 0 && sl.end >= sl.size;
+  const headers = { "User-Agent": "abah2jer-worker" };
+  const fetchTo = Math.min(sl.size, sl.end + LOOKAHEAD_BYTES);
+  if (!whole) headers.Range = `bytes=${sl.start}-${fetchTo - 1}`;
+  const r = await fetch(fileUrl, { headers, cf: { cacheTtl: 60, cacheEverything: true } });
+  if (!r.ok) return null;
+  if (whole) return r.text();
+  let buf = new Uint8Array(await r.arrayBuffer());
+  let base = sl.start;
+  if (r.status !== 206) { // server ignored the range: we have the whole file
+    base = 0;
+  }
+  const from = channelBoundary(buf, base, sl.start, sl.size);
+  const to = channelBoundary(buf, base, sl.end, sl.size);
+  if (from == null || to == null || to <= from) return "";
+  return new TextDecoder().decode(buf.subarray(from - base, to - base));
+}
+
+/**
+ * Where the channel that a cut at byte `pos` falls in ends: skip the rest of the line holding
+ * `pos`, then go past the next stream address (a line that isn't a # tag). Each side of a cut
+ * works this out from the same bytes, so the slice before and the slice after agree.
+ * `buf` holds the file from byte `base`. Returns an absolute byte offset, or null if `buf`
+ * ends first.
+ */
+function channelBoundary(buf, base, pos, fileSize) {
+  if (pos <= 0) return 0;
+  if (pos >= fileSize) return fileSize;
+  let i = pos - base;
+  if (i < 0) return null;
+  const n = buf.length;
+  const atEnd = base + n >= fileSize;
+  while (i < n && buf[i] !== 10) i++; // rest of the current line
+  if (i >= n) return atEnd ? fileSize : null;
+  i++;
+  while (i < n) {
+    let j = i;
+    while (j < n && buf[j] !== 10) j++;
+    let k = i;
+    while (k < j && (buf[k] === 32 || buf[k] === 9 || buf[k] === 13)) k++;
+    if (k < j && buf[k] !== 35 /* # */) return j < n ? base + j + 1 : atEnd ? fileSize : null;
+    i = j + 1;
+  }
+  return atEnd ? fileSize : null;
 }
 
 // =====================================================================================
@@ -374,15 +456,32 @@ function isYouTube(u) {
   return /(^https?:\/\/)?([a-z0-9-]+\.)*(youtube\.com|youtu\.be)\//i.test(u || "");
 }
 
+/** ?part=N asked for, or null. */
+function partParam(url) {
+  const p = url.searchParams.get("part");
+  if (p == null || !/^\d{1,4}$/.test(p)) return null;
+  return Number(p);
+}
+
 async function playlist(url, env) {
   const auth = await authorize(url, env);
   if (auth.error) return auth.error;
-  const groups = await loadGroups(env);
+  const plan = await repoPlan(env);
+  const asked = partParam(url);
+  let part = asked;
+  if (part == null && plan.total > LEGACY_MAX_BYTES) {
+    part = 0; // an app from before parts: give it what fits rather than a 503
+    log("playlist_legacy_part0", { total: plan.total, parts: plan.parts.length });
+  }
+  if (part != null && part >= plan.parts.length) return text("No such part", 404);
+  const groups = await loadGroups(env, plan, part);
   const allowed = allowedFilter(auth.user);
   const code = encodeURIComponent(url.searchParams.get("code") || "");
   const device = encodeURIComponent(url.searchParams.get("device") || "");
   const base = url.origin;
-  const lines = ["#EXTM3U"];
+  // apps that ask for parts read how many there are from the header line
+  const lines = [asked != null ? `#EXTM3U x-abah2jer-parts="${plan.parts.length}"` : "#EXTM3U"];
+  const partArg = part != null ? `&part=${part}` : "";
   for (const g of groups) {
     if (allowed && !allowed.has(g.id)) continue;
     for (const ch of g.channels) {
@@ -398,11 +497,11 @@ async function playlist(url, env) {
         lines.push(...channelTagLines(info));
         const id = await channelId(ch);
         const ext = info.kind ? "." + info.kind : "";
-        lines.push(`${base}/play/${encodeURIComponent(id)}${ext}?code=${code}&device=${device}`);
+        lines.push(`${base}/play/${encodeURIComponent(id)}${ext}?code=${code}&device=${device}${partArg}`);
       }
     }
   }
-  log("playlist", { code: auth.user.code, name: auth.user.name, channels: lines.filter((l) => !l.startsWith("#")).length });
+  log("playlist", { code: auth.user.code, name: auth.user.name, part, channels: lines.filter((l) => !l.startsWith("#")).length });
   return new Response(lines.join("\n") + "\n", {
     headers: { "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8", "Cache-Control": "no-store" },
   });
@@ -413,8 +512,22 @@ function attr(s) { return String(s).replace(/"/g, "'").replace(/[\r\n]/g, " "); 
 async function play(id, url, env) {
   const auth = await authorize(url, env);
   if (auth.error) return auth.error;
-  const groups = await loadGroups(env);
+  const plan = await repoPlan(env);
   const allowed = allowedFilter(auth.user);
+  // the link names its part; links from before parts are looked up part by part
+  const asked = partParam(url);
+  const order = asked != null && asked < plan.parts.length
+    ? [asked, ...plan.parts.map((_, i) => i).filter((i) => i !== asked)]
+    : plan.parts.map((_, i) => i);
+  for (const part of order) {
+    const found = await findChannel(id, await loadGroups(env, plan, part), allowed, auth, env);
+    if (found) return found;
+  }
+  log("play_notfound", { id });
+  return text("Not found", 404);
+}
+
+async function findChannel(id, groups, allowed, auth, env) {
   for (const g of groups) {
     if (allowed && !allowed.has(g.id)) continue;
     for (const ch of g.channels) {
@@ -431,8 +544,7 @@ async function play(id, url, env) {
       });
     }
   }
-  log("play_notfound", { id });
-  return text("Not found", 404);
+  return null;
 }
 
 async function channelId(ch) {

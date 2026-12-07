@@ -148,4 +148,17 @@ public class HelpersTest {
         assertEquals(Quality.FHD, Quality.fromName("TV3 FHD"));
         assertEquals("4K", Quality.badge(Quality.UHD));
     }
+
+    @Test
+    public void managedPlaylistParts() throws Exception {
+        assertEquals(23, ChannelLoader.partCount("#EXTM3U x-abah2jer-parts=\"23\"\n#EXTINF:-1,A\nhttp://a\n"));
+        assertEquals(1, ChannelLoader.partCount("#EXTM3U\n#EXTINF:-1,A\nhttp://a\n"));
+        assertEquals(1, ChannelLoader.partCount("#EXTINF:-1 x-abah2jer-parts=\"5\",A\nhttp://a\n"));
+        assertEquals(1, ChannelLoader.partCount("#EXTM3U x-abah2jer-parts=\"0\""));
+        assertEquals("https://w/playlist?code=c&device=d&part=2", ChannelLoader.withPart("https://w/playlist?code=c&device=d", 2));
+        assertEquals("https://w/p.m3u?part=0", ChannelLoader.withPart("https://w/p.m3u", 0));
+        List<Channel> list = M3uParser.parse(new java.io.StringReader(
+                "#EXTM3U x-abah2jer-parts=\"2\"\n#EXTINF:-1 group-title=\"G\",A\nhttp://a/1.m3u8\n"));
+        assertEquals(1, list.size());
+    }
 }

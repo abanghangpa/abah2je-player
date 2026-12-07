@@ -136,6 +136,8 @@ public final class ChannelLoader {
             // the YouTube folder: every link (video, live, channel or YouTube playlist), grouped by channel
             list = loadYouTube(ctx, s);
             autoName(ctx, s, "YouTube");
+        } else if (Managed.isManaged(s) && Managed.authMode()) {
+            list = loadManagedParts(ctx, s, listener);
         } else {
             try (InputStream in = playlistStream(Http.open(ctx, s.url, s.userAgent))) {
                 list = M3uParser.parse(new InputStreamReader(in, StandardCharsets.UTF_8));
@@ -148,6 +150,51 @@ public final class ChannelLoader {
         } catch (IOException ignored) {
         }
         return list;
+    }
+
+    /** Most parts we'll fetch for the built-in playlist (each is about 256 KB of source lists). */
+    static final int MAX_MANAGED_PARTS = 400;
+
+    /**
+     * The built-in playlist, part by part. The Worker serves big catalogues in parts so no single
+     * reply runs past Cloudflare's CPU limit (it answers HTTP 503 then); part 0's #EXTM3U line says
+     * how many there are. A Worker from before parts ignores {@code part} and sends everything at once.
+     */
+    static List<Channel> loadManagedParts(Context ctx, Source s, Listener listener) throws IOException {
+        List<Channel> all = new ArrayList<>();
+        int count = 1;
+        for (int i = 0; i < count; i++) {
+            String text;
+            try (InputStream in = playlistStream(Http.open(ctx, withPart(s.url, i), s.userAgent))) {
+                text = new String(Http.readAll(in), StandardCharsets.UTF_8);
+            }
+            if (i == 0) count = Math.min(MAX_MANAGED_PARTS, partCount(text));
+            all.addAll(M3uParser.parse(new java.io.StringReader(text)));
+            if (listener != null && count > 1) {
+                listener.progress(String.format(java.util.Locale.US, "%d / %d parts · %,d channels",
+                        i + 1, count, all.size()));
+                listener.partial(new ArrayList<>(all));
+            }
+        }
+        return all;
+    }
+
+    /** {@code url} asking for part {@code i}. */
+    static String withPart(String url, int i) {
+        return url + (url.indexOf('?') >= 0 ? "&" : "?") + "part=" + i;
+    }
+
+    private static final java.util.regex.Pattern PARTS =
+            java.util.regex.Pattern.compile("x-abah2jer-parts=\"(\\d{1,4})\"");
+
+    /** How many parts the first line of part 0 announces; 1 when it doesn't say. */
+    static int partCount(String text) {
+        int nl = text.indexOf('\n');
+        String first = nl >= 0 ? text.substring(0, nl) : text;
+        if (!first.trim().startsWith("#EXTM3U")) return 1;
+        java.util.regex.Matcher m = PARTS.matcher(first);
+        if (!m.find()) return 1;
+        return Math.max(1, Integer.parseInt(m.group(1)));
     }
 
     private static File keyFile(Context ctx) {
