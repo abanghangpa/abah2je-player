@@ -189,6 +189,7 @@ document.addEventListener('DOMContentLoaded', function () {
     var out = [];
     var pending = null;
     var props = {};   // #KODIPROP lines may come before or after #EXTINF; both belong to the channel
+    var needsHeaders = false;
     var lines = String(text).replace(/^﻿/, '').split(/\r?\n/);
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i].trim();
@@ -207,17 +208,21 @@ document.addEventListener('DOMContentLoaded', function () {
         var kv = line.slice(10);
         var eq = kv.indexOf('=');
         if (eq > 0) props[kv.slice(0, eq).trim().toLowerCase().replace(/^.*\./, '')] = kv.slice(eq + 1).trim();
+      } else if (/^#(EXTVLCOPT:http-|EXTHTTP:)/i.test(line)) {
+        needsHeaders = true; // a browser can't send these, so the channel plays through the Worker
       } else if (line.charAt(0) === '#') {
-        continue; // other directives such as #EXTVLCOPT (browsers can't set those headers)
+        continue;
       } else if (pending) {
         pending.url = resolveUrl(line);
         pending.group = pending.group || 'Channels';
         pending.manifestType = (props.manifest_type || '').toLowerCase();
         pending.licenseType = (props.license_type || '').toLowerCase();
         pending.licenseKey = props.license_key || '';
+        pending.needsHeaders = needsHeaders;
         out.push(pending);
         pending = null;
         props = {};
+        needsHeaders = false;
       }
     }
     return out;
@@ -505,7 +510,7 @@ document.addEventListener('DOMContentLoaded', function () {
     return n ? { clearKeys: keys } : null;
   }
 
-  async function startShaka(ch, video, token) {
+  async function startShaka(ch, url, video, token, fail) {
     await loadShaka();
     if (token !== playToken) return;
     shaka.polyfill.installAll();
@@ -514,17 +519,16 @@ document.addEventListener('DOMContentLoaded', function () {
     shakaPlayer = p;
     p.addEventListener('error', function (evt) {
       if (shakaPlayer !== p) return;
-      if (!evt || !evt.detail || evt.detail.severity === shaka.util.Error.Severity.CRITICAL) showError();
+      if (!evt || !evt.detail || evt.detail.severity === shaka.util.Error.Severity.CRITICAL) fail();
     });
     var drm = clearKeyConfig(ch);
     if (drm) p.configure({ drm: drm });
     await p.attach(video);
     if (token !== playToken) return;
-    await p.load(ch.url);
+    await p.load(url);
   }
 
-  // A new <video> per channel: Chromium will not decrypt ClearKey on an element that was
-  // emptied with removeAttribute('src') + load(), which closePlayer does.
+  // A new <video> per attempt, so nothing (MediaKeys, MSE, error state) carries over.
   function freshVideo() {
     var old = $('video');
     var v = old.cloneNode(false);
@@ -532,7 +536,7 @@ document.addEventListener('DOMContentLoaded', function () {
     return v;
   }
 
-  function startHlsJs(url, video) {
+  function startHlsJs(url, video, fail) {
     var h = new Hls();
     hls = h;
     var retries = 0;
@@ -540,13 +544,28 @@ document.addEventListener('DOMContentLoaded', function () {
       if (hls !== h || !data || !data.fatal) return;
       if (data.type === Hls.ErrorTypes.NETWORK_ERROR && retries++ < 3) h.startLoad();
       else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && retries++ < 3) h.recoverMediaError();
-      else showError();
+      else fail();
     });
     h.loadSource(url);
     h.attachMedia(video);
   }
 
-  function play(ch) {
+  // /play links from this Worker; with web=1 the Worker relays the stream itself, adding the
+  // headers the playlist asks for. That costs Worker requests, so it's only used when needed.
+  function isWorkerLink(url) {
+    try {
+      var u = new URL(url);
+      return u.origin === location.origin && u.pathname.indexOf('/play/') === 0;
+    } catch (e) { return false; }
+  }
+
+  function viaWorker(url) {
+    var u = new URL(url);
+    u.searchParams.set('web', '1');
+    return u.href;
+  }
+
+  function play(ch, relay) {
     closePlayer();
     $('pname').textContent = ch.name;
 
@@ -564,32 +583,43 @@ document.addEventListener('DOMContentLoaded', function () {
       return;
     }
 
+    var canRelay = isWorkerLink(ch.url);
+    // straight to the origin first; through the Worker when the channel needs headers,
+    // or after the direct attempt fails (most often the origin doesn't allow web pages: CORS)
+    if (relay === undefined) relay = canRelay && !!ch.needsHeaders;
+    var url = relay && canRelay ? viaWorker(ch.url) : ch.url;
+
     showPlayer();
     var video = freshVideo();
     video.classList.remove('hidden');
     showLoading();
-    loadTimer = setTimeout(showError, PLAY_TIMEOUT_MS);
-    video.onplaying = function () { clearTimeout(loadTimer); hideStatus(); };
-    video.onerror = function () { showError(); };
-
     var token = ++playToken;
+    var fail = function () {
+      if (token !== playToken) return;
+      if (canRelay && !relay) play(ch, true);
+      else showError();
+    };
+    loadTimer = setTimeout(fail, PLAY_TIMEOUT_MS);
+    video.onplaying = function () { clearTimeout(loadTimer); hideStatus(); };
+    video.onerror = fail;
+
     if (isDash(ch)) {
       // DASH (.mpd), with ClearKey when the playlist gives keys; neither hls.js nor native HLS reads it
-      startShaka(ch, video, token).then(function () {
+      startShaka(ch, url, video, token, fail).then(function () {
         if (token !== playToken) return;
         var sp = video.play();
         if (sp && sp.catch) sp.catch(function () { /* autoplay blocked */ });
       }).catch(function (e) {
         if (token !== playToken) return;
-        try { console.warn('DASH playback failed', e && (e.code || e.message), e && e.data); } catch (x) { /* ignore */ }
-        showError();
+        try { console.warn('DASH playback failed', relay ? '(via Worker)' : '(direct)', e && (e.code || e.message)); } catch (x) { /* ignore */ }
+        fail();
       });
       return;
     }
     if (window.Hls && Hls.isSupported()) {
-      startHlsJs(ch.url, video);          // hls.js first: Chrome's newer native HLS says "maybe" but is partial
+      startHlsJs(url, video, fail);       // hls.js first: Chrome's newer native HLS says "maybe" but is partial
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = ch.url;                 // native HLS (Safari / iOS without MSE)
+      video.src = url;                    // native HLS (Safari / iOS without MSE)
     } else {
       showError();
       return;
