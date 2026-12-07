@@ -536,12 +536,17 @@ document.addEventListener('DOMContentLoaded', function () {
     return v;
   }
 
-  function startHlsJs(url, video, fail) {
+  function startHlsJs(url, video, fail, canStepUp) {
     var h = new Hls();
     hls = h;
     var retries = 0;
     h.on(Hls.Events.ERROR, function (_evt, data) {
-      if (hls !== h || !data || !data.fatal) return;
+      if (hls !== h || !data) return;
+      // a segment or key the browser can't load (CORS, 403): hls.js would keep retrying it,
+      // so move to the next way of playing straight away
+      if (canStepUp && data.type === Hls.ErrorTypes.NETWORK_ERROR &&
+          /^(fragLoad|keyLoad)/i.test(String(data.details))) { fail(); return; }
+      if (!data.fatal) return;
       if (data.type === Hls.ErrorTypes.NETWORK_ERROR && retries++ < 3) h.startLoad();
       else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && retries++ < 3) h.recoverMediaError();
       else fail();
@@ -559,13 +564,17 @@ document.addEventListener('DOMContentLoaded', function () {
     } catch (e) { return false; }
   }
 
-  function viaWorker(url) {
+  // 0: straight from the origin; 1: Worker relays the manifest only, segments from the origin;
+  // 2: Worker relays everything (most Worker requests, so last)
+  function linkFor(url, level) {
+    if (!level) return url;
     var u = new URL(url);
     u.searchParams.set('web', '1');
+    if (level === 1) u.searchParams.set('seg', 'direct');
     return u.href;
   }
 
-  function play(ch, relay) {
+  function play(ch, level) {
     closePlayer();
     $('pname').textContent = ch.name;
 
@@ -584,10 +593,11 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     var canRelay = isWorkerLink(ch.url);
-    // straight to the origin first; through the Worker when the channel needs headers,
-    // or after the direct attempt fails (most often the origin doesn't allow web pages: CORS)
-    if (relay === undefined) relay = canRelay && !!ch.needsHeaders;
-    var url = relay && canRelay ? viaWorker(ch.url) : ch.url;
+    // start where this channel last played; otherwise straight from the origin, or the
+    // manifest-only relay when it needs headers a browser can't send. Step up on failure.
+    if (level === undefined) level = ch.level != null ? ch.level : (ch.needsHeaders ? 1 : 0);
+    if (!canRelay) level = 0;
+    var url = linkFor(ch.url, level);
 
     showPlayer();
     var video = freshVideo();
@@ -596,11 +606,11 @@ document.addEventListener('DOMContentLoaded', function () {
     var token = ++playToken;
     var fail = function () {
       if (token !== playToken) return;
-      if (canRelay && !relay) play(ch, true);
-      else showError();
+      if (canRelay && level < 2) { ch.level = null; play(ch, level + 1); }
+      else { ch.level = null; showError(); }
     };
     loadTimer = setTimeout(fail, PLAY_TIMEOUT_MS);
-    video.onplaying = function () { clearTimeout(loadTimer); hideStatus(); };
+    video.onplaying = function () { clearTimeout(loadTimer); hideStatus(); ch.level = level; };
     video.onerror = fail;
 
     if (isDash(ch)) {
@@ -611,13 +621,13 @@ document.addEventListener('DOMContentLoaded', function () {
         if (sp && sp.catch) sp.catch(function () { /* autoplay blocked */ });
       }).catch(function (e) {
         if (token !== playToken) return;
-        try { console.warn('DASH playback failed', relay ? '(via Worker)' : '(direct)', e && (e.code || e.message)); } catch (x) { /* ignore */ }
+        try { console.warn('DASH playback failed', ['(direct)', '(manifest via Worker)', '(via Worker)'][level], e && (e.code || e.message)); } catch (x) { /* ignore */ }
         fail();
       });
       return;
     }
     if (window.Hls && Hls.isSupported()) {
-      startHlsJs(url, video, fail);       // hls.js first: Chrome's newer native HLS says "maybe" but is partial
+      startHlsJs(url, video, fail, canRelay && level < 2);       // hls.js first: Chrome's newer native HLS says "maybe" but is partial
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = url;                    // native HLS (Safari / iOS without MSE)
     } else {

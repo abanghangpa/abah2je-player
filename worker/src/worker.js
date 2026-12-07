@@ -10,9 +10,12 @@
  *   GET /play/<id>.<ext>?code=…&device=…&web=1 -> for the web player only: 302 to /w/<token>/…,
  *        a relay through this Worker for origins a web page can't read directly (no CORS, or
  *        a User-Agent / Referer / Cookie the browser can't send). The Android app never uses it.
+ *        Add &seg=direct to relay only the manifests: segments then load straight from the origin
+ *        (far fewer Worker requests; works when only the manifest needs headers or blocks CORS).
  *   GET /w/<token>/<origin path>    -> fetches from the origin sealed in <token> (AES-GCM, expires
  *        with the play token), with that channel's headers; HLS and DASH manifests are rewritten
- *        so every reference comes back through /w/. Segments stream straight through.
+ *        so every reference (or, with seg=direct, every playlist) comes back through /w/.
+ *        Segments stream straight through.
  * Channel extras are kept from the source playlists and written back out unchanged:
  *   #KODIPROP lines (manifest type, ClearKey licence keys, stream headers…),
  *   #EXTVLCOPT http-user-agent / http-referrer / http-origin, #EXTHTTP, and |Header=… suffixes.
@@ -549,8 +552,9 @@ async function findChannel(id, groups, allowed, auth, env) {
       if (url.searchParams.get("web") === "1" && !ch.uid) {
         // web player only: relay through /w/ (Cloudflare Stream already allows web pages)
         const t = new URL(target);
-        const token = await sealToken({ o: t.origin, h: info.headers, e: nowSec() + TOKEN_TTL_SECONDS }, env);
-        log("play", { code: auth.user.code, name: ch.name, kind: info.kind || "unknown", via: "relay" });
+        const direct = url.searchParams.get("seg") === "direct" ? 1 : 0;
+        const token = await sealToken({ o: t.origin, h: info.headers, e: nowSec() + TOKEN_TTL_SECONDS, d: direct }, env);
+        log("play", { code: auth.user.code, name: ch.name, kind: info.kind || "unknown", via: direct ? "relay-manifest" : "relay" });
         return new Response(null, {
           status: 302,
           headers: { Location: `${url.origin}/w/${token}${t.pathname}${t.search}`, "Cache-Control": "no-store" },
@@ -682,7 +686,13 @@ async function relay(request, url, env) {
   if (body === null) body = await res.text();
   const base = res.url || target;
   const proxied = await relayRewriter(url.origin, tok, env);
-  const rewritten = kind === "hls" ? await rewriteHls(body, base, proxied) : await rewriteDash(body, base, target, proxied);
+  let rewritten;
+  if (tok.d) {
+    // manifest-only: playlists keep coming through /w/, segments / keys / init go to the origin
+    rewritten = kind === "hls" ? await rewriteHls(body, base, proxied, true) : directDash(body, base);
+  } else {
+    rewritten = kind === "hls" ? await rewriteHls(body, base, proxied, false) : await rewriteDash(body, base, target, proxied);
+  }
   out.delete("Content-Length");
   out.delete("Content-Range");
   out.delete("ETag");
@@ -699,14 +709,23 @@ async function relayRewriter(selfOrigin, tok, env) {
     let u;
     try { u = new URL(abs); } catch (e) { return abs; }
     if (!/^https?:$/.test(u.protocol)) return abs;
-    if (!tokens.has(u.origin)) tokens.set(u.origin, await sealToken({ o: u.origin, h: tok.h, e: tok.e }, env));
+    if (!tokens.has(u.origin)) tokens.set(u.origin, await sealToken({ o: u.origin, h: tok.h, e: tok.e, d: tok.d || 0 }, env));
     return `${selfOrigin}/w/${tokens.get(u.origin)}${u.pathname}${u.search}`;
   };
 }
 
-/** Every playlist / segment / key / map URI, made absolute against the real manifest and relayed. */
-async function rewriteHls(body, base, proxied) {
+/**
+ * Every playlist / segment / key / map URI, made absolute against the real manifest and relayed.
+ * segDirect: only playlists are relayed (everything in a master playlist, nothing in a media
+ * playlist); segments, keys and init maps point at the origin.
+ */
+async function rewriteHls(body, base, proxied, segDirect) {
   const lines = body.split(/\r?\n/);
+  const isMaster = /#EXT-X-(STREAM-INF|MEDIA):/i.test(body);
+  const ref = async (v) => {
+    const abs = new URL(v, base).href;
+    return segDirect && !isMaster ? abs : proxied(abs);
+  };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
     if (!line) continue;
@@ -715,11 +734,11 @@ async function rewriteHls(body, base, proxied) {
       let l = lines[i];
       for (const mm of m) {
         if (/^(data|skd):/i.test(mm[1])) continue;
-        l = l.replace(mm[0], `URI="${await proxied(new URL(mm[1], base).href)}"`);
+        l = l.replace(mm[0], `URI="${await ref(mm[1])}"`);
       }
       lines[i] = l;
     } else {
-      lines[i] = await proxied(new URL(line, base).href);
+      lines[i] = await ref(line);
     }
   }
   return lines.join("\n");
@@ -754,6 +773,27 @@ async function rewriteDash(body, base, requested, proxied) {
   if (redirected && !topBase) {
     const dir = new URL(".", base).href;
     out = out.replace(/(<MPD[^>]*>)/, `$1<BaseURL>${(await proxied(dir)).replace(/&/g, "&amp;")}</BaseURL>`);
+  }
+  return out;
+}
+
+/**
+ * DASH, manifest-only: the player keeps refreshing the manifest through /w/, but every segment
+ * reference resolves to the origin: root-relative values become absolute, and an MPD-level
+ * BaseURL pointing at the real manifest's folder is set (or made absolute).
+ */
+function directDash(body, base) {
+  const abs = (v) => new URL(v.replace(/&amp;/g, "&"), base).href.replace(/&/g, "&amp;");
+  let out = body.replace(/<Location>[\s\S]*?<\/Location>/g, "");
+  out = out.replace(/(<BaseURL[^>]*>)([^<]*)(<\/BaseURL>)/g, (m, a, v, b) => (v.trim().startsWith("/") ? a + abs(v.trim()) + b : m));
+  out = out.replace(/\b(media|initialization|sourceURL|index)="(\/[^"]*)"/g, (m, k, v) => `${k}="${abs(v)}"`);
+  const top = out.match(/<MPD[^>]*>\s*(<BaseURL[^>]*>)([^<]*)(<\/BaseURL>)/);
+  if (top) {
+    if (!/^https?:\/\//i.test(top[2].trim())) {
+      out = out.replace(top[0], top[0].replace(top[1] + top[2] + top[3], top[1] + abs(top[2].trim()) + top[3]));
+    }
+  } else {
+    out = out.replace(/(<MPD[^>]*>)/, `$1<BaseURL>${abs(new URL(".", base).href)}</BaseURL>`);
   }
   return out;
 }

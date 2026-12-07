@@ -58,18 +58,29 @@ ClearKey itself: for the Android app, no video passes through the Worker.
 ### Web player relay
 
 A web page can't send a User-Agent, Referer or Cookie, and can only read origins that allow it
-(CORS). The web player (`/`) therefore plays each channel straight from the origin first and, when
-that fails or the channel carries headers, asks for `/play/<id>…&web=1`. The Worker then `302`s to
-`/w/<token>/<origin path>`: it fetches from the origin itself with the channel's headers, rewrites
-HLS / DASH manifests so every reference comes back through `/w/`, and streams segments through
-untouched (ClearKey is still decrypted in the browser).
+(CORS). The web player (`/`) tries three ways, stepping up only when the one before fails, and
+remembers per channel which one worked:
+
+1. **Direct**: straight from the origin (no Worker requests). Skipped when the channel carries
+   headers.
+2. **Manifest relay** (`/play/<id>…&web=1&seg=direct`): the Worker fetches only the manifest (with
+   the channel's headers) and rewrites it so segments still load straight from the origin. One
+   Worker request per manifest load or live refresh. Works when only the manifest needs headers or
+   blocks CORS, which is common.
+3. **Full relay** (`/play/<id>…&web=1`): manifests and every segment go through the Worker.
+
+For 2 and 3 the Worker `302`s to `/w/<token>/<origin path>`, fetches from the origin itself with the
+channel's headers and streams segments through untouched (ClearKey is still decrypted in the
+browser).
 
 - `<token>` is AES-GCM sealed (origin + headers + expiry, 6 h like play links), so the origin stays
   hidden and nobody can point the relay at another site. Set `PROXY_SECRET` to a long random string;
   without it the key comes from `ADMIN_KEY` (changing either ends open relay links).
-- Every relayed segment is a Worker request. A DASH channel with 2-second segments is roughly
-  3,600 requests per viewer-hour, so watch the daily request limit on the free plan. The app never
-  uses the relay.
+- In a full relay every segment is a Worker request: a channel with 2-second segments is roughly
+  3,600 requests per viewer-hour. The free plan allows 100,000 requests a day; Workers Paid
+  ($5/month) includes 10 million a month, then $0.30 per million, with no bandwidth charge. The
+  `play` log line's `via` (`relay-manifest` / `relay`) shows which channels use which. The app
+  never uses the relay.
 
 Everything the player needs is copied from the source playlists into the user's playlist:
 `#KODIPROP` lines (manifest type, ClearKey licence keys, stream headers), `#EXTVLCOPT`
