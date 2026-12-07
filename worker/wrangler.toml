@@ -28,3 +28,8 @@ id = "94f32085e8a44d238b9141052a4a5d1a"
 #   npx wrangler secret put GH_TOKEN         # GitHub read token for the private repo
 #   npx wrangler secret put ADMIN_KEY        # a password you choose, to call /reset
 #   npx wrangler secret put STREAM_KEY_JWK   # only for Cloudflare Stream "uid" channels
+
+# Serve the web player (player.html) as a text module
+[[rules]]
+type = "Text"
+globs = ["**/*.html"]

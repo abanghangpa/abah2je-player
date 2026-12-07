@@ -7,6 +7,8 @@
  * YouTube links pass straight through to the app; everything else goes through /play (hidden/signed).
  */
 
+import PLAYER_HTML from "./player.html";
+
 const TOKEN_TTL_SECONDS = 6 * 60 * 60;
 
 export default {
@@ -18,6 +20,9 @@ export default {
       if (url.pathname === "/playlist") return playlist(url, env);
       const m = url.pathname.match(/^\/play\/([A-Za-z0-9_-]+)\.m3u8$/);
       if (m) return play(m[1], url, env);
+      if (url.pathname === "/" || url.pathname === "/app" || url.pathname === "/index.html") {
+        return new Response(PLAYER_HTML, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+      }
       return text("abah2jer worker is running.", 200);
     } catch (e) {
       return text("Error: " + (e && e.message ? e.message : e), 500);
