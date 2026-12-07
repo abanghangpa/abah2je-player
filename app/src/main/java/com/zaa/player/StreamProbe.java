@@ -37,6 +37,8 @@ public final class StreamProbe {
         try {
             Fetched f = fetch(url, headers, LIST_BYTES);
             if (f == null) return OFFLINE;
+            // a web page / JSON / XML error with "200 OK" (expired link, login or block page)
+            if (StreamSniff.isNotMedia(StreamSniff.kind(f.data, f.data.length))) return OFFLINE;
             String text = f.text();
             String head = text.trim().toLowerCase(Locale.ROOT);
             if (head.startsWith("#extm3u") || isHeaderlessHls(text)) return checkHls(f.url, text, headers, 0);
@@ -80,7 +82,8 @@ public final class StreamProbe {
         if (p == null || p.data.length == 0) return OFFLINE;
         String ph = new String(p.data, 0, Math.min(p.data.length, 64), StandardCharsets.ISO_8859_1)
                 .trim().toLowerCase(Locale.ROOT);
-        if (ph.startsWith("<!doctype") || ph.startsWith("<html") || ph.startsWith("{")) return OFFLINE;
+        if (ph.startsWith("<!doctype") || ph.startsWith("<html") || ph.startsWith("{")
+                || StreamSniff.isNotMedia(StreamSniff.kind(p.data, p.data.length))) return OFFLINE;
         if (isScrambledTs(p.data) || isMp4Protected(p.data)) return PROTECTED;
         return ONLINE;
     }

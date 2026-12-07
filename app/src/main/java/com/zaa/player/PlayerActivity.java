@@ -191,6 +191,18 @@ public class PlayerActivity extends Activity {
     private boolean triedPlain;
     private boolean asPlain;
     private boolean usingHls;
+    /** MIME type forced after the server's bytes showed a DASH / Smooth Streaming manifest (link had no .mpd/.ism). */
+    private String forcedMime;
+    private boolean triedSniffedType;
+    /** What the first response of the current attempt turned out to be ({@link StreamSniff} kind) and its Content-Type. */
+    private volatile int firstSniff = StreamSniff.NOT_SEEN;
+    private volatile String firstSniffType;
+    private volatile String firstSniffBytes;
+    /** User-Agent tried instead of the default after the server refused it (see StreamHeaders.FALLBACK_UAS). */
+    private String uaOverride;
+    private int uaTry;
+    /** Bumped on every attempt so a previous attempt's loads can't report into this one. */
+    private volatile int sniffAttempt;
     private int resizeIdx;
     private int bufferMode;
     private int qualityCap;
@@ -663,13 +675,17 @@ public class PlayerActivity extends Activity {
             VideoSize s = player != null ? player.getVideoSize() : null;
             AppLog.i("play", "first frame in " + (System.currentTimeMillis() - startRequestedAt) + " ms"
                     + (s != null && s.height > 0 ? " · " + s.width + "x" + s.height : ""));
+            if (uaOverride != null) {
+                AppLog.i("play", "it played with User-Agent \"" + uaOverride
+                        + "\": set that on the playlist to use it every time");
+            }
         }
 
         @Override
         public void onPlayerError(PlaybackException e) {
             Channel c = list.get(index);
             cancelNoVideoWatchdog();
-            AppLog.e("play", c.name + ": " + e.getErrorCodeName() + " · " + causeChain(e, 3));
+            AppLog.e("play", c.name + ": " + e.getErrorCodeName() + " · " + causeChain(e, 3) + sniffNote());
             handleError(e);
         }
 
@@ -727,8 +743,27 @@ public class PlayerActivity extends Activity {
                                 androidx.media3.exoplayer.source.MediaLoadData mediaLoadData,
                                 java.io.IOException error, boolean wasCanceled) {
             if (wasCanceled) return; // retries cancel loads: don't spam
-            AppLog.w("play", "load failed: " + error.getClass().getSimpleName()
-                    + (error.getMessage() != null ? ": " + AppLog.safe(error.getMessage()) : ""));
+            // URL, HTTP status, Content-Type and the start of the answer: enough to tell an expired
+            // link or block page from a real stream problem
+            StringBuilder b = new StringBuilder("load failed (").append(dataTypeName(mediaLoadData.dataType))
+                    .append("): ").append(error.getClass().getSimpleName());
+            if (error.getMessage() != null) b.append(": ").append(AppLog.safe(error.getMessage()));
+            b.append(" · ").append(AppLog.safe(String.valueOf(loadEventInfo.uri)));
+            String type = HlsHeaderFix.header(loadEventInfo.responseHeaders, "Content-Type");
+            for (Throwable t = error; t != null; t = t.getCause()) {
+                if (t instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+                    androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException r =
+                            (androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) t;
+                    b.append(" · HTTP ").append(r.responseCode);
+                    String rt = HlsHeaderFix.header(r.headerFields, "Content-Type");
+                    if (rt != null) type = rt;
+                    String body = bodyPreview(r.responseBody);
+                    if (!body.isEmpty()) b.append(" · \"").append(body).append('"');
+                    break;
+                }
+            }
+            if (type != null) b.append(" · Content-Type ").append(type);
+            AppLog.w("play", b.toString());
         }
     };
 
@@ -745,6 +780,34 @@ public class PlayerActivity extends Activity {
         b.append(mime != null ? mime.replace("video/", "").replace("audio/", "") : "?");
         if (f.codecs != null) b.append(" [").append(f.codecs).append(']');
         return b.toString();
+    }
+
+    private static String dataTypeName(int type) {
+        switch (type) {
+            case C.DATA_TYPE_MANIFEST: return "playlist";
+            case C.DATA_TYPE_MEDIA: return "media";
+            case C.DATA_TYPE_MEDIA_INITIALIZATION: return "init segment";
+            case C.DATA_TYPE_DRM: return "drm";
+            default: return "type " + type;
+        }
+    }
+
+    /** First 120 characters of an error page, one line, links replaced. */
+    private static String bodyPreview(byte[] body) {
+        if (body == null || body.length == 0) return "";
+        String t = new String(body, 0, Math.min(body.length, 400), java.nio.charset.StandardCharsets.UTF_8)
+                .replaceAll("https?://\\S+", "[link]").replaceAll("\\s+", " ").trim();
+        return t.length() > 120 ? t.substring(0, 117) + "..." : t;
+    }
+
+    /** " · server sent a web page (HTML) (text/html)" for the log, once the first answer was looked at. */
+    private String sniffNote() {
+        int k = firstSniff;
+        if (k == StreamSniff.NOT_SEEN) return "";
+        String t = firstSniffType;
+        String bytes = firstSniffBytes;
+        return " · server sent " + StreamSniff.name(k) + (t != null ? " (" + t + ")" : "")
+                + (bytes != null && !bytes.isEmpty() ? " · first bytes " + bytes : "");
     }
 
     /** "Exception: message > Cause: message" a few levels deep, links stripped. */
@@ -834,6 +897,7 @@ public class PlayerActivity extends Activity {
         Source src = PlaybackQueue.sourceFor(c);
         AppLog.i("play", "▶ " + c.name + (src != null && !src.name.isEmpty() ? " · " + src.name : "")
                 + " · " + AppLog.safe(c.url) + (asHls ? " (as HLS)" : "")
+                + (forcedMime != null ? " (as " + forcedMime + ")" : "")
                 + " · buffer " + BufferMode.NAMES[bufferMode] + " · " + QualityCap.NAMES[qualityCap]);
         if (isKnownProtected(c)) {
             AppLog.w("play", c.name + ": DRM-protected, not played");
@@ -875,16 +939,28 @@ public class PlayerActivity extends Activity {
         // StreamKeys also serves data: keys and adds the channel list's #EXT-X-KEY to playlists
         Map<String, String> headers = new HashMap<>(
                 StreamHeaders.forChannel(c, sourceUa(c)));
+        if (uaOverride != null) headers.put(Channel.UA, uaOverride); // the default one was refused
         String ua = headers.remove(Channel.UA);
         OkHttpDataSource.Factory http = new OkHttpDataSource.Factory(httpClient()).setUserAgent(ua)
                 .setTransferListener(meter); // counts every byte downloaded (data meter)
         if (!headers.isEmpty()) http.setDefaultRequestProperties(headers);
-        // HlsHeaderFix: playlists sent without their #EXTM3U first line still play
+        // HlsHeaderFix: playlists sent without their #EXTM3U first line still play, and a web page /
+        // JSON sent instead of the stream fails at once with a clear error (see StreamSniff)
+        firstSniff = StreamSniff.NOT_SEEN;
+        firstSniffType = null;
+        firstSniffBytes = null;
+        final int attempt = ++sniffAttempt;
         DataSource.Factory dataSource = StreamKeys.wrap(
-                HlsHeaderFix.wrap(new DefaultDataSource.Factory(this, http)), c.hlsKey);
+                HlsHeaderFix.wrap(new DefaultDataSource.Factory(this, http), (uri, kind, type, bytes) -> {
+                    if (attempt != sniffAttempt || firstSniff != StreamSniff.NOT_SEEN) return;
+                    firstSniffType = type;
+                    firstSniffBytes = bytes;
+                    firstSniff = kind;
+                }), c.hlsKey);
 
         MediaItem.Builder item = new MediaItem.Builder().setUri(c.url);
-        if (asHls) item.setMimeType(MimeTypes.APPLICATION_M3U8);
+        if (forcedMime != null) item.setMimeType(forcedMime); // the bytes said DASH / Smooth Streaming
+        else if (asHls) item.setMimeType(MimeTypes.APPLICATION_M3U8);
         else if (asPlain) item.setMimeType(MimeTypes.VIDEO_MP2T); // a "playlist" link that's really a plain stream
         int liveOffset = BufferMode.liveOffsetMs(bufferMode);
         if (liveOffset > 0) {
@@ -902,7 +978,13 @@ public class PlayerActivity extends Activity {
         } else if (c.drm) {
             AppLog.w("play", "DRM: flagged protected but no key or licence was found");
         }
-        MediaSource media = new DefaultMediaSourceFactory(dataSource)
+        // Plain MPEG-TS from IPTV servers often has no access-unit delimiters and few IDR frames:
+        // find frames without delimiters, and start on any keyframe instead of waiting for an IDR
+        androidx.media3.extractor.DefaultExtractorsFactory extractors =
+                new androidx.media3.extractor.DefaultExtractorsFactory().setTsExtractorFlags(
+                        androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+                        | androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES);
+        MediaSource media = new DefaultMediaSourceFactory(dataSource, extractors)
                 .setDrmSessionManagerProvider(drmSessionManagerProvider(c, http))
                 .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(BufferMode.segmentRetries(bufferMode)))
                 .createMediaSource(item.build());
@@ -1098,7 +1180,29 @@ public class PlayerActivity extends Activity {
             return;
         }
         Channel c = list.get(index);
+        final int sniffed = firstSniff;
+        // the link has no .mpd / .ism, but the server's bytes are a DASH / Smooth Streaming manifest
+        if (!triedSniffedType && forcedMime == null
+                && (sniffed == StreamSniff.DASH || sniffed == StreamSniff.SMOOTH)
+                && (e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
+                || e.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED)) {
+            triedSniffedType = true;
+            forcedMime = sniffed == StreamSniff.DASH ? MimeTypes.APPLICATION_MPD : MimeTypes.APPLICATION_SS;
+            AppLog.w("play", "the link is " + StreamSniff.name(sniffed) + ": retrying as that");
+            startChannel(false);
+            return;
+        }
+        // a web page / JSON instead of the stream: usually an expired or signed link that ran out.
+        // A fresh copy of the playlist may carry a new one.
+        if (e.errorCode == PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE && refreshExpiredLink(c, e)) {
+            return;
+        }
+        // still a web page or nothing: many IPTV panels only serve the players they know
+        if (e.errorCode == PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE && tryOtherUserAgent(c)) {
+            return;
+        }
         if (!triedPlain && (usingHls || looksHls(c.url)) && !YouTube.isPlayable(c.url)
+                && sniffed != StreamSniff.HLS // a real playlist that's broken won't play as a plain stream either
                 && e.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED) {
             // the link says playlist but the server sent something else (often a plain video stream)
             triedPlain = true;
@@ -1108,7 +1212,11 @@ public class PlayerActivity extends Activity {
             return;
         }
         if (!triedHls && !usingHls && !looksHls(c.url) && !YouTube.isPlayable(c.url)
-                && e.errorCode != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
+                && e.errorCode != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+                && e.errorCode != PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE
+                // only when the answer could be HLS: not for a web page, a DASH manifest or real video
+                && (sniffed == StreamSniff.NOT_SEEN || sniffed == StreamSniff.UNKNOWN
+                || sniffed == StreamSniff.HLS || sniffed == StreamSniff.TEXT)) {
             triedHls = true;
             AppLog.w("play", "retrying as HLS");
             startChannel(true);
@@ -1451,7 +1559,8 @@ public class PlayerActivity extends Activity {
         int code = e.errorCode;
         if (code == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED
                 || code == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED
-                || code == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) return true;
+                || code == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
+                || code == PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE) return true;
         int http = httpStatus(e);
         return http == 401 || http == 403 || http == 404 || http == 410 || http == 451;
     }
@@ -1469,6 +1578,13 @@ public class PlayerActivity extends Activity {
         if (e.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED) {
             return "\nThe server sent something that isn't a working stream (often a block page or a broken link).";
         }
+        if (e.errorCode == PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE) {
+            return "\nThe server sent a web page instead of video: usually an expired link, "
+                    + "a login or captcha page, or a block page.";
+        }
+        if (e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) {
+            return "\nThe server's answer isn't a video format this player can read.";
+        }
         return "";
     }
 
@@ -1479,6 +1595,10 @@ public class PlayerActivity extends Activity {
         triedHls = false;
         triedPlain = false;
         asPlain = false;
+        forcedMime = null;
+        triedSniffedType = false;
+        uaOverride = null;
+        uaTry = 0;
         waitingForNetwork = false;
         hasBeenReady = false;
         backupOffered = false;
@@ -1713,6 +1833,72 @@ public class PlayerActivity extends Activity {
             });
         });
         return true;
+    }
+
+    /**
+     * The server sent a web page instead of the stream, which usually means the link expired (signed
+     * links, tokens). Loads the playlist again and plays the channel's new link. When there's no
+     * newer link, carries on with the usual failure handling.
+     */
+    private boolean refreshExpiredLink(Channel c, PlaybackException e) {
+        final Source s = PlaybackQueue.sourceFor(c);
+        if (s == null || !refreshTried.add(c.url)) return false;
+        AppLog.w("play", c.name + ": web page instead of the stream (expired link?): reloading the playlist");
+        showError("\"" + c.name + "\": the link may have expired.\n\nUpdating the playlist and retrying…");
+        final String key = keyOf(c);
+        netExec.execute(() -> {
+            Channel updated = null;
+            try {
+                for (Channel x : ChannelLoader.load(getApplicationContext(), s, true)) {
+                    // the link itself changes when it's renewed, so match by channel, not by link
+                    String xKey = x.key != null ? x.key : Store.channelKey(s.id, x);
+                    boolean same = (key != null && key.equals(xKey))
+                            || (x.name.equals(c.name) && java.util.Objects.equals(x.group, c.group));
+                    if (same) {
+                        updated = x;
+                        break;
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            final Channel fresh = updated;
+            handler.post(() -> {
+                if (player == null || index >= list.size()) return;
+                if (!list.get(index).url.equals(c.url)) return; // user moved on
+                if (fresh == null || fresh.url.equals(c.url)) {
+                    AppLog.w("play", c.name + ": the playlist has no newer link for it");
+                    handleError(e); // the link is in refreshTried now: goes on to the usual checks
+                    return;
+                }
+                AppLog.i("play", c.name + ": the playlist has a new link, retrying");
+                originals.put(fresh, originalOf(c));
+                list.set(index, fresh);
+                startChannel(usingHls);
+            });
+        });
+        return true;
+    }
+
+    /**
+     * Plays the channel again with the next User-Agent from {@link StreamHeaders#FALLBACK_UAS}.
+     * Only when neither the channel nor its playlist chose one: a chosen User-Agent is kept.
+     */
+    private boolean tryOtherUserAgent(Channel c) {
+        if (c.headers.containsKey(Channel.UA)) return false;
+        String playlistUa = sourceUa(c);
+        if (playlistUa != null && !playlistUa.trim().isEmpty()) return false;
+        String usual = StreamHeaders.forChannel(c, null).get(Channel.UA);
+        while (uaTry < StreamHeaders.FALLBACK_UAS.length) {
+            String next = StreamHeaders.FALLBACK_UAS[uaTry++];
+            if (next.equals(usual) || next.equals(uaOverride)) continue;
+            uaOverride = next;
+            AppLog.w("play", c.name + ": refused with this User-Agent, trying \"" + next + "\"");
+            showError("The server refused the stream, trying another way… (" + uaTry + "/"
+                    + StreamHeaders.FALLBACK_UAS.length + ")");
+            startChannel(usingHls);
+            return true;
+        }
+        return false;
     }
 
     private void playAlternative(Channel alt) {

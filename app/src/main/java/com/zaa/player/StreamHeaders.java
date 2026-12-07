@@ -13,6 +13,13 @@ public final class StreamHeaders {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                     + "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
+    /**
+     * Tried in turn when a server answers with a web page or nothing instead of the stream and
+     * neither the playlist nor the channel chose a User-Agent: many IPTV panels only serve the
+     * players they know.
+     */
+    public static final String[] FALLBACK_UAS = {PLAYER_UA, "IPTVSmartersPro", BROWSER_UA};
+
     private StreamHeaders() {}
 
     /**

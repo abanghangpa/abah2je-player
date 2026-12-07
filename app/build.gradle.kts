@@ -78,6 +78,8 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
     implementation("androidx.media3:media3-exoplayer-dash:$media3")
+    // Smooth Streaming (.ism/Manifest): played when the link or the server's bytes say so
+    implementation("androidx.media3:media3-exoplayer-smoothstreaming:$media3")
     implementation("androidx.media3:media3-ui:$media3")
     implementation("androidx.core:core:1.13.1") // file sharing (setup backup)
     // Faster, more robust connections (connection reuse, better handling of slow servers)
