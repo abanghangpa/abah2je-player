@@ -89,7 +89,7 @@ public final class StreamSniff {
         // encrypted pieces that happen to start with '{' or '<' are never refused
         if (!looksLikeText(b, n)) return UNKNOWN;
         String t = new String(b, 0, n, StandardCharsets.UTF_8);
-        if (t.startsWith("﻿")) t = t.substring(1);
+        if (t.startsWith("\uFEFF")) t = t.substring(1);
         t = t.trim();
         String l = t.toLowerCase(Locale.ROOT);
 
