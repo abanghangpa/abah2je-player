@@ -13,8 +13,9 @@ const TOKEN_TTL_SECONDS = 6 * 60 * 60;
 
 export default {
   async fetch(request, env) {
+    const url = new URL(request.url);
     try {
-      const url = new URL(request.url);
+      if (url.pathname === "/log" && request.method === "POST") return clientLog(request);
       if (request.method !== "GET" && request.method !== "HEAD") return text("Method not allowed", 405);
       if (url.pathname === "/reset") return reset(url, env);
       if (url.pathname === "/playlist") return playlist(url, env);
@@ -25,23 +26,36 @@ export default {
       }
       return text("abah2jer worker is running.", 200);
     } catch (e) {
+      log("error", { path: url.pathname, msg: String((e && e.message) || e) });
       return text("Error: " + (e && e.message ? e.message : e), 500);
     }
   },
 };
 
+function log(event, data) {
+  try { console.log(JSON.stringify({ t: new Date().toISOString(), event, ...data })); }
+  catch (e) { console.log(event); }
+}
+
+async function clientLog(request) {
+  let body = {};
+  try { body = await request.json(); } catch (e) { /* ignore */ }
+  log("client", { ...body });
+  return new Response(null, { status: 204 });
+}
+
 async function authorize(url, env) {
   const code = (url.searchParams.get("code") || "").trim();
   const device = (url.searchParams.get("device") || "").trim();
-  if (!code || !device) return { error: text("Sign in required", 401) };
+  if (!code || !device) { log("auth_missing", {}); return { error: text("Sign in required", 401) }; }
   const users = await loadJson(env, env.GH_USERS_PATH || "users.json");
   const user = (Array.isArray(users) ? users : []).find((u) => u && u.code === code && u.active !== false);
-  if (!user) return { error: text("Invalid or disabled code", 403) };
+  if (!user) { log("auth_invalid", { code }); return { error: text("Invalid or disabled code", 403) }; }
   if (!env.BINDINGS) return { error: text("Server not configured (no device store)", 500) };
   const key = "bind:" + code;
   const bound = await env.BINDINGS.get(key);
-  if (!bound) await env.BINDINGS.put(key, device);
-  else if (bound !== device) return { error: text("This code is already in use on another device.", 403) };
+  if (!bound) { await env.BINDINGS.put(key, device); log("auth_newdevice", { code }); }
+  else if (bound !== device) { log("auth_conflict", { code }); return { error: text("This code is already in use on another device.", 403) }; }
   return { user };
 }
 
@@ -141,6 +155,7 @@ async function playlist(url, env) {
       }
     }
   }
+  log("playlist", { code: auth.user.code, name: auth.user.name, channels: lines.filter((l) => !l.startsWith("#")).length });
   return new Response(lines.join("\n") + "\n", {
     headers: { "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8", "Cache-Control": "no-store" },
   });
@@ -159,9 +174,11 @@ async function play(id, url, env) {
       if (!ch || (!ch.url && !ch.uid) || (ch.url && isYouTube(ch.url))) continue;
       if ((await channelId(ch)) !== id) continue;
       const target = ch.uid ? await signStreamUrl(ch.uid, env) : ch.url;
+      log("play", { code: auth.user.code, name: ch.name, kind: ch.uid ? "stream" : "url" });
       return new Response(null, { status: 302, headers: { Location: target, "Cache-Control": "no-store" } });
     }
   }
+  log("play_notfound", { id });
   return text("Not found", 404);
 }
 

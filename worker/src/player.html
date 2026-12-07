@@ -473,5 +473,24 @@ document.addEventListener('DOMContentLoaded', function () {
   else showSignin('');
 });
 </script>
+<script>
+(function(){
+  function post(payload){
+    try{
+      var b=JSON.stringify(payload);
+      if(navigator.sendBeacon){navigator.sendBeacon('/log',new Blob([b],{type:'application/json'}));}
+      else{fetch('/log',{method:'POST',headers:{'Content-Type':'application/json'},body:b,keepalive:true});}
+    }catch(e){}
+  }
+  function ctx(){try{return{src:'web',device:localStorage.getItem('abah2jer_device')||'',code:localStorage.getItem('abah2jer_code')||''};}catch(e){return{src:'web'};}}
+  function report(ev,extra){post(Object.assign({event:ev},ctx(),extra||{}));}
+  window.__report=report;
+  window.addEventListener('error',function(e){report('js_error',{msg:(e&&e.message)||'error',at:((e&&e.filename)||'')+':'+((e&&e.lineno)||'')});});
+  window.addEventListener('unhandledrejection',function(e){report('js_reject',{msg:String((e&&e.reason&&e.reason.message)||(e&&e.reason)||'reject')});});
+  var _e=console.error.bind(console);
+  console.error=function(){try{report('console',{msg:Array.prototype.map.call(arguments,String).join(' ').slice(0,300)});}catch(_){}_e.apply(null,arguments);};
+  report('open',{});
+})();
+</script>
 </body>
 </html>
