@@ -117,10 +117,14 @@ document.addEventListener('DOMContentLoaded', function () {
   var DEVICE_KEY = 'abah2jer_device';
   var CODE_KEY = 'abah2jer_code';
   var PLAY_TIMEOUT_MS = 30000;
+  var SHAKA_SRC = 'https://cdn.jsdelivr.net/npm/shaka-player@5/dist/shaka-player.compiled.js';
 
   var channels = [];
   var collapsed = new Set();
   var hls = null;
+  var shakaPlayer = null;
+  var shakaLoading = null;
+  var playToken = 0;
   var loadTimer = null;
   var memDevice = null;
 
@@ -184,6 +188,7 @@ document.addEventListener('DOMContentLoaded', function () {
   function parseM3U(text) {
     var out = [];
     var pending = null;
+    var props = {};   // #KODIPROP lines may come before or after #EXTINF; both belong to the channel
     var lines = String(text).replace(/^﻿/, '').split(/\r?\n/);
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i].trim();
@@ -198,13 +203,21 @@ document.addEventListener('DOMContentLoaded', function () {
         };
       } else if (line.indexOf('#EXTGRP:') === 0) {
         if (pending && !pending.group) pending.group = line.slice(8).trim();
+      } else if (line.toUpperCase().indexOf('#KODIPROP:') === 0) {
+        var kv = line.slice(10);
+        var eq = kv.indexOf('=');
+        if (eq > 0) props[kv.slice(0, eq).trim().toLowerCase().replace(/^.*\./, '')] = kv.slice(eq + 1).trim();
       } else if (line.charAt(0) === '#') {
-        continue; // other directives such as #EXTVLCOPT
+        continue; // other directives such as #EXTVLCOPT (browsers can't set those headers)
       } else if (pending) {
         pending.url = resolveUrl(line);
         pending.group = pending.group || 'Channels';
+        pending.manifestType = (props.manifest_type || '').toLowerCase();
+        pending.licenseType = (props.license_type || '').toLowerCase();
+        pending.licenseKey = props.license_key || '';
         out.push(pending);
         pending = null;
+        props = {};
       }
     }
     return out;
@@ -399,9 +412,15 @@ document.addEventListener('DOMContentLoaded', function () {
       try { hls.destroy(); } catch (e) { /* ignore */ }
       hls = null;
     }
+    if (shakaPlayer) {
+      var p = shakaPlayer;
+      shakaPlayer = null;
+      try { p.destroy(); } catch (e) { /* ignore */ }
+    }
   }
 
   function closePlayer() {
+    playToken++;
     clearTimeout(loadTimer);
     var video = $('video');
     video.onplaying = null;   // detach handlers first so teardown does not raise errors
@@ -416,6 +435,101 @@ document.addEventListener('DOMContentLoaded', function () {
     frame.classList.add('hidden');
     hideStatus();
     $('player').classList.add('hidden');
+  }
+
+  // ---- DASH (Shaka Player, loaded only when a DASH channel is opened) ----
+  function isDash(ch) {
+    if (ch.manifestType === 'mpd' || ch.manifestType === 'dash') return true;
+    if (ch.manifestType === 'hls') return false;
+    try { return /\.mpd$/i.test(new URL(ch.url).pathname); } catch (e) { return /\.mpd(\?|$)/i.test(ch.url); }
+  }
+
+  function loadShaka() {
+    if (window.shaka) return Promise.resolve();
+    if (!shakaLoading) {
+      shakaLoading = new Promise(function (resolve, reject) {
+        var s = document.createElement('script');
+        s.src = SHAKA_SRC;
+        s.onload = function () { window.shaka ? resolve() : reject(new Error('shaka missing')); };
+        s.onerror = function () { shakaLoading = null; reject(new Error('shaka load failed')); };
+        document.head.appendChild(s);
+      });
+    }
+    return shakaLoading;
+  }
+
+  function b64ToHex(s) {
+    try {
+      var bin = atob(String(s).replace(/-/g, '+').replace(/_/g, '/').replace(/\s/g, '') +
+                '==='.slice((String(s).length + 3) % 4));
+      var hex = '';
+      for (var i = 0; i < bin.length; i++) hex += ('0' + bin.charCodeAt(i).toString(16)).slice(-2);
+      return hex;
+    } catch (e) { return ''; }
+  }
+
+  function toHex(s) {
+    var v = String(s || '').trim().replace(/^0x/i, '').replace(/-/g, '');
+    if (/^[0-9a-f]{32}$/i.test(v)) return v.toLowerCase();
+    var h = b64ToHex(s);
+    return h.length === 32 ? h : '';
+  }
+
+  // ClearKey as Shaka config: kid:key (hex or base64), {"kid":"key"}, {"keys":[{kid,k}]}, or a licence URL.
+  function clearKeyConfig(ch) {
+    var v = String(ch.licenseKey || '').trim();
+    if (!v) return null;
+    if (ch.licenseType && ch.licenseType.indexOf('clearkey') === -1 && v.charAt(0) !== '{') {
+      return null; // Widevine / PlayReady: not supported in this page
+    }
+    if (/^https?:\/\//i.test(v)) return { servers: { 'org.w3.clearkey': v } };
+    var pairs = [];
+    if (v.charAt(0) === '{') {
+      try {
+        var j = JSON.parse(v);
+        if (Array.isArray(j.keys)) j.keys.forEach(function (x) { if (x) pairs.push([x.kid, x.k]); });
+        else Object.keys(j).forEach(function (k) { pairs.push([k, j[k]]); });
+      } catch (e) { return null; }
+    } else {
+      v.split(',').forEach(function (part) {
+        var c = part.indexOf(':');
+        if (c > 0) pairs.push([part.slice(0, c), part.slice(c + 1)]);
+      });
+    }
+    var keys = {};
+    var n = 0;
+    pairs.forEach(function (p) {
+      var kid = toHex(p[0]), key = toHex(p[1]);
+      if (kid && key) { keys[kid] = key; n++; }
+    });
+    return n ? { clearKeys: keys } : null;
+  }
+
+  async function startShaka(ch, video, token) {
+    await loadShaka();
+    if (token !== playToken) return;
+    shaka.polyfill.installAll();
+    if (!shaka.Player.isBrowserSupported()) { showError(); return; }
+    var p = new shaka.Player();
+    shakaPlayer = p;
+    p.addEventListener('error', function (evt) {
+      if (shakaPlayer !== p) return;
+      if (!evt || !evt.detail || evt.detail.severity === shaka.util.Error.Severity.CRITICAL) showError();
+    });
+    var drm = clearKeyConfig(ch);
+    if (drm) p.configure({ drm: drm });
+    await p.attach(video);
+    if (token !== playToken) return;
+    await p.load(ch.url);
+  }
+
+  // A new <video> per channel: Chromium will not decrypt ClearKey on an element that was
+  // emptied with removeAttribute('src') + load(), which closePlayer does.
+  function freshVideo() {
+    var old = $('video');
+    var v = old.cloneNode(false);
+    old.parentNode.replaceChild(v, old);
+    return v;
   }
 
   function startHlsJs(url, video) {
@@ -451,17 +565,31 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     showPlayer();
-    var video = $('video');
+    var video = freshVideo();
     video.classList.remove('hidden');
     showLoading();
     loadTimer = setTimeout(showError, PLAY_TIMEOUT_MS);
     video.onplaying = function () { clearTimeout(loadTimer); hideStatus(); };
     video.onerror = function () { showError(); };
 
-    if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = ch.url;                 // native HLS (Safari / iOS)
-    } else if (window.Hls && Hls.isSupported()) {
-      startHlsJs(ch.url, video);          // hls.js elsewhere
+    var token = ++playToken;
+    if (isDash(ch)) {
+      // DASH (.mpd), with ClearKey when the playlist gives keys; neither hls.js nor native HLS reads it
+      startShaka(ch, video, token).then(function () {
+        if (token !== playToken) return;
+        var sp = video.play();
+        if (sp && sp.catch) sp.catch(function () { /* autoplay blocked */ });
+      }).catch(function (e) {
+        if (token !== playToken) return;
+        try { console.warn('DASH playback failed', e && (e.code || e.message), e && e.data); } catch (x) { /* ignore */ }
+        showError();
+      });
+      return;
+    }
+    if (window.Hls && Hls.isSupported()) {
+      startHlsJs(ch.url, video);          // hls.js first: Chrome's newer native HLS says "maybe" but is partial
+    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.src = ch.url;                 // native HLS (Safari / iOS without MSE)
     } else {
       showError();
       return;
