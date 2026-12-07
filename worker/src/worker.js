@@ -17,6 +17,9 @@
 import PLAYER_HTML from "./player.html";
 
 const TOKEN_TTL_SECONDS = 6 * 60 * 60;
+// Limits for the .m3u files merged in from the public X001 repo (see loadRepoM3uGroups).
+const MAX_REPO_M3U_BYTES = 400 * 1024;
+const MAX_REPO_M3U_TOTAL_BYTES = 800 * 1024;
 
 export default {
   async fetch(request, env) {
@@ -89,7 +92,19 @@ async function loadRepoM3uGroups(env) {
       { headers: { "User-Agent": "abah2jer-worker", Accept: "application/vnd.github+json" }, cf: { cacheTtl: 60, cacheEverything: true } });
     if (!r.ok) return [];
     const tree = await r.json();
-    paths = (tree.tree || []).filter((t) => t.type === "blob" && /\.m3u8?$/i.test(t.path)).map((t) => t.path);
+    const files = (tree.tree || []).filter((t) => t.type === "blob" && /\.m3u8?$/i.test(t.path));
+    // A very large list (e.g. a synced upstream dump) makes /playlist run past the Worker's CPU limit,
+    // and Cloudflare then answers HTTP 503 for everyone. Skip oversized files and keep a total budget.
+    let total = 0;
+    for (const t of files) {
+      const size = Number(t.size) || 0;
+      if (size > MAX_REPO_M3U_BYTES || total + size > MAX_REPO_M3U_TOTAL_BYTES) {
+        log("repo_m3u_skipped", { path: t.path, size });
+        continue;
+      }
+      total += size;
+      paths.push(t.path);
+    }
   } catch (e) { return []; }
   const byName = new Map();
   for (const path of paths) {
