@@ -916,6 +916,7 @@ public class PlayerActivity extends Activity {
 
     private boolean isKnownProtected(Channel c) {
         if (!Store.drmBlock(this)) return false; // blocking toggled off: never stop playback here
+        if (!Store.sweepEnabled(this)) return false; // channel checks off: the DRM check is off too
         if (MainActivity.hasLicence(c, PlaybackQueue.sourceFor(c))) return false; // licensed: play it
         if (c.drm) return true;
         StatusStore.Entry e = c.key == null ? null : StatusStore.get(this).entry(c.key);

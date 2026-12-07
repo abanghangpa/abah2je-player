@@ -1288,6 +1288,7 @@ public class MainActivity extends Activity {
         recentSnapshot = new ArrayList<>(in.recent);
         final android.content.Context app = getApplicationContext();
         in.hideDuplicates = Store.hideDuplicates(this);
+        in.drmCheck = Store.sweepEnabled(this); // the DRM check goes off with the channel checks
         final int token = ++modelToken;
         building = true;
         progress.setVisibility(View.VISIBLE);
@@ -1554,6 +1555,7 @@ public class MainActivity extends Activity {
         final List<Channel> batch = due.size() > max ? new ArrayList<>(due.subList(0, max)) : due;
         final android.content.Context app = getApplicationContext();
         final Map<Channel, String> srcIds = lib.sourceIdOf;
+        final boolean drmCheck = Store.sweepEnabled(this); // checks off: no DRM check either
         // the round is coordinated on its own thread; the checks run on the lane's connections
         probeExec.execute(() -> {
             try {
@@ -1566,7 +1568,7 @@ public class MainActivity extends Activity {
                     lane.execute(() -> {
                         try {
                             int r = StreamProbe.check(c.url, StreamHeaders.forChannel(c, s != null ? s.userAgent : null));
-                            if (r == StreamProbe.PROTECTED && hasLicence(c, s)) r = StreamProbe.ONLINE;
+                            if (r == StreamProbe.PROTECTED && (!drmCheck || hasLicence(c, s))) r = StreamProbe.ONLINE;
                             st.setResult(c, r); // offline again just records when we checked
                             if (r == StreamProbe.ONLINE) backOnline.incrementAndGet();
                         } finally {
@@ -2974,10 +2976,11 @@ public class MainActivity extends Activity {
             Store.setHideDuplicates(this, on);
             rebuildGroups();
         });
-        settingsSwitch(ch, "Check channels in the background", null, Store.sweepEnabled(this), on -> {
+        settingsSwitch(ch, "Check channels in the background", "Off: no DRM check either", Store.sweepEnabled(this), on -> {
             Store.setSweepEnabled(this, on);
             if (on) startSweep();
             else stopSweep();
+            rebuildGroups(); // the 🔒 DRM marks come and go with the checks
         });
         settingsRow(ch, 0, "Re-check all channels", "Forget online results", false, () -> {
             final android.content.Context app = getApplicationContext();
