@@ -1288,7 +1288,7 @@ public class MainActivity extends Activity {
         recentSnapshot = new ArrayList<>(in.recent);
         final android.content.Context app = getApplicationContext();
         in.hideDuplicates = Store.hideDuplicates(this);
-        in.drmCheck = Store.sweepEnabled(this); // the DRM check goes off with the channel checks
+        in.drmCheck = Store.drmBlock(this); // 🔒 DRM marks follow the "Block DRM-protected channels" switch
         final int token = ++modelToken;
         building = true;
         progress.setVisibility(View.VISIBLE);
@@ -1555,7 +1555,7 @@ public class MainActivity extends Activity {
         final List<Channel> batch = due.size() > max ? new ArrayList<>(due.subList(0, max)) : due;
         final android.content.Context app = getApplicationContext();
         final Map<Channel, String> srcIds = lib.sourceIdOf;
-        final boolean drmCheck = Store.sweepEnabled(this); // checks off: no DRM check either
+        final boolean drmCheck = Store.drmBlock(this); // DRM switch off: don't mark channels as DRM
         // the round is coordinated on its own thread; the checks run on the lane's connections
         probeExec.execute(() -> {
             try {
@@ -2956,8 +2956,11 @@ public class MainActivity extends Activity {
                 on -> Store.setResumeLast(this, on));
         settingsSwitch(pb, "Picture-in-picture on phone", "Keep watching in a small window", Store.pipEnabled(this),
                 on -> Store.setPipEnabled(this, on));
-        settingsSwitch(pb, "Block DRM-protected channels", "Off: always try to play", Store.drmBlock(this),
-                on -> Store.setDrmBlock(this, on));
+        settingsSwitch(pb, "Block DRM-protected channels", "Off: no 🔒 DRM marks, always try to play",
+                Store.drmBlock(this), on -> {
+                    Store.setDrmBlock(this, on);
+                    rebuildGroups(); // the 🔒 DRM marks come and go with this switch
+                });
         settingsRow(pb, 0, "Ad breaks", AD_BREAK_NAMES[Store.adBreakMode(this)], false, this::showAdBreakModes);
         settingsSwitch(pb, "Skip intros automatically", "Once an intro is marked for a show", Store.autoSkipIntro(this),
                 on -> Store.setAutoSkipIntro(this, on));
@@ -2976,11 +2979,10 @@ public class MainActivity extends Activity {
             Store.setHideDuplicates(this, on);
             rebuildGroups();
         });
-        settingsSwitch(ch, "Check channels in the background", "Off: no DRM check either", Store.sweepEnabled(this), on -> {
+        settingsSwitch(ch, "Check channels in the background", null, Store.sweepEnabled(this), on -> {
             Store.setSweepEnabled(this, on);
             if (on) startSweep();
             else stopSweep();
-            rebuildGroups(); // the 🔒 DRM marks come and go with the checks
         });
         settingsRow(ch, 0, "Re-check all channels", "Forget online results", false, () -> {
             final android.content.Context app = getApplicationContext();

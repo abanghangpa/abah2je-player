@@ -52,7 +52,7 @@ public final class Library {
         public Map<String, Integer> protectedOnes = new HashMap<>();
         /** Playlists that have a DRM licence server set up (their encrypted channels can play). */
         public Set<String> licensedSources = new HashSet<>();
-        /** DRM check on: channels found encrypted are marked 🔒 DRM. Off with the channel checks. */
+        /** DRM check on: channels found encrypted are marked 🔒 DRM. Off with "Block DRM-protected channels". */
         public boolean drmCheck = true;
         public boolean sortAz;
         public boolean hideDuplicates = true;
