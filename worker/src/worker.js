@@ -7,6 +7,12 @@
  *        unknown) so players pick the right format. Only the redirect goes through the Worker:
  *        the player fetches the manifest and every segment straight from the origin and decrypts
  *        ClearKey itself.
+ *   GET /play/<id>.<ext>?code=…&device=…&web=1 -> for the web player only: 302 to /w/<token>/…,
+ *        a relay through this Worker for origins a web page can't read directly (no CORS, or
+ *        a User-Agent / Referer / Cookie the browser can't send). The Android app never uses it.
+ *   GET /w/<token>/<origin path>    -> fetches from the origin sealed in <token> (AES-GCM, expires
+ *        with the play token), with that channel's headers; HLS and DASH manifests are rewritten
+ *        so every reference comes back through /w/. Segments stream straight through.
  * Channel extras are kept from the source playlists and written back out unchanged:
  *   #KODIPROP lines (manifest type, ClearKey licence keys, stream headers…),
  *   #EXTVLCOPT http-user-agent / http-referrer / http-origin, #EXTHTTP, and |Header=… suffixes.
@@ -33,6 +39,9 @@ export default {
     const url = new URL(request.url);
     try {
       if (url.pathname === "/log" && request.method === "POST") return clientLog(request);
+      if (url.pathname.startsWith("/w/") && (request.method === "GET" || request.method === "HEAD")) {
+        return relay(request, url, env);
+      }
       if (request.method !== "GET" && request.method !== "HEAD") return text("Method not allowed", 405);
       if (url.pathname === "/reset") return reset(url, env);
       if (url.pathname === "/playlist") return playlist(url, env);
@@ -537,6 +546,16 @@ async function findChannel(id, groups, allowed, auth, env) {
       // with the headers the playlist gave it, and handles ClearKey on its own
       const info = describe(ch);
       const target = ch.uid ? await signStreamUrl(ch.uid, env) : info.url;
+      if (url.searchParams.get("web") === "1" && !ch.uid) {
+        // web player only: relay through /w/ (Cloudflare Stream already allows web pages)
+        const t = new URL(target);
+        const token = await sealToken({ o: t.origin, h: info.headers, e: nowSec() + TOKEN_TTL_SECONDS }, env);
+        log("play", { code: auth.user.code, name: ch.name, kind: info.kind || "unknown", via: "relay" });
+        return new Response(null, {
+          status: 302,
+          headers: { Location: `${url.origin}/w/${token}${t.pathname}${t.search}`, "Cache-Control": "no-store" },
+        });
+      }
       log("play", { code: auth.user.code, name: ch.name, kind: ch.uid ? "stream" : info.kind || "unknown" });
       return new Response(null, {
         status: 302,
@@ -578,6 +597,165 @@ async function loadJson(env, path) {
   });
   if (!res.ok) throw new Error("Can't read " + path + " (" + res.status + ")");
   return JSON.parse(await res.text());
+}
+
+// =====================================================================================
+// Web relay (/w/<token>/…): only for the web player, only after /play has checked code + device
+// =====================================================================================
+
+const MEDIA_EXT = /\.(ts|m4s|mp4|m4v|m4a|aac|mp3|ac3|ec3|vtt|webvtt|webm|cmfv|cmfa|cmft|key|bin|jpg|png)$/i;
+
+function nowSec() { return Math.floor(Date.now() / 1000); }
+
+async function relayKey(env) {
+  const secret = env.PROXY_SECRET || env.ADMIN_KEY || env.GH_TOKEN;
+  if (!secret) throw new Error("Relay is not configured (set PROXY_SECRET)");
+  const raw = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("abah2jer-relay|" + secret));
+  return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+
+/** {o: origin, h: headers, e: expiry} -> opaque, tamper-proof, URL-safe token (no "/"). */
+async function sealToken(payload, env) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await relayKey(env),
+    new TextEncoder().encode(JSON.stringify(payload))));
+  const all = new Uint8Array(iv.length + ct.length);
+  all.set(iv, 0);
+  all.set(ct, iv.length);
+  return b64url(all);
+}
+
+async function openToken(token, env) {
+  try {
+    let t = token.replace(/-/g, "+").replace(/_/g, "/");
+    while (t.length % 4) t += "=";
+    const bin = atob(t);
+    const all = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: all.slice(0, 12) }, await relayKey(env), all.slice(12));
+    const p = JSON.parse(new TextDecoder().decode(pt));
+    if (!p || typeof p.o !== "string" || !(p.e > nowSec())) return null;
+    return p;
+  } catch (e) {
+    return null;
+  }
+}
+
+async function relay(request, url, env) {
+  const rest = url.pathname.slice(3); // after "/w/"
+  const slash = rest.indexOf("/");
+  if (slash <= 0) return text("Not found", 404);
+  const tok = await openToken(rest.slice(0, slash), env);
+  if (!tok) return text("Link expired. Open the channel again.", 403);
+  const target = tok.o + rest.slice(slash) + url.search;
+
+  const headers = { ...(tok.h || {}) };
+  const range = request.headers.get("Range");
+  if (range) headers.Range = range;
+  let res;
+  try {
+    res = await fetch(target, { method: request.method, headers, redirect: "follow" });
+  } catch (e) {
+    return text("Origin unreachable", 502);
+  }
+
+  const ct = res.headers.get("Content-Type") || "";
+  const path = new URL(res.url || target).pathname;
+  let kind = /mpegurl/i.test(ct) || /\.m3u8?$/i.test(path) ? "hls" : /dash\+xml/i.test(ct) || /\.mpd$/i.test(path) ? "dash" : "";
+  const out = new Headers();
+  for (const h of ["Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag", "Cache-Control"]) {
+    const v = res.headers.get(h);
+    if (v) out.set(h, v);
+  }
+  out.set("Access-Control-Allow-Origin", "*");
+
+  // origins that label manifests text/plain or send nothing: look at small textual bodies
+  let body = null;
+  if (!kind && res.ok && request.method === "GET" && !MEDIA_EXT.test(path) && (!ct || /text|xml|json/i.test(ct))) {
+    body = await res.text();
+    if (body.trimStart().startsWith("#EXTM3U")) kind = "hls";
+    else if (/<MPD[\s>]/.test(body)) kind = "dash";
+  }
+  if (!kind || !res.ok || request.method !== "GET") {
+    return new Response(body !== null ? body : res.body, { status: res.status, headers: out });
+  }
+
+  if (body === null) body = await res.text();
+  const base = res.url || target;
+  const proxied = await relayRewriter(url.origin, tok, env);
+  const rewritten = kind === "hls" ? await rewriteHls(body, base, proxied) : await rewriteDash(body, base, target, proxied);
+  out.delete("Content-Length");
+  out.delete("Content-Range");
+  out.delete("ETag");
+  out.set("Cache-Control", "no-store");
+  if (kind === "dash" && !/dash\+xml/i.test(ct)) out.set("Content-Type", "application/dash+xml");
+  if (kind === "hls" && !/mpegurl/i.test(ct)) out.set("Content-Type", "application/vnd.apple.mpegurl");
+  return new Response(rewritten, { status: 200, headers: out });
+}
+
+/** (absolute URL) -> the same resource through /w/, one token per origin, same headers and expiry. */
+async function relayRewriter(selfOrigin, tok, env) {
+  const tokens = new Map();
+  return async (abs) => {
+    let u;
+    try { u = new URL(abs); } catch (e) { return abs; }
+    if (!/^https?:$/.test(u.protocol)) return abs;
+    if (!tokens.has(u.origin)) tokens.set(u.origin, await sealToken({ o: u.origin, h: tok.h, e: tok.e }, env));
+    return `${selfOrigin}/w/${tokens.get(u.origin)}${u.pathname}${u.search}`;
+  };
+}
+
+/** Every playlist / segment / key / map URI, made absolute against the real manifest and relayed. */
+async function rewriteHls(body, base, proxied) {
+  const lines = body.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    if (line.startsWith("#")) {
+      const m = [...lines[i].matchAll(/URI="([^"]*)"/g)];
+      let l = lines[i];
+      for (const mm of m) {
+        if (/^(data|skd):/i.test(mm[1])) continue;
+        l = l.replace(mm[0], `URI="${await proxied(new URL(mm[1], base).href)}"`);
+      }
+      lines[i] = l;
+    } else {
+      lines[i] = await proxied(new URL(line, base).href);
+    }
+  }
+  return lines.join("\n");
+}
+
+/**
+ * DASH: segment templates and BaseURLs stay relative where they are relative, so the player
+ * resolves them against /w/…; absolute or root-relative ones are relayed. If the origin
+ * redirected the manifest, an MPD-level BaseURL points the relative ones at the real place.
+ */
+async function rewriteDash(body, base, requested, proxied) {
+  const isAbs = (v) => /^https?:\/\//i.test(v) || v.startsWith("/");
+  const relayed = async (v) => proxied(new URL(v.replace(/&amp;/g, "&"), base).href.replace(/&/g, "&amp;"));
+  let out = body.replace(/<Location>[\s\S]*?<\/Location>/g, ""); // would send the player back to the origin
+  const parts = [];
+  const re = /(<BaseURL[^>]*>)([^<]*)(<\/BaseURL>)|\b(media|initialization|sourceURL|index)="([^"]*)"/g;
+  let last = 0, m;
+  while ((m = re.exec(out))) {
+    parts.push(out.slice(last, m.index));
+    if (m[1]) {
+      const v = m[2].trim();
+      parts.push(isAbs(v) ? m[1] + (await relayed(v)) + m[3] : m[0]);
+    } else {
+      parts.push(isAbs(m[5]) ? `${m[4]}="${await relayed(m[5])}"` : m[0]);
+    }
+    last = re.lastIndex;
+  }
+  parts.push(out.slice(last));
+  out = parts.join("");
+  const redirected = new URL(base).href !== new URL(requested).href;
+  const topBase = /<MPD[^>]*>\s*<BaseURL/.test(out);
+  if (redirected && !topBase) {
+    const dir = new URL(".", base).href;
+    out = out.replace(/(<MPD[^>]*>)/, `$1<BaseURL>${(await proxied(dir)).replace(/&/g, "&amp;")}</BaseURL>`);
+  }
+  return out;
 }
 
 function slug(s) { return String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "group"; }

@@ -28,6 +28,7 @@ app ─GET /play/<id>.m3u8?code&device────▶ Worker ─302──▶ rea
    ```
    npx wrangler secret put GH_TOKEN      # GitHub read token for the private repo
    npx wrangler secret put ADMIN_KEY     # a password you pick, for /reset
+   npx wrangler secret put PROXY_SECRET  # long random string, seals web-relay links
    # npx wrangler secret put STREAM_KEY_JWK   # only for Cloudflare Stream "uid" lessons
    ```
 5. Deploy: `npx wrangler deploy` (or use the GitHub Action: Actions → Deploy Worker → Run workflow,
@@ -52,7 +53,23 @@ so nothing breaks before you deploy.
 Each channel's link in the playlist is a short `302` redirect, and its extension matches the real
 stream: `/play/<id>.mpd` for DASH, `.m3u8` for HLS, `.ts` / `.mp4`, or no extension when it can't
 tell. The player then fetches the manifest and every segment straight from the origin and decrypts
-ClearKey itself: no video passes through the Worker.
+ClearKey itself: for the Android app, no video passes through the Worker.
+
+### Web player relay
+
+A web page can't send a User-Agent, Referer or Cookie, and can only read origins that allow it
+(CORS). The web player (`/`) therefore plays each channel straight from the origin first and, when
+that fails or the channel carries headers, asks for `/play/<id>…&web=1`. The Worker then `302`s to
+`/w/<token>/<origin path>`: it fetches from the origin itself with the channel's headers, rewrites
+HLS / DASH manifests so every reference comes back through `/w/`, and streams segments through
+untouched (ClearKey is still decrypted in the browser).
+
+- `<token>` is AES-GCM sealed (origin + headers + expiry, 6 h like play links), so the origin stays
+  hidden and nobody can point the relay at another site. Set `PROXY_SECRET` to a long random string;
+  without it the key comes from `ADMIN_KEY` (changing either ends open relay links).
+- Every relayed segment is a Worker request. A DASH channel with 2-second segments is roughly
+  3,600 requests per viewer-hour, so watch the daily request limit on the free plan. The app never
+  uses the relay.
 
 Everything the player needs is copied from the source playlists into the user's playlist:
 `#KODIPROP` lines (manifest type, ClearKey licence keys, stream headers), `#EXTVLCOPT`
