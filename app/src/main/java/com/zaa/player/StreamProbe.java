@@ -39,7 +39,7 @@ public final class StreamProbe {
             if (f == null) return OFFLINE;
             String text = f.text();
             String head = text.trim().toLowerCase(Locale.ROOT);
-            if (head.startsWith("#extm3u")) return checkHls(f.url, text, headers, 0);
+            if (head.startsWith("#extm3u") || isHeaderlessHls(text)) return checkHls(f.url, text, headers, 0);
             if (head.startsWith("<?xml") || head.startsWith("<mpd")) {
                 if (!head.contains("<mpd")) return OFFLINE;
                 return isDashProtected(text) ? PROTECTED : ONLINE;
@@ -64,7 +64,7 @@ public final class StreamProbe {
             Fetched v = fetch(resolve(listUrl, variant), headers, LIST_BYTES);
             if (v == null) return OFFLINE;
             String vt = v.text();
-            if (!vt.trim().toLowerCase(Locale.ROOT).startsWith("#extm3u")) return OFFLINE;
+            if (!vt.trim().toLowerCase(Locale.ROOT).startsWith("#extm3u") && !isHeaderlessHls(vt)) return OFFLINE;
             return checkHls(v.url, vt, headers, depth + 1);
         }
         // media list: an fMP4 init section can carry the encryption info
@@ -166,6 +166,14 @@ public final class StreamProbe {
     }
 
     // ---------------------------------------------------------------- generic
+
+    /** An HLS playlist missing its #EXTM3U first line (byte-order mark and blank lines ignored). */
+    static boolean isHeaderlessHls(String text) {
+        String t = text;
+        if (t.startsWith("\uFEFF")) t = t.substring(1);
+        t = t.trim().toUpperCase(Locale.ROOT);
+        return t.startsWith("#EXT") && !t.startsWith("#EXTM3U");
+    }
 
     static boolean looksLikeStream(String url, String contentType, byte[] data) {
         if (data.length == 0) return false;

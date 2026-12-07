@@ -187,6 +187,9 @@ public class PlayerActivity extends Activity {
     private int index;
     private int retries;
     private boolean triedHls;
+    /** Tried once as a plain stream after its "playlist" turned out not to be one. */
+    private boolean triedPlain;
+    private boolean asPlain;
     private boolean usingHls;
     private int resizeIdx;
     private int bufferMode;
@@ -876,11 +879,13 @@ public class PlayerActivity extends Activity {
         OkHttpDataSource.Factory http = new OkHttpDataSource.Factory(httpClient()).setUserAgent(ua)
                 .setTransferListener(meter); // counts every byte downloaded (data meter)
         if (!headers.isEmpty()) http.setDefaultRequestProperties(headers);
+        // HlsHeaderFix: playlists sent without their #EXTM3U first line still play
         DataSource.Factory dataSource = StreamKeys.wrap(
-                new DefaultDataSource.Factory(this, http), c.hlsKey);
+                HlsHeaderFix.wrap(new DefaultDataSource.Factory(this, http)), c.hlsKey);
 
         MediaItem.Builder item = new MediaItem.Builder().setUri(c.url);
         if (asHls) item.setMimeType(MimeTypes.APPLICATION_M3U8);
+        else if (asPlain) item.setMimeType(MimeTypes.VIDEO_MP2T); // a "playlist" link that's really a plain stream
         int liveOffset = BufferMode.liveOffsetMs(bufferMode);
         if (liveOffset > 0) {
             item.setLiveConfiguration(new MediaItem.LiveConfiguration.Builder()
@@ -1093,6 +1098,15 @@ public class PlayerActivity extends Activity {
             return;
         }
         Channel c = list.get(index);
+        if (!triedPlain && (usingHls || looksHls(c.url)) && !YouTube.isPlayable(c.url)
+                && e.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED) {
+            // the link says playlist but the server sent something else (often a plain video stream)
+            triedPlain = true;
+            asPlain = true;
+            AppLog.w("play", "not a playlist (" + e.getMessage() + "): retrying as a plain stream");
+            startChannel(false);
+            return;
+        }
         if (!triedHls && !usingHls && !looksHls(c.url) && !YouTube.isPlayable(c.url)
                 && e.errorCode != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
             triedHls = true;
@@ -1463,6 +1477,8 @@ public class PlayerActivity extends Activity {
         retries = 0;
         engineRecoveries = 0;
         triedHls = false;
+        triedPlain = false;
+        asPlain = false;
         waitingForNetwork = false;
         hasBeenReady = false;
         backupOffered = false;
