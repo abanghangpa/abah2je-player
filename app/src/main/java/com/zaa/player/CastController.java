@@ -78,7 +78,7 @@ final class CastController {
         return t;
     });
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final OkHttpClient PROBE = new OkHttpClient.Builder()
+    private static final OkHttpClient PROBE = new OkHttpClient.Builder().dns(WorkerDns.get())
             .connectTimeout(10, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build();
 
     private static volatile TvTarget current;

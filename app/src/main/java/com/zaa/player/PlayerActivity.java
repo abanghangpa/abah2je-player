@@ -91,6 +91,7 @@ public class PlayerActivity extends Activity {
     private static synchronized okhttp3.OkHttpClient httpClient() {
         if (httpClient == null) {
             httpClient = new okhttp3.OkHttpClient.Builder()
+                    .dns(WorkerDns.get()) // the Worker's /play links: encrypted DNS; streams: normal DNS
                     .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
                     .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
                     .followRedirects(true)
