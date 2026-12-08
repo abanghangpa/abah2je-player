@@ -756,6 +756,21 @@ public class SourceActivity extends Activity {
             }
         };
         lv.setAdapter(adapter);
+        // a remote needs to see which row has focus; the dialog theme's own selector is nearly invisible
+        lv.setSelector(R.drawable.list_selector);
+        lv.setItemsCanFocus(false);
+        // some TV remotes send these for OK instead of DPAD_CENTER / ENTER, which ListView handles itself
+        lv.setOnKeyListener((v, keyCode, ev) -> {
+            if (keyCode != android.view.KeyEvent.KEYCODE_BUTTON_A
+                    && keyCode != android.view.KeyEvent.KEYCODE_BUTTON_SELECT) return false;
+            if (ev.getAction() == android.view.KeyEvent.ACTION_UP) {
+                int pos = lv.getSelectedItemPosition();
+                if (pos >= 0 && pos < shown.size()) {
+                    lv.performItemClick(lv.getSelectedView(), pos, lv.getItemIdAtPosition(pos));
+                }
+            }
+            return true;
+        });
         int h = (int) (getResources().getDisplayMetrics().heightPixels * 0.5f);
         box.addView(lv, new android.widget.LinearLayout.LayoutParams(
                 android.widget.LinearLayout.LayoutParams.MATCH_PARENT, h));
@@ -765,7 +780,7 @@ public class SourceActivity extends Activity {
             for (boolean c : checked) if (c) picked++;
             count.setText(String.format(java.util.Locale.US, "%,d of %,d files picked%s%s", picked, n,
                     shown.size() < allRows.size() ? String.format(java.util.Locale.US, " · %,d rows shown", shown.size()) : "",
-                    streamFolders.isEmpty() ? "" : "\nHold a \"streams\" row to pick single streams"));
+                    streamFolders.isEmpty() ? "" : "\nHold a \"streams\" row (or hold OK on it) to pick single streams"));
             boolean searching = search.getText().toString().trim().length() > 0;
             tick.setText(searching ? "Select matches" : "Select all");
             untick.setText(searching ? "Clear matches" : "Clear all");
@@ -822,7 +837,7 @@ public class SourceActivity extends Activity {
         });
         refill.run();
 
-        new AlertDialog.Builder(this)
+        final AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle(String.format(java.util.Locale.US, "Pick lists (%,d files found)", n))
                 .setView(box)
                 .setPositiveButton("Done", (d, w) -> {
@@ -834,7 +849,37 @@ public class SourceActivity extends Activity {
                     }
                 })
                 .setNegativeButton("Cancel", null)
-                .show();
+                .create();
+        if (isTvDevice()) {
+            // On a TV box the search box took focus and its keyboard covered the list, so rows
+            // couldn't be reached with the remote. Start on the list; the keyboard opens only
+            // when the search box is chosen.
+            search.setFocusableInTouchMode(false);
+            search.setOnClickListener(v -> {
+                v.setFocusableInTouchMode(true);
+                v.requestFocus();
+                android.view.inputmethod.InputMethodManager imm =
+                        (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(v, 0);
+            });
+            if (dlg.getWindow() != null) {
+                dlg.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+            }
+            dlg.setOnShowListener(d -> lv.post(() -> {
+                lv.requestFocus();
+                if (!shown.isEmpty()) lv.setSelection(0);
+            }));
+        }
+        dlg.show();
+    }
+
+    /** A TV box or Android TV: driven by a remote, often with no touchscreen. */
+    private boolean isTvDevice() {
+        android.content.pm.PackageManager pm = getPackageManager();
+        if (pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)) return true;
+        android.app.UiModeManager ui = (android.app.UiModeManager) getSystemService(UI_MODE_SERVICE);
+        if (ui != null && ui.getCurrentModeType() == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION) return true;
+        return !pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN);
     }
 
     /** The files of one stream folder, to pick some of them. */
