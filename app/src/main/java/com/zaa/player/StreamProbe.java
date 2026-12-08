@@ -212,6 +212,32 @@ public final class StreamProbe {
     private static Fetched fetch(String url, Map<String, String> headers, int max) throws Exception {
         String current = url;
         for (int hop = 0; hop < 6; hop++) {
+            if (WorkerDns.isWorkerUrl(current)) {
+                // the Worker's /play link: encrypted DNS, then on to the origin it redirects to
+                okhttp3.Request.Builder b = new okhttp3.Request.Builder().url(current);
+                for (Map.Entry<String, String> h : headers.entrySet()) b.header(h.getKey(), h.getValue());
+                okhttp3.OkHttpClient once = Http.workerClient().newBuilder()
+                        .followRedirects(false).followSslRedirects(false).build();
+                try (okhttp3.Response r = once.newCall(b.build()).execute()) {
+                    int code = r.code();
+                    if (code >= 300 && code < 400) {
+                        String loc = r.header("Location");
+                        if (loc == null) return null;
+                        current = new URL(new URL(current), loc).toString();
+                        continue;
+                    }
+                    if (code < 200 || code >= 300 || r.body() == null) return null;
+                    String type = r.header("Content-Type", "").toLowerCase(Locale.ROOT);
+                    try (InputStream in = r.body().byteStream()) {
+                        byte[] buf = new byte[max];
+                        int total = 0, n;
+                        while (total < max && (n = in.read(buf, total, max - total)) != -1) total += n;
+                        byte[] data = new byte[total];
+                        System.arraycopy(buf, 0, data, 0, total);
+                        return new Fetched(current, type, data);
+                    }
+                }
+            }
             HttpURLConnection c = (HttpURLConnection) new URL(current).openConnection();
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(10000);

@@ -53,6 +53,7 @@ final class StreamRelay {
 
     private final Map<String, Session> sessions = new ConcurrentHashMap<>();
     private final OkHttpClient http = new OkHttpClient.Builder()
+            .dns(WorkerDns.get())
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .followRedirects(true)

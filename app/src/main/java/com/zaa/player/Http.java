@@ -10,7 +10,11 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
-/** Small HTTP helper: follows redirects (incl. http<->https) and supports content:// files. */
+/**
+ * Small HTTP helper: follows redirects (incl. http<->https) and supports content:// files.
+ * Requests to the Worker go through OkHttp with {@link WorkerDns}, so a Wi-Fi network that blocks
+ * the Worker through DNS can't stop sign-in or the playlist.
+ */
 public final class Http {
 
     public static final String DEFAULT_UA = StreamHeaders.PLAYER_UA;
@@ -28,7 +32,45 @@ public final class Http {
             if (in == null) throw new IOException("Could not open file");
             return in;
         }
+        if (WorkerDns.isWorkerUrl(url)) {
+            okhttp3.Response r = workerGet(url, userAgent, null);
+            okhttp3.ResponseBody body = r.body();
+            if (body == null) { r.close(); throw new IOException("Empty reply"); }
+            return body.byteStream(); // closing it closes the response
+        }
         return connect(url, userAgent, null).getInputStream();
+    }
+
+    private static okhttp3.OkHttpClient workerClient;
+
+    /** OkHttp with encrypted DNS for the Worker's host (other hosts, e.g. after a redirect, use the normal DNS). */
+    static synchronized okhttp3.OkHttpClient workerClient() {
+        if (workerClient == null) {
+            workerClient = new okhttp3.OkHttpClient.Builder()
+                    .dns(WorkerDns.get())
+                    .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+                    .followRedirects(true)
+                    .followSslRedirects(true)
+                    .build();
+        }
+        return workerClient;
+    }
+
+    /** GET through {@link #workerClient()}; 304 (with an etag) and 2xx come back open, 4xx/5xx throw. */
+    private static okhttp3.Response workerGet(String url, String userAgent, String etag) throws IOException {
+        okhttp3.Request.Builder b = new okhttp3.Request.Builder().url(url)
+                .header("User-Agent", ua(userAgent))
+                .header("Accept", "*/*");
+        if (etag != null && !etag.isEmpty()) b.header("If-None-Match", etag);
+        okhttp3.Response r = workerClient().newCall(b.build()).execute();
+        int code = r.code();
+        if (code == 304 && etag != null) return r;
+        if (code >= 400) {
+            r.close();
+            throw new HttpError(code, null);
+        }
+        return r;
     }
 
     /** A download that may have been skipped because the file hasn't changed since {@code etag}. */
@@ -46,6 +88,16 @@ public final class Http {
 
     /** Downloads {@code url} unless the server says it's unchanged since {@code etag} (HTTP 304). */
     public static Fetched getIfChanged(String url, String userAgent, String etag) throws IOException {
+        if (WorkerDns.isWorkerUrl(url)) {
+            try (okhttp3.Response r = workerGet(url, userAgent, etag)) {
+                if (r.code() == 304) return new Fetched(true, null, etag);
+                okhttp3.ResponseBody body = r.body();
+                if (body == null) throw new IOException("Empty reply");
+                try (InputStream in = body.byteStream()) {
+                    return new Fetched(false, readAll(in), r.header("ETag"));
+                }
+            }
+        }
         HttpURLConnection c = connect(url, userAgent, etag);
         try {
             if (c.getResponseCode() == 304) return new Fetched(true, null, etag);
