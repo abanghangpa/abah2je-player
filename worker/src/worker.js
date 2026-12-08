@@ -532,14 +532,14 @@ async function play(id, url, env) {
     ? [asked, ...plan.parts.map((_, i) => i).filter((i) => i !== asked)]
     : plan.parts.map((_, i) => i);
   for (const part of order) {
-    const found = await findChannel(id, await loadGroups(env, plan, part), allowed, auth, env);
+    const found = await findChannel(id, await loadGroups(env, plan, part), allowed, auth, url, env);
     if (found) return found;
   }
   log("play_notfound", { id });
   return text("Not found", 404);
 }
 
-async function findChannel(id, groups, allowed, auth, env) {
+async function findChannel(id, groups, allowed, auth, url, env) {
   for (const g of groups) {
     if (allowed && !allowed.has(g.id)) continue;
     for (const ch of g.channels) {
