@@ -104,6 +104,8 @@ In `catalog.json` a channel can carry the same extras:
 
 `/playlist` merges `catalog.json` with every `.m3u`/`.m3u8` in X001. Building one reply from a very large list runs past Cloudflare's CPU limit, and Cloudflare then answers HTTP 503. So the playlist is served in parts of about 256 KB of source lists each (`/playlist?code=…&device=…&part=N`). A list bigger than that is cut into several parts at channel boundaries, read with HTTP Range requests. Part 0's first line, `#EXTM3U x-abah2jer-parts="COUNT"`, says how many parts there are. The app and the web player fetch them all and merge them. Each `/play` link names its part, so playing a channel reads only that part.
 
+Every `#EXTINF` line (YouTube links aside) also carries `x-stream="…"`: a short hash of the stream address with what doesn't pick the stream left out (http/https, host letter case, default port, trailing `/`, `|headers`, and token-type query parts such as `token=`, `exp=`, `sig=`). Rows with the same value play the same stream, so the app shows them as one row with a backup link each. Other query parts (`?id=`) stay in, because some servers carry many channels on one path told apart only by them. `streamKey()` in `src/worker.js` and `Dedupe.normalizeUrl` in the app must stay in step.
+
 Apps from before parts don't send `part`. They get everything in one reply while X001 stays under 800 KB, and only part 0 beyond that.
 
 ## Notes

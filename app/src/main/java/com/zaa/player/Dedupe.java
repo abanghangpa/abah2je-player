@@ -68,8 +68,79 @@ public final class Dedupe {
 
     private static final java.util.regex.Pattern NON_ALNUM = java.util.regex.Pattern.compile("[^\\p{L}\\p{N}]+");
 
+    /** Off ("Match near-identical links" switched off): only the very same link counts as a copy. */
+    public static volatile boolean matchStreams = true;
+
+    /**
+     * The link itself, for "is this exactly the same link". abah2jer's own server adds which part of
+     * the playlist a row came from (&part=N); that doesn't make it another link.
+     */
     public static String urlKey(Channel c) {
-        return c.url;
+        String u = c.url;
+        if (u == null || !u.contains("/play/") || !u.contains("part=")) return u;
+        return PART_ARG.matcher(u).replaceAll("");
+    }
+
+    private static final java.util.regex.Pattern PART_ARG = java.util.regex.Pattern.compile("[&?]part=\\d+(?=&|$)");
+
+    /**
+     * Rows with the same value play the same stream, even with another token, referer or http(s).
+     * null when the user said this channel must never be merged.
+     */
+    public static String streamKey(Channel c) {
+        if (isNeverMerge(c)) return null;
+        return matchStreams ? c.streamNorm() : "l:" + urlKey(c);
+    }
+
+    private static boolean isNeverMerge(Channel c) {
+        Set<String> nm = neverMerge;
+        return !nm.isEmpty() && nm.contains(nameKey(c));
+    }
+
+    /** Query parts that change per viewer or per hour but don't pick the channel. Keep in step with the worker. */
+    private static final java.util.regex.Pattern VOLATILE_PARAM = java.util.regex.Pattern.compile(
+            "(?i)token|tk|t|e|s|exp|expire|expires|st|sig|signature|hash|hmac|auth|wmsauthsign|hdnts|hdntl|_|ts|time"
+                    + "|nonce|validfrom|validto|md5");
+
+    /**
+     * "https://CDN.x.com:443/live/a.m3u8/?token=1&id=5" -> "cdn.x.com/live/a.m3u8?id=5": no scheme, host in
+     * lower case, no default port, no trailing "/", no |headers, no token-type query parts. Other query parts
+     * (?id=) stay: some servers carry many channels on one path told apart only by them.
+     */
+    public static String normalizeUrl(String url) {
+        if (url == null) return "";
+        String u = url;
+        int bar = u.indexOf('|');
+        if (bar >= 0) u = u.substring(0, bar);
+        u = u.trim();
+        int hash = u.indexOf('#');
+        if (hash >= 0) u = u.substring(0, hash);
+        int scheme = u.indexOf("://");
+        if (scheme < 0) return u;
+        String rest = u.substring(scheme + 3);
+        int q = rest.indexOf('?');
+        String query = q >= 0 ? rest.substring(q + 1) : "";
+        String hostPath = q >= 0 ? rest.substring(0, q) : rest;
+        int slash = hostPath.indexOf('/');
+        String host = (slash >= 0 ? hostPath.substring(0, slash) : hostPath).toLowerCase(java.util.Locale.ROOT);
+        String path = slash >= 0 ? hostPath.substring(slash) : "";
+        int at = host.lastIndexOf('@');
+        if (at >= 0) host = host.substring(at + 1);
+        if (host.endsWith(":80") || host.endsWith(":443")) host = host.substring(0, host.lastIndexOf(':'));
+        while (path.endsWith("/")) path = path.substring(0, path.length() - 1);
+        StringBuilder sb = new StringBuilder(host).append(path);
+        if (!query.isEmpty()) {
+            List<String> keep = new ArrayList<>();
+            for (String part : query.split("&")) {
+                if (part.isEmpty()) continue;
+                int eq = part.indexOf('=');
+                String k = eq >= 0 ? part.substring(0, eq) : part;
+                if (!VOLATILE_PARAM.matcher(k).matches()) keep.add(part);
+            }
+            java.util.Collections.sort(keep);
+            for (int i = 0; i < keep.size(); i++) sb.append(i == 0 ? '?' : '&').append(keep.get(i));
+        }
+        return sb.toString();
     }
 
     /**
@@ -81,14 +152,16 @@ public final class Dedupe {
     public static List<Channel> collapse(List<Channel> in, boolean byName, Set<Channel> avoid,
                                          Map<Channel, List<Channel>> copiesOut) {
         Map<String, List<Channel>> groups = new LinkedHashMap<>();
-        Map<String, String> urlToGroup = new java.util.HashMap<>();
+        Map<String, String> streamToGroup = new java.util.HashMap<>();
         for (Channel c : in) {
             String u = urlKey(c);
-            String g = urlToGroup.get(u);
+            String sk = streamKey(c);
+            if (sk == null) sk = "l:" + u; // never merge: only the very same link folds
+            String g = streamToGroup.get(sk);
             if (g == null) {
                 String mk = byName ? mergeKey(c) : null;
-                g = mk != null ? "n:" + mk : "u:" + u;
-                urlToGroup.put(u, g);
+                g = mk != null ? "n:" + mk : "s:" + sk;
+                streamToGroup.put(sk, g);
             }
             List<Channel> l = groups.get(g);
             if (l == null) {
@@ -138,46 +211,59 @@ public final class Dedupe {
         }
     }
 
-    /** Index of mergeKey -> channels, built once so finding copies is instant. */
+    /** Index of mergeKey (and "~" + stream key) -> channels, built once so finding copies is instant. */
     public static Map<String, List<Channel>> buildIndex(List<Channel> all) {
         Map<String, List<Channel>> idx = new java.util.HashMap<>();
         for (Channel c : all) {
             String k = c.mergeKeyBase();
-            if (k.isEmpty()) continue;
-            List<Channel> l = idx.get(k);
-            if (l == null) {
-                l = new ArrayList<>(2);
-                idx.put(k, l);
-            }
-            l.add(c);
+            if (!k.isEmpty()) add(idx, k, c);
+            add(idx, "~" + c.streamNorm(), c);
+            add(idx, "~l:" + urlKey(c), c);
         }
         return idx;
     }
 
-    /** Other links for the same channel, using the index when there is one. */
+    private static void add(Map<String, List<Channel>> idx, String k, Channel c) {
+        List<Channel> l = idx.get(k);
+        if (l == null) {
+            l = new ArrayList<>(2);
+            idx.put(k, l);
+        }
+        l.add(c);
+    }
+
+    /** Other links for the same channel (same name, or same stream), using the index when there is one. */
     public static List<Channel> copiesOf(Channel c, Map<String, List<Channel>> index, List<Channel> all) {
         if (index == null) return copiesOf(c, all);
         List<Channel> out = new ArrayList<>();
-        String k = mergeKey(c);
-        if (k == null) return out;
-        List<Channel> same = index.get(k);
-        if (same == null) return out;
         Set<String> seen = new java.util.HashSet<>();
         seen.add(urlKey(c));
-        for (Channel x : same) if (x != c && seen.add(urlKey(x))) out.add(x);
+        String sk = streamKey(c);
+        if (sk != null) {
+            List<Channel> same = index.get("~" + sk);
+            if (same != null) for (Channel x : same) if (x != c && seen.add(urlKey(x))) out.add(x);
+        }
+        String k = mergeKey(c);
+        if (k != null) {
+            List<Channel> same = index.get(k);
+            if (same != null) for (Channel x : same) if (x != c && seen.add(urlKey(x))) out.add(x);
+        }
         return out;
     }
 
-    /** Other links for the same channel name across all playlists, excluding this exact link. */
+    /** Other links for the same channel (same name, or same stream) across all playlists, excluding this link. */
     public static List<Channel> copiesOf(Channel c, List<Channel> all) {
         List<Channel> out = new ArrayList<>();
         if (all == null) return out;
         String k = mergeKey(c);
-        if (k == null) return out;
+        String sk = streamKey(c);
+        if (k == null && sk == null) return out;
         Set<String> seen = new java.util.HashSet<>();
         seen.add(urlKey(c));
         for (Channel x : all) {
-            if (x != c && k.equals(mergeKey(x)) && seen.add(urlKey(x))) out.add(x);
+            if (x == c) continue;
+            boolean same = (sk != null && sk.equals(streamKey(x))) || (k != null && k.equals(mergeKey(x)));
+            if (same && seen.add(urlKey(x))) out.add(x);
         }
         return out;
     }

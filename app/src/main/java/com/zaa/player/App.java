@@ -20,6 +20,7 @@ public class App extends Application {
     public void onCreate() {
         super.onCreate();
         AppLog.init(this);
+        Dedupe.matchStreams = Store.matchStreams(this);
         Managed.seedIfNeeded(this); // add the built-in locked playlist if it isn't there (no-op when not configured)
         // the YouTube engine works with RxJava: an error nobody is waiting for is logged, never a crash
         io.reactivex.rxjava3.plugins.RxJavaPlugins.setErrorHandler(e ->

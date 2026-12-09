@@ -19,8 +19,8 @@ import java.util.Map;
 /** Stores a parsed channel list on disk so the app opens instantly next time. */
 public final class ChannelCache {
 
-    // v5: extra column for the channel list's #EXT-X-KEY; older caches lack it and are re-fetched
-    private static final String HEADER = "#ZAA-CACHE-5";
+    // v6: extra column for the same-stream tag (x-stream); older caches lack it and are re-fetched
+    private static final String HEADER = "#ZAA-CACHE-6";
 
     private ChannelCache() {}
 
@@ -41,7 +41,8 @@ public final class ChannelCache {
                 w.write(clean(c.drmType)); w.write('\t');
                 w.write(clean(c.drmLicense)); w.write('\t');
                 w.write(clean(c.hlsKey)); w.write('\t');
-                w.write(c.chno > 0 ? String.valueOf(c.chno) : "");
+                w.write(c.chno > 0 ? String.valueOf(c.chno) : ""); w.write('\t');
+                w.write(clean(c.streamId));
                 w.write('\n');
             }
         }
@@ -72,6 +73,7 @@ public final class ChannelCache {
                     } catch (NumberFormatException ignored) {
                     }
                 }
+                if (f.length > 11 && !f[11].isEmpty()) out.get(out.size() - 1).streamId = f[11];
             }
             return out;
         } catch (IOException e) {
