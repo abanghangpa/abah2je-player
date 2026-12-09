@@ -75,11 +75,38 @@ jobs:
 
       # Releases happen only when asked: Actions > Build APK > Run workflow (on main).
       # Pushes and pull requests just build, test and lint.
+      # "What's new" in the app's update prompt comes from these notes, so they're cut down to plain
+      # lines of PR titles: no links, @names, PR numbers or addresses.
+      - name: Release notes
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${{ github.repository }}/releases/generate-notes" \
+            -f tag_name="v1.0.${{ github.run_number }}" -f target_commitish="${{ github.sha }}" --jq .body > raw-notes.md
+          python3 - raw-notes.md > release-notes.md <<'PY'
+          import re, sys
+          out = []
+          for line in open(sys.argv[1], encoding="utf-8"):
+              m = re.match(r"\s*[*-]\s+(.*?)(?:\s+by\s+@\S+)?(?:\s+in\s+https?://\S+)?\s*$", line)
+              if not m:
+                  continue  # headings, "Full Changelog", "New Contributors" lines
+              if "made their first contribution" in m.group(1):
+                  continue
+              t = re.sub(r"https?://\S+|\S+\.workers\.dev\S*|@[\w-]+", "", m.group(1))
+              t = re.sub(r"\s*\([^)]*#\d+[^)]*\)|\s*#\d+", "", t)
+              t = re.sub(r"\s{2,}", " ", t).strip(" ,;:-")
+              if t:
+                  out.append("- " + t)
+          print("\n".join(out) or "- Fixes and improvements")
+          PY
+          cat release-notes.md
+
       - uses: softprops/action-gh-release@v3
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: abah2jer 1.0.${{ github.run_number }}
           files: abah2jer-*.apk
-          # "What's new" in the app's update prompt comes from these notes
-          generate_release_notes: true
+          body_path: release-notes.md

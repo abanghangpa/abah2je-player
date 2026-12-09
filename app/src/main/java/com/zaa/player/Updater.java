@@ -126,7 +126,7 @@ public final class Updater {
             Release r = new Release();
             r.tag = tag;
             r.name = o.optString("name", tag);
-            r.notes = o.optString("body", "").trim();
+            r.notes = cleanNotes(o.optString("body", ""));
             r.apkUrl = as.optString("browser_download_url");
             r.pageUrl = o.optString("html_url", "");
             r.size = as.optLong("size", 0);
@@ -135,6 +135,34 @@ public final class Updater {
             return r.apkUrl.startsWith("https://") ? r : null;
         }
         return null;
+    }
+
+    private static final Pattern NOTE_ITEM =
+            Pattern.compile("\\s*[*-]\\s+(.*?)(?:\\s+by\\s+@\\S+)?(?:\\s+in\\s+https?://\\S+)?\\s*");
+
+    /**
+     * Release notes cut down to plain lines for the update prompt: no links, @names, PR
+     * numbers, server addresses, headings or "Full Changelog" line.
+     */
+    static String cleanNotes(String body) {
+        StringBuilder out = new StringBuilder();
+        if (body == null) return "";
+        for (String line : body.split("\\r?\\n")) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.contains("Full Changelog")) continue;
+            Matcher m = NOTE_ITEM.matcher(line);
+            boolean item = m.matches();
+            String t = item ? m.group(1) : trimmed;
+            if (t.contains("made their first contribution")) continue;
+            t = t.replaceAll("https?://\\S+|\\S+\\.workers\\.dev\\S*|@[\\w-]+", "")
+                 .replaceAll("\\s*\\([^)]*#\\d+[^)]*\\)|\\s*#\\d+", "")
+                 .replaceAll("\\s{2,}", " ")
+                 .replaceAll("^[\\s,;:-]+|[\\s,;:-]+$", "");
+            if (t.isEmpty()) continue;
+            if (out.length() > 0) out.append('\n');
+            out.append(item ? "- " : "").append(t);
+        }
+        return out.toString();
     }
 
     private static void offer(final Activity a, final Release r, boolean manual) {
