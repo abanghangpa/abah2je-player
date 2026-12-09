@@ -24,6 +24,8 @@ abah2jer **does not provide any channels**. It plays the playlists you add yours
 
 Updates install over the old version and keep your playlists and settings. Requires Android 5.0 or newer.
 
+The app checks for updates through the Worker (`/update`) and downloads them from it (`/apk`, always the latest APK), so it never contacts GitHub itself. The Worker reads this repo's releases on the server; if the repo is made private, add an `APP_GH_TOKEN` secret (a read token for this repo) and run **Actions → Deploy Worker**.
+
 ## Building
 
 The app is built by GitHub Actions (`.github/workflows/build.yml`) on every push and pull request. Each build runs:

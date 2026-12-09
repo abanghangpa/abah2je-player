@@ -20,6 +20,10 @@
  *   #KODIPROP lines (manifest type, ClearKey licence keys, stream headers…),
  *   #EXTVLCOPT http-user-agent / http-referrer / http-origin, #EXTHTTP, and |Header=… suffixes.
  *   GET /reset?code=CODE&admin=ADMIN_KEY -> clears a code's device binding
+ *   GET /update                          -> the app's latest release as JSON (version, name, plain
+ *        notes, size, sha256, apk link on this Worker). Read from the app repo's releases here on
+ *        the server, so the app never talks to GitHub and the repo can be private (set APP_GH_TOKEN).
+ *   GET /apk                             -> the latest release's APK, streamed through this Worker
  *   GET /debug                           -> temporary health check (no secrets)
  * YouTube links pass straight through to the app; everything else goes through /play (hidden/signed).
  */
@@ -48,6 +52,8 @@ export default {
       if (request.method !== "GET" && request.method !== "HEAD") return text("Method not allowed", 405);
       if (url.pathname === "/reset") return reset(url, env);
       if (url.pathname === "/playlist") return playlist(url, env);
+      if (url.pathname === "/update") return updateInfo(url, env);
+      if (url.pathname === "/apk") return apkDownload(request, env);
       // the extension is only a hint for players: any of these (or none) reaches the same channel
       const m = url.pathname.match(/^\/play\/([A-Za-z0-9_-]+)(?:\.(?:m3u8|mpd|ts|mp4))?$/);
       if (m) return play(m[1], url, env);
@@ -601,6 +607,135 @@ async function loadJson(env, path) {
   });
   if (!res.ok) throw new Error("Can't read " + path + " (" + res.status + ")");
   return JSON.parse(await res.text());
+}
+
+// =====================================================================================
+// App updates (/update, /apk): the app's own releases, fetched here so the app never sees GitHub
+// =====================================================================================
+
+const UA = "abah2jer-worker";
+
+function appRepo(env) {
+  return { owner: env.APP_OWNER || "", repo: env.APP_REPO || "", token: env.APP_GH_TOKEN || env.GH_TOKEN || "" };
+}
+
+/**
+ * The latest published release with an APK: { tag, name, notes, size, sha256, assetId, assetUrl },
+ * or null. With a token it reads the releases API (works for a private repo). Without one, or when
+ * the API refuses (shared Cloudflare addresses often use up GitHub's 60-an-hour limit), a public
+ * repo is read from its "latest release" redirect instead (no notes then).
+ */
+async function latestRelease(env) {
+  const { owner, repo, token } = appRepo(env);
+  if (!owner || !repo) return null;
+  const headers = { "User-Agent": UA, Accept: "application/vnd.github+json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  try {
+    const r = await fetch(`https://api.github.com/repos/${owner}/${repo}/releases/latest`,
+      { headers, cf: { cacheTtl: 300, cacheEverything: true } });
+    if (r.status === 404) return null;
+    if (r.ok) {
+      const o = await r.json();
+      if (o.draft || o.prerelease) return null;
+      const a = (o.assets || []).find((x) => /\.apk$/i.test(x.name || ""));
+      if (!a) return null;
+      const digest = String(a.digest || "");
+      return {
+        tag: String(o.tag_name || ""), name: String(o.name || o.tag_name || ""),
+        notes: cleanNotes(o.body || ""), size: Number(a.size) || 0,
+        sha256: digest.startsWith("sha256:") ? digest.slice(7).toLowerCase() : "",
+        assetId: a.id, assetUrl: String(a.browser_download_url || ""),
+      };
+    }
+    log("update_api", { status: r.status });
+  } catch (e) {
+    log("update_api", { msg: String((e && e.message) || e) });
+  }
+  // fallback for a public repo: github.com/<repo>/releases/latest redirects to .../tag/<tag>
+  try {
+    const r = await fetch(`https://github.com/${owner}/${repo}/releases/latest`,
+      { method: "HEAD", redirect: "manual", headers: { "User-Agent": UA } });
+    const m = (r.headers.get("Location") || "").match(/\/releases\/tag\/([^/?#]+)$/);
+    if (!m) return null;
+    const tag = decodeURIComponent(m[1]);
+    const file = `abah2jer-${tag.replace(/^v/i, "")}.apk`;
+    return {
+      tag, name: tag, notes: "", size: 0, sha256: "", assetId: null,
+      assetUrl: `https://github.com/${owner}/${repo}/releases/download/${encodeURIComponent(tag)}/${file}`,
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
+async function updateInfo(url, env) {
+  const rel = await latestRelease(env);
+  const body = rel
+    ? { version: rel.tag, name: rel.name, notes: rel.notes, size: rel.size, sha256: rel.sha256, apk: `${url.origin}/apk` }
+    : { version: "" };
+  return new Response(JSON.stringify(body), {
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
+  });
+}
+
+/** Streams the latest APK through this Worker (Range passed on, so downloads can resume). */
+async function apkDownload(request, env) {
+  const rel = await latestRelease(env);
+  if (!rel) return text("No update available", 404);
+  const { owner, repo, token } = appRepo(env);
+  const range = request.headers.get("Range");
+  let target = rel.assetUrl;
+  if (token && rel.assetId != null) {
+    // private-repo safe: the asset API answers with a short-lived signed link; fetch that without the token
+    const r = await fetch(`https://api.github.com/repos/${owner}/${repo}/releases/assets/${rel.assetId}`, {
+      redirect: "manual",
+      headers: { "User-Agent": UA, Accept: "application/octet-stream", Authorization: `Bearer ${token}` },
+    });
+    const loc = r.headers.get("Location");
+    if (loc) target = loc;
+  }
+  if (!/^https:\/\//.test(target)) return text("Download unavailable", 502);
+  const up = await fetch(target, {
+    method: request.method === "HEAD" ? "HEAD" : "GET",
+    headers: { "User-Agent": UA, ...(range ? { Range: range } : {}) },
+  });
+  if (!up.ok) {
+    log("apk_fetch", { status: up.status });
+    return text("Download unavailable, try again later", 502);
+  }
+  const h = new Headers({
+    "Content-Type": "application/vnd.android.package-archive",
+    "Content-Disposition": `attachment; filename="abah2jer-${rel.tag.replace(/^v/i, "").replace(/[^\w.-]/g, "")}.apk"`,
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "no-store",
+  });
+  for (const k of ["Content-Length", "Content-Range", "ETag", "Last-Modified"]) {
+    const v = up.headers.get(k);
+    if (v) h.set(k, v);
+  }
+  return new Response(request.method === "HEAD" ? null : up.body, { status: up.status, headers: h });
+}
+
+/**
+ * Release notes cut down to plain lines for the update prompt (same rules as the app's
+ * Updater.cleanNotes): no links, @names, PR numbers, server addresses, headings or changelog line.
+ */
+function cleanNotes(body) {
+  const out = [];
+  for (const line of String(body || "").split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#") || trimmed.includes("Full Changelog")) continue;
+    const m = line.match(/^\s*[*-]\s+(.*?)(?:\s+by\s+@\S+)?(?:\s+in\s+https?:\/\/\S+)?\s*$/);
+    let t = m ? m[1] : trimmed;
+    if (t.includes("made their first contribution")) continue;
+    t = t.replace(/https?:\/\/\S+|\S+\.workers\.dev\S*|@[\w-]+/g, "")
+      .replace(/\s*\([^)]*#\d+[^)]*\)|\s*#\d+/g, "")
+      .replace(/\s{2,}/g, " ")
+      .replace(/^[\s,;:-]+|[\s,;:-]+$/g, "");
+    if (!t) continue;
+    out.push((m ? "- " : "") + t);
+  }
+  return out.join("\n");
 }
 
 // =====================================================================================
