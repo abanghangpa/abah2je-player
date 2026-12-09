@@ -25,18 +25,30 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # wrangler-action fails on a listed secret that has no value, so list only the ones that are set
+      - name: Pick the Worker secrets that are set
+        id: secrets
+        run: |
+          {
+            echo "list<<EOF"
+            for n in ADMIN_KEY GH_TOKEN PROXY_SECRET APP_GH_TOKEN; do
+              if [ -n "${!n}" ]; then echo "$n"; fi
+            done
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+        env:
+          ADMIN_KEY: ${{ secrets.ADMIN_KEY }}
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          PROXY_SECRET: ${{ secrets.PROXY_SECRET }}
+          APP_GH_TOKEN: ${{ secrets.APP_GH_TOKEN }}
       - name: Deploy to Cloudflare Workers
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: worker
-          # upload the Worker's own secrets on each deploy (empty ones are harmless)
-          secrets: |
-            ADMIN_KEY
-            GH_TOKEN
-            PROXY_SECRET
-            APP_GH_TOKEN
+          # upload the Worker's own secrets that are set (unset optional ones are skipped)
+          secrets: ${{ steps.secrets.outputs.list }}
         env:
           ADMIN_KEY: ${{ secrets.ADMIN_KEY }}
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
