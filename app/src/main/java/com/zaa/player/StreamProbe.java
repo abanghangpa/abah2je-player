@@ -1,7 +1,6 @@
 package com.zaa.player;
 
 import java.io.InputStream;
-import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
@@ -208,39 +207,52 @@ public final class StreamProbe {
         }
     }
 
+    private static okhttp3.OkHttpClient client;
+
+    /** Lookups go through {@link SafeDns}, so a check isn't fooled by the network's DNS blocking. */
+    private static synchronized okhttp3.OkHttpClient client() {
+        if (client == null) {
+            client = new okhttp3.OkHttpClient.Builder()
+                    .dns(SafeDns.INSTANCE)
+                    .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+                    .followRedirects(false)
+                    .followSslRedirects(false)
+                    .build();
+        }
+        return client;
+    }
+
     /** GET following redirects; null on any HTTP error. Reads at most {@code max} bytes. */
     private static Fetched fetch(String url, Map<String, String> headers, int max) throws Exception {
         String current = url;
         for (int hop = 0; hop < 6; hop++) {
-            HttpURLConnection c = (HttpURLConnection) new URL(current).openConnection();
-            c.setInstanceFollowRedirects(false);
-            c.setConnectTimeout(10000);
-            c.setReadTimeout(12000);
-            for (Map.Entry<String, String> h : headers.entrySet()) c.setRequestProperty(h.getKey(), h.getValue());
-            int code = c.getResponseCode();
-            if (code >= 300 && code < 400) {
-                String loc = c.getHeaderField("Location");
-                c.disconnect();
-                if (loc == null) return null;
-                current = new URL(new URL(current), loc).toString();
-                continue;
+            okhttp3.HttpUrl u = okhttp3.HttpUrl.parse(current);
+            if (u == null) return null;
+            okhttp3.Request.Builder b = new okhttp3.Request.Builder().url(u);
+            for (Map.Entry<String, String> h : headers.entrySet()) b.header(h.getKey(), h.getValue());
+            try (okhttp3.Response c = client().newCall(b.build()).execute()) {
+                int code = c.code();
+                if (code >= 300 && code < 400) {
+                    String loc = c.header("Location");
+                    okhttp3.HttpUrl next = loc == null ? null : u.resolve(loc.trim());
+                    if (next == null) return null;
+                    current = next.toString();
+                    continue;
+                }
+                if (code < 200 || code >= 300 || c.body() == null) return null;
+                String ct = c.header("Content-Type");
+                String type = ct == null ? "" : ct.toLowerCase(Locale.ROOT);
+                byte[] data;
+                try (InputStream in = c.body().byteStream()) {
+                    byte[] buf = new byte[max];
+                    int total = 0, n;
+                    while (total < max && (n = in.read(buf, total, max - total)) != -1) total += n;
+                    data = new byte[total];
+                    System.arraycopy(buf, 0, data, 0, total);
+                }
+                return new Fetched(current, type, data);
             }
-            if (code < 200 || code >= 300) {
-                c.disconnect();
-                return null;
-            }
-            String type = c.getContentType() == null ? "" : c.getContentType().toLowerCase(Locale.ROOT);
-            byte[] data;
-            try (InputStream in = c.getInputStream()) {
-                byte[] buf = new byte[max];
-                int total = 0, n;
-                while (total < max && (n = in.read(buf, total, max - total)) != -1) total += n;
-                data = new byte[total];
-                System.arraycopy(buf, 0, data, 0, total);
-            } finally {
-                c.disconnect();
-            }
-            return new Fetched(current, type, data);
         }
         return null;
     }

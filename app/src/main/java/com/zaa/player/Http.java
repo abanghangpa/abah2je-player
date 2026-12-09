@@ -6,11 +6,19 @@ import android.net.Uri;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.TimeUnit;
 
-/** Small HTTP helper: follows redirects (incl. http<->https) and supports content:// files. */
+import okhttp3.HttpUrl;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+
+/**
+ * Small HTTP helper: follows redirects (incl. http<->https and short links such as bit.ly), gets past
+ * DNS blocking (see {@link SafeDns}), and supports content:// files.
+ */
 public final class Http {
 
     public static final String DEFAULT_UA = StreamHeaders.PLAYER_UA;
@@ -28,7 +36,13 @@ public final class Http {
             if (in == null) throw new IOException("Could not open file");
             return in;
         }
-        return connect(url, userAgent, null).getInputStream();
+        Response r = connect(url, userAgent, null);
+        ResponseBody body = r.body();
+        if (body == null) {
+            r.close();
+            throw new IOException("Empty reply");
+        }
+        return body.byteStream(); // closing it releases the connection
     }
 
     /** A download that may have been skipped because the file hasn't changed since {@code etag}. */
@@ -46,42 +60,72 @@ public final class Http {
 
     /** Downloads {@code url} unless the server says it's unchanged since {@code etag} (HTTP 304). */
     public static Fetched getIfChanged(String url, String userAgent, String etag) throws IOException {
-        HttpURLConnection c = connect(url, userAgent, etag);
-        try {
-            if (c.getResponseCode() == 304) return new Fetched(true, null, etag);
-            try (InputStream in = c.getInputStream()) {
-                return new Fetched(false, readAll(in), c.getHeaderField("ETag"));
+        try (Response r = connect(url, userAgent, etag)) {
+            if (r.code() == 304) return new Fetched(true, null, etag);
+            ResponseBody body = r.body();
+            if (body == null) throw new IOException("Empty reply");
+            try (InputStream in = body.byteStream()) {
+                return new Fetched(false, readAll(in), r.header("ETag"));
             }
-        } finally {
-            c.disconnect();
         }
     }
 
-    private static HttpURLConnection connect(String url, String userAgent, String etag) throws IOException {
+    private static OkHttpClient client;
+
+    /**
+     * One shared client. Lookups go through {@link SafeDns}, so a playlist host blocked by the
+     * network's DNS is still reached. Redirects are followed by hand below, so short links
+     * (bit.ly, tinyurl, …) work and a failure can be pinned on the host that actually failed.
+     */
+    private static synchronized OkHttpClient client() {
+        if (client == null) {
+            client = new OkHttpClient.Builder()
+                    .dns(SafeDns.INSTANCE)
+                    .connectTimeout(15, TimeUnit.SECONDS)
+                    .readTimeout(30, TimeUnit.SECONDS)
+                    .followRedirects(false)
+                    .followSslRedirects(false)
+                    .build();
+        }
+        return client;
+    }
+
+    private static Response connect(String url, String userAgent, String etag) throws IOException {
         String current = url;
-        for (int hop = 0; hop < 8; hop++) {
-            HttpURLConnection c = (HttpURLConnection) new URL(current).openConnection();
-            c.setInstanceFollowRedirects(false);
-            c.setConnectTimeout(15000);
-            c.setReadTimeout(30000);
-            c.setRequestProperty("User-Agent", ua(userAgent));
-            c.setRequestProperty("Accept", "*/*");
-            if (etag != null && !etag.isEmpty()) c.setRequestProperty("If-None-Match", etag);
-            int code = c.getResponseCode();
+        for (int hop = 0; hop < 10; hop++) {
+            HttpUrl u = HttpUrl.parse(current);
+            if (u == null) throw new IOException("Not a web link: " + current);
+            Request.Builder b = new Request.Builder().url(u)
+                    .header("User-Agent", ua(userAgent))
+                    .header("Accept", "*/*");
+            if (etag != null && !etag.isEmpty()) b.header("If-None-Match", etag);
+            Request req = b.build();
+            Response c;
+            try {
+                c = client().newCall(req).execute();
+            } catch (IOException e) {
+                // the network's DNS may be pointing this host at a block page: look it up over DoH and retry
+                if (!SafeDns.INSTANCE.avoidSystemDns(u.host())) throw e;
+                AppLog.w("Http", "Connection to " + u.host() + " failed (" + e + "); retrying with DNS over HTTPS");
+                c = client().newCall(req).execute();
+            }
+            int code = c.code();
             if (code == 304 && etag != null) return c;
             if (code >= 300 && code < 400) {
-                String loc = c.getHeaderField("Location");
-                c.disconnect();
+                String loc = c.header("Location");
+                c.close();
                 if (loc == null) throw new IOException("Redirect without location");
-                current = new URL(new URL(current), loc).toString();
+                HttpUrl next = u.resolve(loc.trim());
+                if (next == null) throw new IOException("Bad redirect: " + loc);
+                current = next.toString();
                 continue;
             }
             if (code >= 400) {
                 String resetAt = null;
-                if ((code == 403 || code == 429) && "0".equals(c.getHeaderField("X-RateLimit-Remaining"))) {
-                    resetAt = resetTime(c.getHeaderField("X-RateLimit-Reset"));
+                if ((code == 403 || code == 429) && "0".equals(c.header("X-RateLimit-Remaining"))) {
+                    resetAt = resetTime(c.header("X-RateLimit-Reset"));
                 }
-                c.disconnect();
+                c.close();
                 throw new HttpError(code, resetAt);
             }
             return c;
