@@ -10,56 +10,665 @@
 <title>abah2jer</title>
 <style>
 :root{--bg:#0b0d12;--panel:#151a24;--panel2:#1e2432;--line:#262e3e;--text:#e9edf4;--muted:#8b95a7;--accent:#3b82f6;--danger:#f87171;--r:14px}
-*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}body{overflow-x:hidden}button,input{font:inherit;color:inherit}.hidden{display:none!important}.btn{min-height:48px;border:0;border-radius:var(--r);background:var(--accent);color:#fff;font-size:17px;font-weight:600;padding:0 20px;cursor:pointer;touch-action:manipulation}.btn:active{transform:scale(.98)}.btn:disabled{opacity:.6;cursor:default}.btn.ghost{min-height:40px;padding:0 14px;font-size:15px;border-radius:10px;background:var(--panel2);color:var(--text)}.btn.block{width:100%;margin-top:14px}.field,.search{width:100%;height:50px;padding:0 16px;border:1px solid var(--line);border-radius:var(--r);background:var(--panel);font-size:16px;outline:none;-webkit-appearance:none;appearance:none}.field{height:56px;font-size:18px}.field:focus,.search:focus{border-color:var(--accent)}
-#signin{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--bg)}.card{width:100%;max-width:360px;text-align:center}.card h1{margin:0 0 6px;font-size:34px;font-weight:800}.card .sub{margin:0 0 28px;color:var(--muted)}.msg{min-height:22px;margin:14px 0 0;color:var(--danger);font-size:15px;line-height:1.4}
-header{position:sticky;top:0;z-index:5;padding:calc(env(safe-area-inset-top) + 12px) 14px 12px;background:rgba(11,13,18,.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}.topline{display:flex;align-items:center;justify-content:space-between;gap:12px}.brand{font-size:22px;font-weight:800}header .search{margin-top:12px;height:46px}main{padding:6px 12px calc(env(safe-area-inset-bottom) + 28px)}.empty{margin:0;padding:40px 12px;text-align:center;color:var(--muted)}
-details.group{margin:12px 0;background:var(--panel);border-radius:var(--r);overflow:hidden}details.group>summary{display:flex;align-items:center;gap:10px;min-height:56px;padding:0 16px;cursor:pointer;list-style:none}details.group>summary::-webkit-details-marker{display:none}.gname{flex:1;min-width:0;font-size:16px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.gcount{min-width:28px;padding:3px 9px;border-radius:999px;background:var(--panel2);color:var(--muted);font-size:13px;text-align:center}details.group>summary::after{content:"";width:9px;height:9px;margin:0 2px 0 4px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(-45deg)}details.group[open]>summary::after{transform:rotate(45deg)}
-.channel{display:flex;align-items:center;gap:14px;width:100%;min-height:68px;padding:10px 16px;border:0;border-top:1px solid var(--line);background:transparent;text-align:left;cursor:pointer;touch-action:manipulation}.channel:active{background:var(--panel2)}.logo{position:relative;flex:0 0 44px;height:44px;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:10px;background:var(--panel2);color:var(--muted);font-weight:700}.logo img{position:absolute;inset:0;width:100%;height:100%;padding:4px;object-fit:contain;background:#0f131c}.cname{flex:1;min-width:0;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#player{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;background:#000}.ptop{display:flex;align-items:center;gap:12px;padding:calc(env(safe-area-inset-top) + 10px) 12px 10px;background:var(--bg)}.pname{flex:1;min-width:0;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pstage{position:relative;flex:1;min-height:0;background:#000}#video,#frame{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}#video{object-fit:contain}.pstatus{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;color:var(--muted);pointer-events:none}.pstatus.err{pointer-events:auto;background:rgba(0,0,0,.72);color:var(--text)}.pstatus p{margin:0;font-size:17px}.spin{width:36px;height:36px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--accent);animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
+body{overflow-x:hidden}
+button,input{font:inherit;color:inherit}
+.hidden{display:none!important}
+
+.btn{min-height:48px;border:0;border-radius:var(--r);background:var(--accent);color:#fff;font-size:17px;font-weight:600;padding:0 20px;cursor:pointer;touch-action:manipulation}
+.btn:active{transform:scale(.98)}
+.btn:disabled{opacity:.6;cursor:default}
+.btn.ghost{min-height:40px;padding:0 14px;font-size:15px;border-radius:10px;background:var(--panel2);color:var(--text)}
+.btn.block{width:100%;margin-top:14px}
+.field,.search{width:100%;height:50px;padding:0 16px;border:1px solid var(--line);border-radius:var(--r);background:var(--panel);font-size:16px;outline:none;-webkit-appearance:none;appearance:none}
+.field{height:56px;font-size:18px}
+.field:focus,.search:focus{border-color:var(--accent)}
+
+/* Sign-in */
+#signin{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--bg)}
+.card{width:100%;max-width:360px;text-align:center}
+.card h1{margin:0 0 6px;font-size:34px;font-weight:800;letter-spacing:.3px}
+.card .sub{margin:0 0 28px;color:var(--muted)}
+.msg{min-height:22px;margin:14px 0 0;color:var(--danger);font-size:15px;line-height:1.4}
+
+/* App shell */
+header{position:sticky;top:0;z-index:5;padding:calc(env(safe-area-inset-top) + 12px) 14px 12px;background:rgba(11,13,18,.92);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.topline{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.brand{font-size:22px;font-weight:800;letter-spacing:.2px}
+header .search{margin-top:12px;height:46px}
+main{padding:6px 12px calc(env(safe-area-inset-bottom) + 28px)}
+.empty{margin:0;padding:40px 12px;text-align:center;color:var(--muted)}
+
+/* Groups */
+details.group{margin:12px 0;background:var(--panel);border-radius:var(--r);overflow:hidden}
+details.group>summary{display:flex;align-items:center;gap:10px;min-height:56px;padding:0 16px;cursor:pointer;list-style:none;user-select:none;-webkit-user-select:none}
+details.group>summary::-webkit-details-marker{display:none}
+.gname{flex:1;min-width:0;font-size:16px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gcount{min-width:28px;padding:3px 9px;border-radius:999px;background:var(--panel2);color:var(--muted);font-size:13px;text-align:center}
+details.group>summary::after{content:"";width:9px;height:9px;margin:0 2px 0 4px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(-45deg);transition:transform .15s}
+details.group[open]>summary::after{transform:rotate(45deg)}
+
+/* Channels */
+.channel{display:flex;align-items:center;gap:14px;width:100%;min-height:68px;padding:10px 16px;border:0;border-top:1px solid var(--line);background:transparent;text-align:left;cursor:pointer;touch-action:manipulation}
+.channel:active{background:var(--panel2)}
+.logo{position:relative;flex:0 0 44px;height:44px;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:10px;background:var(--panel2);color:var(--muted);font-weight:700}
+.logo img{position:absolute;inset:0;width:100%;height:100%;padding:4px;object-fit:contain;background:#0f131c}
+.cname{flex:1;min-width:0;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* Player overlay */
+#player{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;background:#000}
+.ptop{display:flex;align-items:center;gap:12px;padding:calc(env(safe-area-inset-top) + 10px) 12px 10px;background:var(--bg)}
+.pname{flex:1;min-width:0;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pstage{position:relative;flex:1;min-height:0;background:#000}
+#video,#frame{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}
+#video{object-fit:contain}
+.pstatus{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;color:var(--muted);pointer-events:none}
+.pstatus.err{pointer-events:auto;background:rgba(0,0,0,.72);color:var(--text)}
+.pstatus p{margin:0;font-size:17px}
+.spin{width:36px;height:36px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--accent);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
 </style>
-<script defer src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/shaka-player@4/dist/shaka-player.compiled.js"></script>
 </head>
 <body>
-<section id="signin"><form class="card" id="signin-form" autocomplete="off"><h1>abah2jer</h1><p class="sub">Enter your access code to continue</p><input id="code-input" class="field" name="code" type="text" placeholder="Access code" autocomplete="off"><button id="signin-btn" class="btn block" type="submit">Sign in</button><p id="signin-msg" class="msg" role="alert"></p></form></section>
-<section id="app" class="hidden"><header><div class="topline"><span class="brand">abah2jer</span><button id="signout" class="btn ghost" type="button">Sign out</button></div><input id="search" class="search" type="search" placeholder="Search channels"></header><main id="list"></main></section>
-<section id="player" class="hidden" aria-modal="true"><div class="ptop"><span id="pname" class="pname"></span><button id="pclose" class="btn ghost" type="button">Back</button></div><div class="pstage"><video id="video" class="hidden" playsinline controls autoplay preload="auto"></video><iframe id="frame" class="hidden" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe><div id="pstatus" class="pstatus"><div id="pspin" class="spin"></div><p id="pmsg">Loading…</p><button id="perr" class="btn ghost hidden" type="button">Close</button></div></div></section>
+
+<section id="signin">
+  <form class="card" id="signin-form" autocomplete="off">
+    <h1>abah2jer</h1>
+    <p class="sub">Enter your access code to continue</p>
+    <input id="code-input" class="field" name="code" type="text" placeholder="Access code" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go">
+    <button id="signin-btn" class="btn block" type="submit">Sign in</button>
+    <p id="signin-msg" class="msg" role="alert"></p>
+  </form>
+</section>
+
+<section id="app" class="hidden">
+  <header>
+    <div class="topline">
+      <span class="brand">abah2jer</span>
+      <button id="signout" class="btn ghost" type="button">Sign out</button>
+    </div>
+    <input id="search" class="search" type="search" placeholder="Search channels" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="search">
+  </header>
+  <main id="list"></main>
+</section>
+
+<section id="player" class="hidden" aria-modal="true">
+  <div class="ptop">
+    <span id="pname" class="pname"></span>
+    <button id="pclose" class="btn ghost" type="button">Back</button>
+  </div>
+  <div class="pstage">
+    <video id="video" class="hidden" playsinline controls autoplay preload="auto"></video>
+    <iframe id="frame" class="hidden" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+    <div id="pstatus" class="pstatus">
+      <div id="pspin" class="spin"></div>
+      <p id="pmsg">Loading…</p>
+      <button id="perr" class="btn ghost hidden" type="button">Close</button>
+    </div>
+  </div>
+</section>
+
+<script defer src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
 <script>
-document.addEventListener('DOMContentLoaded',function(){'use strict';
-var DEVICE_KEY='abah2jer_device',CODE_KEY='abah2jer_code',PLAY_TIMEOUT_MS=30000;
-var channels=[],collapsed=new Set(),hls=null,shakaPlayer=null,loadTimer=null,memDevice=null;
-var $=function(id){return document.getElementById(id)};var el=function(tag,cls,text){var n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n};
-var safeGet=function(k){try{return localStorage.getItem(k)}catch(e){return null}};var safeSet=function(k,v){try{localStorage.setItem(k,v)}catch(e){}};var safeDel=function(k){try{localStorage.removeItem(k)}catch(e){}};
-function uuid(){try{if(window.crypto&&crypto.randomUUID)return crypto.randomUUID()}catch(e){}return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,function(c){var r=Math.random()*16|0;return(c==='x'?r:(r&3|8)).toString(16)})}
-function getDevice(){var d=safeGet(DEVICE_KEY)||memDevice;if(!d){d=uuid();memDevice=d;safeSet(DEVICE_KEY,d)}return d}
-function failure(message,status){var e=new Error(message);e.status=status;return e}function resolveUrl(s){try{return s?new URL(s,location.href).href:''}catch(e){return s||''}}
-function splitExtinf(line){var inQ=false;for(var i=8;i<line.length;i++){var c=line.charAt(i);if(c==='"')inQ=!inQ;else if(c===','&&!inQ)return[line.slice(0,i),line.slice(i+1)]}return[line,'']}
-function attr(s,key){var m=s.match(new RegExp('\\b'+key+'="([^"]*)"','i'));return m?m[1].trim():''}
-function hexToBase64Url(hex){if(!/^[0-9a-fA-F]{32}$/.test(hex))return null;var bytes=[];for(var i=0;i<hex.length;i+=2)bytes.push(parseInt(hex.slice(i,i+2),16));var bin='';for(var j=0;j<bytes.length;j++)bin+=String.fromCharCode(bytes[j]);return btoa(bin).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
-function normalizeBase64Url(s){if(!s)return null;s=s.trim();if(/^[0-9a-fA-F]{32}$/.test(s))return hexToBase64Url(s);try{s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';var bin=atob(s);if(bin.length!==16)return null;var out=[];for(var i=0;i<bin.length;i++)out.push(bin.charCodeAt(i).toString(16).padStart(2,'0'));return hexToBase64Url(out.join(''))}catch(e){return null}}
-function parseM3U(text){var out=[],pending=null,lines=String(text).replace(/^﻿/, '').split(/\r?\n/);for(var i=0;i<lines.length;i++){var line=lines[i].trim();if(!line)continue;if(line.indexOf('#EXTINF')===0){var parts=splitExtinf(line);pending={name:parts[1].trim()||'Unnamed channel',group:attr(parts[0],'group-title'),logo:resolveUrl(attr(parts[0],'tvg-logo')),url:'',drm:null}}else if(line.indexOf('#KODIPROP:')===0&&pending){var prop=line.slice(10);var eq=prop.indexOf('=');if(eq>0){var key=prop.slice(0,eq).trim().toLowerCase(),value=prop.slice(eq+1).trim();if(key.endsWith('.license_type')&&(value.toLowerCase().includes('clearkey')||value.toLowerCase()==='org.w3.clearkey'))pending.clearKeyMode=true;if(key.endsWith('.license_key'))pending.licenseKey=value}}else if(line.indexOf('#EXTGRP:')===0){if(pending&&!pending.group)pending.group=line.slice(8).trim()}else if(line.charAt(0)!=='#'&&pending){pending.url=resolveUrl(line);pending.group=pending.group||'Channels';pending.drm=parseClearKey(pending.licenseKey,pending.clearKeyMode);out.push(pending);pending=null}}
-return out}
-function parseClearKey(value,isClearKey){if(!value)return null;value=value.trim();if(!isClearKey&&!value.startsWith('{')&&!/^([0-9a-fA-F-]{32,}):([0-9a-fA-F-]{32,})$/.test(value))return null;var pairs=[];if(value.startsWith('{')){try{var j=JSON.parse(value);if(Array.isArray(j.keys)){pairs=j.keys.map(function(x){return[x&&x.kid,x&&x.k]})}else pairs=Object.entries(j)}catch(e){return null}}else{var colon=value.indexOf(':');if(colon>0)pairs=[[value.slice(0,colon),value.slice(colon+1)]]}if(pairs.length===0)return null;var keys={};for(var i=0;i<pairs.length;i++){var kid=normalizeBase64Url(pairs[i][0]),key=normalizeBase64Url(pairs[i][1]);if(!kid||!key)return null;keys[kid]=key}return keys}
-async function loadPlaylist(code){var first=await loadPart(code,0),list=first.list,n=Math.min(400,first.parts);for(var i=1;i<n;i++)list=list.concat((await loadPart(code,i)).list);if(!list.length)throw failure('This playlist has no channels.',200);return list}
-async function loadPart(code,part){var url=location.origin+'/playlist?code='+encodeURIComponent(code)+'&device='+encodeURIComponent(getDevice())+'&part='+part;var res;try{res=await fetch(url,{cache:'no-store'})}catch(e){throw failure('Could not reach the server. Check your connection and try again.',0)}if(!res.ok){var body='';try{body=(await res.text()).trim().slice(0,200)}catch(e){}if(res.status===403)throw failure(body||'Invalid or expired code',403);throw failure(body||('Server error ('+res.status+'). Please try again.'),res.status)}var text=await res.text(),m=/^#EXTM3U[^\n]*x-abah2jer-parts="(\d{1,4})"/.exec(text);return{list:parseM3U(text),parts:m?Math.max(1,+m[1]):1}}
-function setBusy(busy){$('signin-btn').disabled=busy;$('signin-btn').textContent=busy?'Signing in…':'Sign in';$('code-input').disabled=busy}function showSignin(msg){$('app').classList.add('hidden');$('signin').classList.remove('hidden');$('signin-msg').textContent=msg||'';setBusy(false)}function showApp(){ $('signin').classList.add('hidden');$('app').classList.remove('hidden')}
-async function signIn(code){safeSet(CODE_KEY,code);$('signin-msg').textContent='';setBusy(true);try{channels=await loadPlaylist(code);showApp();renderChannels()}catch(err){if(err&&err.status===403)safeDel(CODE_KEY);showSignin((err&&err.message)||'Something went wrong. Please try again.') }}
-function onSignIn(e){e.preventDefault();var code=$('code-input').value.trim();if(!code){$('signin-msg').textContent='Please enter your access code.';return}signIn(code)}function signOut(){closePlayer();safeDel(CODE_KEY);channels=[];$('search').value='';$('list').textContent='';$('code-input').value='';showSignin('Signed out.')}
-function renderChannels(){var q=$('search').value.trim().toLowerCase(),list=$('list');list.textContent='';if(!channels.length){list.appendChild(el('p','empty','No channels in this playlist.'));return}var groups=new Map();channels.forEach(function(ch){if(q&&ch.name.toLowerCase().indexOf(q)===-1)return;if(!groups.has(ch.group))groups.set(ch.group,[]);groups.get(ch.group).push(ch)});if(!groups.size){list.appendChild(el('p','empty','No channels match your search.'));return}groups.forEach(function(items,group){var det=el('details','group');det.open=!!q||!collapsed.has(group);det.addEventListener('toggle',function(){if(q)return;if(det.open)collapsed.delete(group);else collapsed.add(group)});var sum=el('summary');sum.appendChild(el('span','gname',group));sum.appendChild(el('span','gcount',String(items.length)));det.appendChild(sum);items.forEach(function(ch){det.appendChild(channelRow(ch))});list.appendChild(det)})}
-function channelRow(ch){var btn=el('button','channel');btn.type='button';var logo=el('div','logo',(ch.name.charAt(0)||'?').toUpperCase());if(ch.logo){var img=document.createElement('img');img.alt='';img.loading='lazy';img.onerror=function(){img.style.display='none'};img.src=ch.logo;logo.appendChild(img)}btn.appendChild(logo);btn.appendChild(el('span','cname',ch.name));btn.addEventListener('click',function(){try{play(ch)}catch(e){showError()}});return btn}
-function isYouTube(url){try{return/(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/i.test(new URL(url).hostname)}catch(e){return false}}function youtubeId(url){try{var u=new URL(url),host=u.hostname.toLowerCase(),id='';if(host.slice(-8)==='youtu.be')id=u.pathname.split('/')[1]||'';else if(u.pathname==='\/watch')id=u.searchParams.get('v')||'';else{var m=u.pathname.match(/^\/(?:embed|live|shorts|v)\/([^/?#]+)/);if(m)id=m[1]}return/^[$\w-]{6,}$/.test(id)?id:''}catch(e){return ''}}
-function showPlayer(){ $('player').classList.remove('hidden')}function showLoading(){ $('pmsg').textContent='Loading…';$('pspin').classList.remove('hidden');$('perr').classList.add('hidden');$('pstatus').classList.remove('hidden','err')}function hideStatus(){ $('pstatus').classList.add('hidden')}
-function showError(){clearTimeout(loadTimer);destroyPlayers();try{$('video').pause()}catch(e){}showPlayer();$('pmsg').textContent="This channel won't play";$('pspin').classList.add('hidden');$('perr').classList.remove('hidden');$('pstatus').classList.remove('hidden');$('pstatus').classList.add('err')}
-function destroyPlayers(){if(hls){try{hls.destroy()}catch(e){}hls=null}if(shakaPlayer){try{shakaPlayer.destroy()}catch(e){}shakaPlayer=null}try{shakaPlayer=undefined}catch(e){}}
-function closePlayer(){clearTimeout(loadTimer);var video=$('video');video.onplaying=null;video.onerror=null;destroyPlayers();try{video.pause()}catch(e){}video.removeAttribute('src');try{video.load()}catch(e){}video.classList.add('hidden');var frame=$('frame');frame.src='about:blank';frame.classList.add('hidden');hideStatus();$('player').classList.add('hidden')}
-function startHlsJs(url,video){var h=new Hls();hls=h;var retries=0;h.on(Hls.Events.ERROR,function(_evt,data){if(hls!==h||!data||!data.fatal)return;if(data.type===Hls.ErrorTypes.NETWORK_ERROR&&retries++<3)h.startLoad();else if(data.type===Hls.ErrorTypes.MEDIA_ERROR&&retries++<3)h.recoverMediaError();else showError()});h.loadSource(url);h.attachMedia(video)}
-async function startDash(url,video,ch){if(!window.shaka||!shaka.Player.isBrowserSupported()){showError();return}try{shaka.polyfill.installAll();var player=new shaka.Player();shakaPlayer=player;await player.attach(video);if(ch.drm)player.configure({drm:{clearKeys:ch.drm}});player.addEventListener('error',function(e){console.error('Shaka playback error',e.detail)});await player.load(url);clearTimeout(loadTimer);hideStatus();var p=video.play();if(p&&p.catch)p.catch(function(){})}catch(e){console.error('DASH playback failed',e);showError()}}
-function play(ch){closePlayer();$('pname').textContent=ch.name;if(isYouTube(ch.url)){var id=youtubeId(ch.url);if(!id){window.open(ch.url,'_blank','noopener');return}showPlayer();var frame=$('frame');frame.classList.remove('hidden');frame.src='https://www.youtube.com/embed/'+encodeURIComponent(id)+'?autoplay=1';hideStatus();return}showPlayer();var video=$('video');video.classList.remove('hidden');showLoading();loadTimer=setTimeout(showError,PLAY_TIMEOUT_MS);video.onplaying=function(){clearTimeout(loadTimer);hideStatus()};video.onerror=function(){showError()};var isDash=false;try{var u=new URL(ch.url);isDash=/\.mpd$/i.test(u.pathname)||/dash/i.test(u.pathname)}catch(e){isDash=/\.mpd($|[?#])/i.test(ch.url)}if(isDash){startDash(ch.url,video,ch);return}if(window.Hls&&Hls.isSupported()){startHlsJs(ch.url,video)}else if(video.canPlayType('application/vnd.apple.mpegurl')){video.src=ch.url}else{showError();return}var p=video.play();if(p&&p.catch)p.catch(function(){})}
-$('signin-form').addEventListener('submit',onSignIn);$('signout').addEventListener('click',signOut);$('search').addEventListener('input',renderChannels);$('pclose').addEventListener('click',closePlayer);$('perr').addEventListener('click',closePlayer);document.addEventListener('keydown',function(e){if(e.key==='Escape')closePlayer()});var storedCode=safeGet(CODE_KEY);if(storedCode)signIn(storedCode);else showSignin('');
+document.addEventListener('DOMContentLoaded', function () {
+  'use strict';
+
+  var DEVICE_KEY = 'abah2jer_device';
+  var CODE_KEY = 'abah2jer_code';
+  var PLAY_TIMEOUT_MS = 30000;
+  var SHAKA_SRC = 'https://cdn.jsdelivr.net/npm/shaka-player@5/dist/shaka-player.compiled.js';
+
+  var channels = [];
+  var collapsed = new Set();
+  var hls = null;
+  var shakaPlayer = null;
+  var shakaLoading = null;
+  var playToken = 0;
+  var loadTimer = null;
+  var memDevice = null;
+
+  var $ = function (id) { return document.getElementById(id); };
+  var el = function (tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  };
+  var safeGet = function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  var safeSet = function (k, v) { try { localStorage.setItem(k, v); } catch (e) { /* storage unavailable */ } };
+  var safeDel = function (k) { try { localStorage.removeItem(k); } catch (e) { /* storage unavailable */ } };
+
+  function uuid() {
+    // crypto.randomUUID only exists in secure contexts, so fall back for plain-http LAN hosts
+    try { if (window.crypto && crypto.randomUUID) return crypto.randomUUID(); } catch (e) { /* fall through */ }
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+      var r = Math.random() * 16 | 0;
+      return (c === 'x' ? r : (r & 3 | 8)).toString(16);
+    });
+  }
+
+  function getDevice() {
+    var d = safeGet(DEVICE_KEY) || memDevice;
+    if (!d) {
+      d = uuid();
+      memDevice = d;
+      safeSet(DEVICE_KEY, d);
+    }
+    return d;
+  }
+
+  function failure(message, status) {
+    var e = new Error(message);
+    e.status = status;
+    return e;
+  }
+
+  function resolveUrl(s) {
+    try { return s ? new URL(s, location.href).href : ''; } catch (e) { return s || ''; }
+  }
+
+  // ---- M3U parsing ----
+  function splitExtinf(line) {
+    // "#EXTINF:" is 8 chars; the title follows the first comma outside quotes
+    var inQ = false;
+    for (var i = 8; i < line.length; i++) {
+      var c = line.charAt(i);
+      if (c === '"') inQ = !inQ;
+      else if (c === ',' && !inQ) return [line.slice(0, i), line.slice(i + 1)];
+    }
+    return [line, ''];
+  }
+
+  function attr(s, key) {
+    var m = s.match(new RegExp('\\b' + key + '="([^"]*)"', 'i'));
+    return m ? m[1].trim() : '';
+  }
+
+  function parseM3U(text) {
+    var out = [];
+    var pending = null;
+    var props = {};   // #KODIPROP lines may come before or after #EXTINF; both belong to the channel
+    var needsHeaders = false;
+    var lines = String(text).replace(/^﻿/, '').split(/\r?\n/);
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim();
+      if (!line) continue;
+      if (line.indexOf('#EXTINF') === 0) {
+        var parts = splitExtinf(line);
+        pending = {
+          name: parts[1].trim() || 'Unnamed channel',
+          group: attr(parts[0], 'group-title'),
+          logo: resolveUrl(attr(parts[0], 'tvg-logo')),
+          url: ''
+        };
+      } else if (line.indexOf('#EXTGRP:') === 0) {
+        if (pending && !pending.group) pending.group = line.slice(8).trim();
+      } else if (line.toUpperCase().indexOf('#KODIPROP:') === 0) {
+        var kv = line.slice(10);
+        var eq = kv.indexOf('=');
+        if (eq > 0) props[kv.slice(0, eq).trim().toLowerCase().replace(/^.*\./, '')] = kv.slice(eq + 1).trim();
+      } else if (/^#(EXTVLCOPT:http-|EXTHTTP:)/i.test(line)) {
+        needsHeaders = true; // a browser can't send these, so the channel plays through the Worker
+      } else if (line.charAt(0) === '#') {
+        continue;
+      } else if (pending) {
+        pending.url = resolveUrl(line);
+        pending.group = pending.group || 'Channels';
+        pending.manifestType = (props.manifest_type || '').toLowerCase();
+        pending.licenseType = (props.license_type || '').toLowerCase();
+        pending.licenseKey = props.license_key || '';
+        pending.needsHeaders = needsHeaders;
+        out.push(pending);
+        pending = null;
+        props = {};
+        needsHeaders = false;
+      }
+    }
+    return out;
+  }
+
+  // ---- Playlist loading ----
+  // The Worker serves big playlists in parts; part 0's #EXTM3U line says how many.
+  async function loadPlaylist(code) {
+    var first = await loadPart(code, 0);
+    var list = first.list;
+    var n = Math.min(400, first.parts);
+    for (var i = 1; i < n; i++) list = list.concat((await loadPart(code, i)).list);
+    if (!list.length) throw failure('This playlist has no channels.', 200);
+    return list;
+  }
+
+  async function loadPart(code, part) {
+    var url = location.origin + '/playlist?code=' + encodeURIComponent(code) +
+              '&device=' + encodeURIComponent(getDevice()) + '&part=' + part;
+    var res;
+    try {
+      res = await fetch(url, { cache: 'no-store' });
+    } catch (e) {
+      throw failure('Could not reach the server. Check your connection and try again.', 0);
+    }
+    if (!res.ok) {
+      var body = '';
+      try { body = (await res.text()).trim().slice(0, 200); } catch (e) { /* ignore */ }
+      if (res.status === 403) throw failure(body || 'Invalid or expired code', 403);
+      throw failure(body || ('Server error (' + res.status + '). Please try again.'), res.status);
+    }
+    var text = await res.text();
+    var m = /^#EXTM3U[^\n]*x-abah2jer-parts="(\d{1,4})"/.exec(text);
+    return { list: parseM3U(text), parts: m ? Math.max(1, +m[1]) : 1 };
+  }
+
+  // ---- Screens ----
+  function setBusy(busy) {
+    $('signin-btn').disabled = busy;
+    $('signin-btn').textContent = busy ? 'Signing in…' : 'Sign in';
+    $('code-input').disabled = busy;
+  }
+
+  function showSignin(msg) {
+    $('app').classList.add('hidden');
+    $('signin').classList.remove('hidden');
+    $('signin-msg').textContent = msg || '';
+    setBusy(false);
+  }
+
+  function showApp() {
+    $('signin').classList.add('hidden');
+    $('app').classList.remove('hidden');
+  }
+
+  async function signIn(code) {
+    safeSet(CODE_KEY, code);
+    $('signin-msg').textContent = '';
+    setBusy(true);
+    try {
+      channels = await loadPlaylist(code);
+      showApp();
+      renderChannels();
+    } catch (err) {
+      if (err && err.status === 403) safeDel(CODE_KEY);
+      showSignin((err && err.message) || 'Something went wrong. Please try again.');
+    }
+  }
+
+  function onSignIn(e) {
+    e.preventDefault();
+    var code = $('code-input').value.trim();
+    if (!code) {
+      $('signin-msg').textContent = 'Please enter your access code.';
+      return;
+    }
+    signIn(code);
+  }
+
+  function signOut() {
+    closePlayer();
+    safeDel(CODE_KEY);
+    channels = [];
+    $('search').value = '';
+    $('list').textContent = '';
+    $('code-input').value = '';
+    showSignin('Signed out.');
+  }
+
+  // ---- Channel list ----
+  function renderChannels() {
+    var q = $('search').value.trim().toLowerCase();
+    var list = $('list');
+    list.textContent = '';
+    if (!channels.length) {
+      list.appendChild(el('p', 'empty', 'No channels in this playlist.'));
+      return;
+    }
+    var groups = new Map();
+    channels.forEach(function (ch) {
+      if (q && ch.name.toLowerCase().indexOf(q) === -1) return;
+      if (!groups.has(ch.group)) groups.set(ch.group, []);
+      groups.get(ch.group).push(ch);
+    });
+    if (!groups.size) {
+      list.appendChild(el('p', 'empty', 'No channels match your search.'));
+      return;
+    }
+    groups.forEach(function (items, group) {
+      var det = el('details', 'group');
+      det.open = !!q || !collapsed.has(group);
+      det.addEventListener('toggle', function () {
+        if (q) return; // while searching every group is forced open; keep the saved state
+        if (det.open) collapsed.delete(group); else collapsed.add(group);
+      });
+      var sum = el('summary');
+      sum.appendChild(el('span', 'gname', group));
+      sum.appendChild(el('span', 'gcount', String(items.length)));
+      det.appendChild(sum);
+      items.forEach(function (ch) { det.appendChild(channelRow(ch)); });
+      list.appendChild(det);
+    });
+  }
+
+  function channelRow(ch) {
+    var btn = el('button', 'channel');
+    btn.type = 'button';
+    var logo = el('div', 'logo', (ch.name.charAt(0) || '?').toUpperCase());
+    if (ch.logo) {
+      var img = document.createElement('img');
+      img.alt = '';
+      img.loading = 'lazy';
+      img.referrerPolicy = 'no-referrer';
+      img.onerror = function () { img.style.display = 'none'; };
+      img.src = ch.logo;
+      logo.appendChild(img);
+    }
+    btn.appendChild(logo);
+    btn.appendChild(el('span', 'cname', ch.name));
+    btn.addEventListener('click', function () {
+      try { play(ch); } catch (e) { showError(); }
+    });
+    return btn;
+  }
+
+  // ---- Playback ----
+  function isYouTube(url) {
+    try { return /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/i.test(new URL(url).hostname); }
+    catch (e) { return false; }
+  }
+
+  function youtubeId(url) {
+    try {
+      var u = new URL(url);
+      var host = u.hostname.toLowerCase();
+      var id = '';
+      if (host.slice(-8) === 'youtu.be') id = u.pathname.split('/')[1] || '';
+      else if (u.pathname === '/watch') id = u.searchParams.get('v') || '';
+      else {
+        var m = u.pathname.match(/^\/(?:embed|live|shorts|v)\/([^/?#]+)/);
+        if (m) id = m[1];
+      }
+      return /^[\w-]{6,}$/.test(id) ? id : '';
+    } catch (e) { return ''; }
+  }
+
+  function showPlayer() { $('player').classList.remove('hidden'); }
+
+  function showLoading() {
+    $('pmsg').textContent = 'Loading…';
+    $('pspin').classList.remove('hidden');
+    $('perr').classList.add('hidden');
+    $('pstatus').classList.remove('hidden', 'err');
+  }
+
+  function hideStatus() { $('pstatus').classList.add('hidden'); }
+
+  function showError() {
+    clearTimeout(loadTimer);
+    destroyHls();
+    try { $('video').pause(); } catch (e) { /* ignore */ }
+    showPlayer();
+    $('pmsg').textContent = "This channel won't play";
+    $('pspin').classList.add('hidden');
+    $('perr').classList.remove('hidden');
+    $('pstatus').classList.remove('hidden');
+    $('pstatus').classList.add('err');
+  }
+
+  function destroyHls() {
+    if (hls) {
+      try { hls.destroy(); } catch (e) { /* ignore */ }
+      hls = null;
+    }
+    if (shakaPlayer) {
+      var p = shakaPlayer;
+      shakaPlayer = null;
+      try { p.destroy(); } catch (e) { /* ignore */ }
+    }
+  }
+
+  function closePlayer() {
+    playToken++;
+    clearTimeout(loadTimer);
+    var video = $('video');
+    video.onplaying = null;   // detach handlers first so teardown does not raise errors
+    video.onerror = null;
+    destroyHls();
+    try { video.pause(); } catch (e) { /* ignore */ }
+    video.removeAttribute('src');
+    try { video.load(); } catch (e) { /* ignore */ }
+    video.classList.add('hidden');
+    var frame = $('frame');
+    frame.src = 'about:blank';
+    frame.classList.add('hidden');
+    hideStatus();
+    $('player').classList.add('hidden');
+  }
+
+  // ---- DASH (Shaka Player, loaded only when a DASH channel is opened) ----
+  function isDash(ch) {
+    if (ch.manifestType === 'mpd' || ch.manifestType === 'dash') return true;
+    if (ch.manifestType === 'hls') return false;
+    try { return /\.mpd$/i.test(new URL(ch.url).pathname); } catch (e) { return /\.mpd(\?|$)/i.test(ch.url); }
+  }
+
+  function loadShaka() {
+    if (window.shaka) return Promise.resolve();
+    if (!shakaLoading) {
+      shakaLoading = new Promise(function (resolve, reject) {
+        var s = document.createElement('script');
+        s.src = SHAKA_SRC;
+        s.onload = function () { window.shaka ? resolve() : reject(new Error('shaka missing')); };
+        s.onerror = function () { shakaLoading = null; reject(new Error('shaka load failed')); };
+        document.head.appendChild(s);
+      });
+    }
+    return shakaLoading;
+  }
+
+  function b64ToHex(s) {
+    try {
+      var bin = atob(String(s).replace(/-/g, '+').replace(/_/g, '/').replace(/\s/g, '') +
+                '==='.slice((String(s).length + 3) % 4));
+      var hex = '';
+      for (var i = 0; i < bin.length; i++) hex += ('0' + bin.charCodeAt(i).toString(16)).slice(-2);
+      return hex;
+    } catch (e) { return ''; }
+  }
+
+  function toHex(s) {
+    var v = String(s || '').trim().replace(/^0x/i, '').replace(/-/g, '');
+    if (/^[0-9a-f]{32}$/i.test(v)) return v.toLowerCase();
+    var h = b64ToHex(s);
+    return h.length === 32 ? h : '';
+  }
+
+  // ClearKey as Shaka config: kid:key (hex or base64), {"kid":"key"}, {"keys":[{kid,k}]}, or a licence URL.
+  function clearKeyConfig(ch) {
+    var v = String(ch.licenseKey || '').trim();
+    if (!v) return null;
+    if (ch.licenseType && ch.licenseType.indexOf('clearkey') === -1 && v.charAt(0) !== '{') {
+      return null; // Widevine / PlayReady: not supported in this page
+    }
+    if (/^https?:\/\//i.test(v)) return { servers: { 'org.w3.clearkey': v } };
+    var pairs = [];
+    if (v.charAt(0) === '{') {
+      try {
+        var j = JSON.parse(v);
+        if (Array.isArray(j.keys)) j.keys.forEach(function (x) { if (x) pairs.push([x.kid, x.k]); });
+        else Object.keys(j).forEach(function (k) { pairs.push([k, j[k]]); });
+      } catch (e) { return null; }
+    } else {
+      v.split(',').forEach(function (part) {
+        var c = part.indexOf(':');
+        if (c > 0) pairs.push([part.slice(0, c), part.slice(c + 1)]);
+      });
+    }
+    var keys = {};
+    var n = 0;
+    pairs.forEach(function (p) {
+      var kid = toHex(p[0]), key = toHex(p[1]);
+      if (kid && key) { keys[kid] = key; n++; }
+    });
+    return n ? { clearKeys: keys } : null;
+  }
+
+  async function startShaka(ch, url, video, token, fail) {
+    await loadShaka();
+    if (token !== playToken) return;
+    shaka.polyfill.installAll();
+    if (!shaka.Player.isBrowserSupported()) { showError(); return; }
+    var p = new shaka.Player();
+    shakaPlayer = p;
+    p.addEventListener('error', function (evt) {
+      if (shakaPlayer !== p) return;
+      if (!evt || !evt.detail || evt.detail.severity === shaka.util.Error.Severity.CRITICAL) fail();
+    });
+    var drm = clearKeyConfig(ch);
+    if (drm) p.configure({ drm: drm });
+    await p.attach(video);
+    if (token !== playToken) return;
+    await p.load(url);
+  }
+
+  // A new <video> per attempt, so nothing (MediaKeys, MSE, error state) carries over.
+  function freshVideo() {
+    var old = $('video');
+    var v = old.cloneNode(false);
+    old.parentNode.replaceChild(v, old);
+    return v;
+  }
+
+  function startHlsJs(url, video, fail, canStepUp) {
+    var h = new Hls();
+    hls = h;
+    var retries = 0;
+    h.on(Hls.Events.ERROR, function (_evt, data) {
+      if (hls !== h || !data) return;
+      // a segment or key the browser can't load (CORS, 403): hls.js would keep retrying it,
+      // so move to the next way of playing straight away
+      if (canStepUp && data.type === Hls.ErrorTypes.NETWORK_ERROR &&
+          /^(fragLoad|keyLoad)/i.test(String(data.details))) { fail(); return; }
+      if (!data.fatal) return;
+      if (data.type === Hls.ErrorTypes.NETWORK_ERROR && retries++ < 3) h.startLoad();
+      else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && retries++ < 3) h.recoverMediaError();
+      else fail();
+    });
+    h.loadSource(url);
+    h.attachMedia(video);
+  }
+
+  // /play links from this Worker; with web=1 the Worker relays the stream itself, adding the
+  // headers the playlist asks for. That costs Worker requests, so it's only used when needed.
+  function isWorkerLink(url) {
+    try {
+      var u = new URL(url);
+      return u.origin === location.origin && u.pathname.indexOf('/play/') === 0;
+    } catch (e) { return false; }
+  }
+
+  // 0: straight from the origin; 1: Worker relays the manifest only, segments from the origin;
+  // 2: Worker relays everything (most Worker requests, so last)
+  function linkFor(url, level) {
+    if (!level) return url;
+    var u = new URL(url);
+    u.searchParams.set('web', '1');
+    if (level === 1) u.searchParams.set('seg', 'direct');
+    return u.href;
+  }
+
+  function play(ch, level) {
+    closePlayer();
+    $('pname').textContent = ch.name;
+
+    if (isYouTube(ch.url)) {
+      var id = youtubeId(ch.url);
+      if (!id) {
+        window.open(ch.url, '_blank', 'noopener');
+        return;
+      }
+      showPlayer();
+      var frame = $('frame');
+      frame.classList.remove('hidden');
+      frame.src = 'https://www.youtube.com/embed/' + encodeURIComponent(id) + '?autoplay=1';
+      hideStatus();
+      return;
+    }
+
+    var canRelay = isWorkerLink(ch.url);
+    // start where this channel last played; otherwise straight from the origin, or the
+    // manifest-only relay when it needs headers a browser can't send. Step up on failure.
+    if (level === undefined) level = ch.level != null ? ch.level : (ch.needsHeaders ? 1 : 0);
+    if (!canRelay) level = 0;
+    var url = linkFor(ch.url, level);
+
+    showPlayer();
+    var video = freshVideo();
+    video.classList.remove('hidden');
+    showLoading();
+    var token = ++playToken;
+    var fail = function () {
+      if (token !== playToken) return;
+      if (canRelay && level < 2) { ch.level = null; play(ch, level + 1); }
+      else { ch.level = null; showError(); }
+    };
+    loadTimer = setTimeout(fail, PLAY_TIMEOUT_MS);
+    video.onplaying = function () { clearTimeout(loadTimer); hideStatus(); ch.level = level; };
+    video.onerror = fail;
+
+    if (isDash(ch)) {
+      // DASH (.mpd), with ClearKey when the playlist gives keys; neither hls.js nor native HLS reads it
+      startShaka(ch, url, video, token, fail).then(function () {
+        if (token !== playToken) return;
+        var sp = video.play();
+        if (sp && sp.catch) sp.catch(function () { /* autoplay blocked */ });
+      }).catch(function (e) {
+        if (token !== playToken) return;
+        try { console.warn('DASH playback failed', ['(direct)', '(manifest via Worker)', '(via Worker)'][level], e && (e.code || e.message)); } catch (x) { /* ignore */ }
+        fail();
+      });
+      return;
+    }
+    if (window.Hls && Hls.isSupported()) {
+      startHlsJs(url, video, fail, canRelay && level < 2);       // hls.js first: Chrome's newer native HLS says "maybe" but is partial
+    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.src = url;                    // native HLS (Safari / iOS without MSE)
+    } else {
+      showError();
+      return;
+    }
+    var p = video.play();
+    if (p && p.catch) p.catch(function () { /* autoplay blocked: controls stay available */ });
+  }
+
+  // ---- Init ----
+  $('signin-form').addEventListener('submit', onSignIn);
+  $('signout').addEventListener('click', signOut);
+  $('search').addEventListener('input', renderChannels);
+  $('pclose').addEventListener('click', closePlayer);
+  $('perr').addEventListener('click', closePlayer);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closePlayer(); });
+
+  var storedCode = safeGet(CODE_KEY);
+  if (storedCode) signIn(storedCode);
+  else showSignin('');
 });
 </script>
 <script>
-(function(){function post(payload){try{var b=JSON.stringify(payload);if(navigator.sendBeacon)navigator.sendBeacon('/log',new Blob([b],{type:'application/json'}));else fetch('/log',{method:'POST',headers:{'Content-Type':'application/json'},body:b,keepalive:true})}catch(e){}}function ctx(){try{return{src:'web',device:localStorage.getItem('abah2jer_device')||'',code:''}}catch(e){return{src:'web'}}}function report(ev,extra){post(Object.assign({event:ev},ctx(),extra||{}))}window.__report=report;window.addEventListener('error',function(e){report('js_error',{msg:(e&&e.message)||'error',at:((e&&e.filename)||'')+':'+((e&&e.lineno)||'')})});window.addEventListener('unhandledrejection',function(e){report('js_reject',{msg:String((e&&e.reason&&e.reason.message)||(e&&e.reason)||'reject')})});var _e=console.error.bind(console);console.error=function(){try{report('console',{msg:Array.prototype.map.call(arguments,String).join(' ').slice(0,300)})}catch(_){}_e.apply(null,arguments)};report('open',{})})();
+(function(){
+  function post(payload){
+    try{
+      var b=JSON.stringify(payload);
+      if(navigator.sendBeacon){navigator.sendBeacon('/log',new Blob([b],{type:'application/json'}));}
+      else{fetch('/log',{method:'POST',headers:{'Content-Type':'application/json'},body:b,keepalive:true});}
+    }catch(e){}
+  }
+  function ctx(){try{return{src:'web',device:localStorage.getItem('abah2jer_device')||'',code:localStorage.getItem('abah2jer_code')||''};}catch(e){return{src:'web'};}}
+  function report(ev,extra){post(Object.assign({event:ev},ctx(),extra||{}));}
+  window.__report=report;
+  window.addEventListener('error',function(e){report('js_error',{msg:(e&&e.message)||'error',at:((e&&e.filename)||'')+':'+((e&&e.lineno)||'')});});
+  window.addEventListener('unhandledrejection',function(e){report('js_reject',{msg:String((e&&e.reason&&e.reason.message)||(e&&e.reason)||'reject')});});
+  var _e=console.error.bind(console);
+  console.error=function(){try{report('console',{msg:Array.prototype.map.call(arguments,String).join(' ').slice(0,300)});}catch(_){}_e.apply(null,arguments);};
+  report('open',{});
+})();
 </script>
 </body>
 </html>

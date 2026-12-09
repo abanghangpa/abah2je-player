@@ -1,19 +1,114 @@
 # abah2jer gatekeeper Worker — registered users only, 1 device per code
 
-Gives each registered user their own playlist, bound to their one device, with the real stream address hidden and links signed.
+Gives each registered user their own playlist, bound to their one device, with the real stream address
+hidden and links signed. Without a valid code, the app shows nothing.
 
-## DASH and HLS browser playback
+```
+app ─GET /playlist?code=CODE&device=DEV─▶ Worker ─reads users.json + catalog.json─▶ PRIVATE repo
+                                            │ binds CODE→first DEVICE (Cloudflare KV); refuses other devices
+app ─GET /play/<id>.m3u8?code&device────▶ Worker ─302──▶ real stream (direct, or signed Cloudflare Stream)
+```
 
-The bundled web player supports both formats:
+- **Register a user:** add a line to `users.json`. **Cut them off:** `"active": false` or delete the line.
+- **1 device per code:** the first phone to use a code claims it; any other phone with that code is refused.
+- **Move a user to a new phone:** `GET /reset?code=THEIR-CODE&admin=YOUR_ADMIN_KEY` clears the binding.
+- **Per-user lists:** `"lists": ["*"]` = everything; or list group ids from `catalog.json`.
 
-- DASH (`.mpd`) is played by Shaka Player with ClearKey DRM support.
-- HLS (`.m3u8`) prefers hls.js and falls back to native browser HLS (Safari/iOS).
-- `#KODIPROP:inputstream.adaptive.license_key` and `license_type=...clearkey` are parsed by the browser. Hex and unpadded Base64URL key material are converted to Shaka's unpadded Base64URL `clearKeys` format.
+## One-time setup
 
-The web player must be served over HTTPS or localhost for browser EME/ClearKey playback. Upstream CORS and origin restrictions remain controlled by the CDN. A worker `302` CORS header does not grant CORS access to responses from the upstream host.
+1. **Make a PRIVATE repo** (e.g. `abah2je-private`) and put `users.json` and `catalog.json` in it
+   (copy `users.example.json` / `catalog.example.json`). This repo is read only by the Worker.
+2. Edit `wrangler.toml`: set `GH_OWNER`, `GH_REPO`, `GH_BRANCH` to that private repo.
+3. Create the device-binding store and paste its id into `wrangler.toml` (`kv_namespaces` → `id`):
+   ```
+   cd worker
+   npx wrangler kv namespace create BINDINGS
+   ```
+4. Add the secrets:
+   ```
+   npx wrangler secret put GH_TOKEN      # GitHub read token for the private repo
+   npx wrangler secret put ADMIN_KEY     # a password you pick, for /reset
+   npx wrangler secret put PROXY_SECRET  # long random string, seals web-relay links
+   # npx wrangler secret put STREAM_KEY_JWK   # only for Cloudflare Stream "uid" lessons
+   ```
+5. Deploy: `npx wrangler deploy` (or use the GitHub Action: Actions → Deploy Worker → Run workflow,
+   after adding `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `GH_TOKEN`, `ADMIN_KEY` as repo secrets).
+
+## Point the app at it
+
+In `app/src/main/java/com/zaa/player/Managed.java` set:
+
+```java
+public static final String WORKER_BASE = "https://abah2je.<your-subdomain>.workers.dev";
+```
+
+Rebuild the APK. Now **Settings → abah2jer → Sign in** asks for a code; once signed in, the locked
+**abah2jer** playlist loads that user's lists. Signing out removes it until a code is entered again.
+
+While `WORKER_BASE` is empty, the app ignores all this and uses the free-to-air test repo (`REPO_URL`),
+so nothing breaks before you deploy.
+
+## DASH, ClearKey and headers
+
+Each channel's link in the playlist is a short `302` redirect, and its extension matches the real
+stream: `/play/<id>.mpd` for DASH, `.m3u8` for HLS, `.ts` / `.mp4`, or no extension when it can't
+tell. The player then fetches the manifest and every segment straight from the origin and decrypts
+ClearKey itself: for the Android app, no video passes through the Worker.
+
+### Web player relay
+
+A web page can't send a User-Agent, Referer or Cookie, and can only read origins that allow it
+(CORS). The web player (`/`) tries three ways, stepping up only when the one before fails, and
+remembers per channel which one worked:
+
+1. **Direct**: straight from the origin (no Worker requests). Skipped when the channel carries
+   headers.
+2. **Manifest relay** (`/play/<id>…&web=1&seg=direct`): the Worker fetches only the manifest (with
+   the channel's headers) and rewrites it so segments still load straight from the origin. One
+   Worker request per manifest load or live refresh. Works when only the manifest needs headers or
+   blocks CORS, which is common.
+3. **Full relay** (`/play/<id>…&web=1`): manifests and every segment go through the Worker.
+
+For 2 and 3 the Worker `302`s to `/w/<token>/<origin path>`, fetches from the origin itself with the
+channel's headers and streams segments through untouched (ClearKey is still decrypted in the
+browser).
+
+- `<token>` is AES-GCM sealed (origin + headers + expiry, 6 h like play links), so the origin stays
+  hidden and nobody can point the relay at another site. Set `PROXY_SECRET` to a long random string;
+  without it the key comes from `ADMIN_KEY` (changing either ends open relay links).
+- In a full relay every segment is a Worker request: a channel with 2-second segments is roughly
+  3,600 requests per viewer-hour. The free plan allows 100,000 requests a day; Workers Paid
+  ($5/month) includes 10 million a month, then $0.30 per million, with no bandwidth charge. The
+  `play` log line's `via` (`relay-manifest` / `relay`) shows which channels use which. The app
+  never uses the relay.
+
+Everything the player needs is copied from the source playlists into the user's playlist:
+`#KODIPROP` lines (manifest type, ClearKey licence keys, stream headers), `#EXTVLCOPT`
+`http-user-agent` / `http-referrer` / `http-origin` / `http-cookie`, `#EXTHTTP`, and
+`|User-Agent=…&Referer=…&Origin=…` on the link. A ClearKey key written as JSON becomes `kid:key`
+(hex) when it holds one key; several keys stay JSON (abah2jer reads both).
+
+In `catalog.json` a channel can carry the same extras:
+
+```json
+{ "name": "Lesson 1", "url": "https://origin.example/lesson1/manifest.mpd",
+  "userAgent": "…", "referrer": "https://…/", "origin": "https://…",
+  "headers": { "Cookie": "…" },
+  "licenseKey": "<kid hex>:<key hex>",
+  "kodiprop": ["inputstream.adaptive.manifest_type=dash"] }
+```
 
 ## Playlist parts
 
 `/playlist` merges `catalog.json` with every `.m3u`/`.m3u8` in X001. Building one reply from a very large list runs past Cloudflare's CPU limit, and Cloudflare then answers HTTP 503. So the playlist is served in parts of about 256 KB of source lists each (`/playlist?code=…&device=…&part=N`). A list bigger than that is cut into several parts at channel boundaries, read with HTTP Range requests. Part 0's first line, `#EXTM3U x-abah2jer-parts="COUNT"`, says how many parts there are. The app and the web player fetch them all and merge them. Each `/play` link names its part, so playing a channel reads only that part.
 
 Apps from before parts don't send `part`. They get everything in one reply while X001 stays under 800 KB, and only part 0 beyond that.
+
+## Notes
+
+- A code works on one device. Casual sharing fails (the second phone is refused). A rooted phone can
+  still spoof the device id or capture a playing stream — but links are short-lived, so this stops
+  everyday sharing.
+- Codes, the catalogue and the real stream addresses never sit in a public place or on the phone.
+- **Bunny Stream instead of Cloudflare:** swap `signStreamUrl` in `src/worker.js` (Bunny signs with a
+  token hash) and set Bunny env vars.

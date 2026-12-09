@@ -10,6 +10,8 @@ name: Deploy Worker
 #   ADMIN_KEY                (required) any long random string; the same value goes in the app
 #   GH_TOKEN               (only if the X001 catalogue repo is PRIVATE) a GitHub read token
 #   STREAM_KEY_JWK         (only for your own Cloudflare Stream lessons) the signing key JWK
+#   PROXY_SECRET           (optional) long random string that seals web-player relay links;
+#                          ADMIN_KEY is used when it's not set
 
 # Manual only: run it from Actions -> Deploy Worker -> Run workflow, once you've added the
 # Cloudflare secrets below. It does not run on its own, so it never fails before you're ready.
@@ -31,6 +33,8 @@ jobs:
           secrets: |
             ADMIN_KEY
             GH_TOKEN
+            PROXY_SECRET
         env:
           ADMIN_KEY: ${{ secrets.ADMIN_KEY }}
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          PROXY_SECRET: ${{ secrets.PROXY_SECRET }}
