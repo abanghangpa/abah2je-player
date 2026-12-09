@@ -91,6 +91,8 @@ public class PlayerActivity extends Activity {
     private static synchronized okhttp3.OkHttpClient httpClient() {
         if (httpClient == null) {
             httpClient = new okhttp3.OkHttpClient.Builder()
+                    .dns(SafeDns.INSTANCE) // gets past Wi-Fi/ISP DNS blocking (e.g. of *.workers.dev)
+                    .addInterceptor(SafeDns.RETRY)
                     .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
                     .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
                     .followRedirects(true)

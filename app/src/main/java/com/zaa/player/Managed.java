@@ -35,6 +35,15 @@ public final class Managed {
      */
     public static final String WORKER_BASE = "https://abah2je.jimi72797.workers.dev";
 
+    /**
+     * Other addresses of the same Worker, tried in order when {@link #WORKER_BASE} can't be reached
+     * (some Wi-Fi networks block every *.workers.dev address). E.g. a custom domain added to the
+     * Worker in Cloudflare (Workers &amp; Pages → abah2je → Settings → Domains &amp; Routes), such as
+     * "https://tv.example.com". The Worker builds its /play links from the address it was reached on,
+     * so channels then play through the mirror too.
+     */
+    public static final String[] WORKER_MIRRORS = {};
+
     /** TEST: every .m3u in this public repo becomes a list (no sign-in). Used only when WORKER_BASE is empty. */
     public static final String REPO_URL = "https://github.com/abanghangpa/X001";
 
@@ -104,6 +113,19 @@ public final class Managed {
     public static void signOut(Context c) {
         auth(c).edit().remove(KEY_CODE).apply();
         Store.deleteSource(c, ID);
+    }
+
+    /**
+     * {@code url} moved to the n-th mirror (0 is {@link #WORKER_BASE} itself), or null when there's no
+     * such mirror or {@code url} isn't on the Worker.
+     */
+    static String onMirror(String url, int n) {
+        String base = WORKER_BASE.trim();
+        if (n == 0) return url;
+        if (base.isEmpty() || url == null || !url.startsWith(base) || n > WORKER_MIRRORS.length) return null;
+        String mirror = WORKER_MIRRORS[n - 1].trim();
+        while (mirror.endsWith("/")) mirror = mirror.substring(0, mirror.length() - 1);
+        return mirror.isEmpty() ? null : mirror + url.substring(base.length());
     }
 
     private static String playlistUrl(Context c) {

@@ -163,10 +163,23 @@ public final class ChannelLoader {
     static List<Channel> loadManagedParts(Context ctx, Source s, Listener listener) throws IOException {
         List<Channel> all = new ArrayList<>();
         int count = 1;
+        int mirror = 0;
         for (int i = 0; i < count; i++) {
-            String text;
-            try (InputStream in = playlistStream(Http.open(ctx, withPart(s.url, i), s.userAgent))) {
-                text = new String(Http.readAll(in), StandardCharsets.UTF_8);
+            String text = null;
+            IOException first = null;
+            // the Worker's own address first, then its mirrors when the network can't reach it
+            for (int m = mirror; text == null; m++) {
+                String url = Managed.onMirror(withPart(s.url, i), m);
+                if (url == null) throw first;
+                try (InputStream in = playlistStream(Http.open(ctx, url, s.userAgent))) {
+                    text = new String(Http.readAll(in), StandardCharsets.UTF_8);
+                    if (m != mirror) AppLog.w("managed", "Worker unreachable (" + first + "); using mirror " + m);
+                    mirror = m;
+                } catch (Http.HttpError e) {
+                    throw e; // the Worker answered: a mirror would say the same
+                } catch (IOException e) {
+                    if (first == null) first = e;
+                }
             }
             if (i == 0) count = Math.min(MAX_MANAGED_PARTS, partCount(text));
             all.addAll(M3uParser.parse(new java.io.StringReader(text)));
