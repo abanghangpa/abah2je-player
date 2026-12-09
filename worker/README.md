@@ -7,11 +7,13 @@ hidden and links signed. Without a valid code, the app shows nothing.
 app ─GET /playlist?code=CODE&device=DEV─▶ Worker ─reads users.json + catalog.json─▶ PRIVATE repo
                                             │ binds CODE→first DEVICE (Cloudflare KV); refuses other devices
 app ─GET /play/<id>.m3u8?code&device────▶ Worker ─302──▶ real stream (direct, or signed Cloudflare Stream)
+app ─GET /update, /apk──────────────────▶ Worker ─reads the latest release─▶ app repo (APP_OWNER/APP_REPO)
 ```
 
 - **Register a user:** add a line to `users.json`. **Cut them off:** `"active": false` or delete the line.
 - **1 device per code:** the first phone to use a code claims it; any other phone with that code is refused.
 - **Move a user to a new phone:** `GET /reset?code=THEIR-CODE&admin=YOUR_ADMIN_KEY` clears the binding.
+- **App updates:** `/update` gives the latest version as JSON and `/apk` streams its APK, so the app never contacts GitHub. Set the `APP_GH_TOKEN` secret (read access to the app repo) once that repo is private.
 - **Per-user lists:** `"lists": ["*"]` = everything; or list group ids from `catalog.json`.
 
 ## One-time setup

@@ -14,6 +14,11 @@ X001_BRANCH = "main"
 
 GH_CATALOG_PATH = "catalog.json"
 
+# The app's own repo: /update and /apk read its releases here, so the app never talks to GitHub.
+# If this repo is made private, add the APP_GH_TOKEN secret (a read token for it).
+APP_OWNER = "abanghangpa"
+APP_REPO = "abah2je-player"
+
 # For your own lessons on Cloudflare Stream (channels with a "uid"), also set:
 # CF_CUSTOMER_SUBDOMAIN = "customer-xxxxxxxxxxxxxxxx"
 # STREAM_KEY_ID = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
@@ -28,6 +33,8 @@ id = "94f32085e8a44d238b9141052a4a5d1a"
 #   npx wrangler secret put GH_TOKEN         # GitHub read token for the private repo
 #   npx wrangler secret put ADMIN_KEY        # a password you choose, to call /reset
 #   npx wrangler secret put STREAM_KEY_JWK   # only for Cloudflare Stream "uid" channels
+#   npx wrangler secret put APP_GH_TOKEN     # optional: read token for the app repo's releases
+#                                            # (needed once it's private; GH_TOKEN is tried otherwise)
 
 # Serve the web player (player.html) as a text module
 [[rules]]

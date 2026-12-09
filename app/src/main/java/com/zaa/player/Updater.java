@@ -11,13 +11,8 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.widget.Toast;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.File;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -25,14 +20,16 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Updates from the app's own GitHub releases (public repo, no login). Checks at most once a day
- * on start, or when asked in Settings, and tells the viewer when there's a newer version. The app
- * doesn't download or install anything itself: "Download" opens the release page in the browser,
- * and the APK is installed the normal way.
+ * Updates from the Worker ({@link Managed#WORKER_BASE}, then its mirrors): {@code /update} says
+ * what the latest version is and {@code /apk} serves its APK. The Worker reads the releases on the
+ * server, so the app never talks to where they're kept. Checks at most once a day on start, or when
+ * asked in Settings, and tells the viewer when there's a newer version. The app doesn't download or
+ * install anything itself: "Download" opens the APK link in the browser, and it's installed the
+ * normal way.
  */
 public final class Updater {
 
-    static final String RELEASES = "https://api.github.com/repos/abanghangpa/abah2je-player/releases/latest";
+    private static final String UA = "abah2jer-updater";
     private static final long DAY_MS = 24L * 60 * 60 * 1000;
     private static final Pattern BUILD = Pattern.compile("(\\d+)\\.(\\d+)\\.(\\d+)");
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
@@ -42,7 +39,7 @@ public final class Updater {
 
     /** A release newer than this install. */
     static final class Release {
-        String tag, name, notes, apkUrl, pageUrl, sha256;
+        String tag, name, notes, apkUrl, sha256;
         long size;
     }
 
@@ -66,7 +63,7 @@ public final class Updater {
             Release r = null;
             String problem = null;
             try {
-                r = latest(currentVersion(a));
+                r = latest(fetchInfo(a.getApplicationContext()), currentVersion(a));
             } catch (Exception e) {
                 problem = e.getClass().getSimpleName();
                 AppLog.w("update", "check failed: " + problem);
@@ -111,30 +108,43 @@ public final class Updater {
         return 0;
     }
 
-    /** The latest release if it's newer than {@code current} and has an APK, else null. */
-    static Release latest(String current) throws Exception {
-        JSONObject o = new JSONObject(getText(RELEASES));
-        if (o.optBoolean("draft") || o.optBoolean("prerelease")) return null;
-        String tag = o.optString("tag_name", "");
-        if (compare(tag, current) <= 0) return null;
-        JSONArray assets = o.optJSONArray("assets");
-        if (assets == null) return null;
-        for (int i = 0; i < assets.length(); i++) {
-            JSONObject as = assets.getJSONObject(i);
-            String name = as.optString("name", "");
-            if (!name.toLowerCase(Locale.ROOT).endsWith(".apk")) continue;
-            Release r = new Release();
-            r.tag = tag;
-            r.name = o.optString("name", tag);
-            r.notes = cleanNotes(o.optString("body", ""));
-            r.apkUrl = as.optString("browser_download_url");
-            r.pageUrl = o.optString("html_url", "");
-            r.size = as.optLong("size", 0);
-            String digest = as.optString("digest", "");
-            if (digest.startsWith("sha256:")) r.sha256 = digest.substring(7).toLowerCase(Locale.ROOT);
-            return r.apkUrl.startsWith("https://") ? r : null;
+    /** The Worker's {@code /update} reply, trying each of its addresses in turn. */
+    private static String fetchInfo(Context c) throws Exception {
+        String base = Managed.WORKER_BASE.trim();
+        if (base.isEmpty()) throw new Exception("No update server");
+        Exception last = null;
+        for (int n = 0; ; n++) {
+            String url = Managed.onMirror(base + "/update", n);
+            if (url == null) break;
+            try {
+                return Http.getString(c, url, UA);
+            } catch (Exception e) {
+                last = e;
+            }
         }
-        return null;
+        throw last != null ? last : new Exception("No update server");
+    }
+
+    /**
+     * The release in a {@code /update} reply if it's newer than {@code current} and has an APK,
+     * else null. Reply: {"version":"v1.0.60","name":…,"notes":…,"size":…,"sha256":…,"apk":"https://…"}.
+     */
+    static Release latest(String json, String current) throws Exception {
+        JSONObject o = new JSONObject(json);
+        String tag = o.optString("version", "");
+        if (tag.isEmpty() || compare(tag, current) <= 0) return null;
+        String apk = o.optString("apk", "");
+        if (!apk.startsWith("https://")) return null;
+        Release r = new Release();
+        r.tag = tag;
+        r.name = o.optString("name", tag);
+        if (r.name.isEmpty()) r.name = tag;
+        r.notes = cleanNotes(o.optString("notes", ""));
+        r.apkUrl = apk;
+        r.size = o.optLong("size", 0);
+        String sha = o.optString("sha256", "");
+        r.sha256 = sha.isEmpty() ? null : sha.toLowerCase(Locale.ROOT);
+        return r;
     }
 
     private static final Pattern NOTE_ITEM =
@@ -180,9 +190,9 @@ public final class Updater {
         b.show();
     }
 
-    /** Opens the release in the browser; on devices without one (many TV boxes), shows the address. */
+    /** Opens the APK link in the browser; on devices without one (many TV boxes), shows the address. */
     private static void openRelease(final Activity a, final Release r) {
-        final String url = r.pageUrl != null && r.pageUrl.startsWith("https://") ? r.pageUrl : r.apkUrl;
+        final String url = r.apkUrl;
         try {
             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -194,23 +204,6 @@ public final class Updater {
                             + "or on another device:\n\n" + url)
                     .setPositiveButton("OK", null)
                     .show();
-        }
-    }
-
-    private static String getText(String url) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        c.setConnectTimeout(10_000);
-        c.setReadTimeout(15_000);
-        c.setRequestProperty("Accept", "application/vnd.github+json");
-        c.setRequestProperty("User-Agent", "abah2jer-updater");
-        try {
-            int code = c.getResponseCode();
-            if (code / 100 != 2) throw new Exception("GitHub answered " + code);
-            try (InputStream in = c.getInputStream()) {
-                return new String(Http.readAll(in, 2 * 1024 * 1024), "UTF-8");
-            }
-        } finally {
-            c.disconnect();
         }
     }
 }
