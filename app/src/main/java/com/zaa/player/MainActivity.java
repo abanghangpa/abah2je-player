@@ -1717,7 +1717,9 @@ public class MainActivity extends Activity {
     /** The rows you're looking at get checked before everything else, then the rest of the open group. */
     private void prioritiseVisible() {
         if (!sweeping.get() || shown.isEmpty()) return;
-        int first = Math.max(0, channelList.getFirstVisiblePosition());
+        // Right after switching groups the ListView hasn't laid out yet, so its first visible
+        // position can still be the old (bigger) list's scroll spot — keep it inside this list.
+        int first = Math.min(Math.max(0, channelList.getFirstVisiblePosition()), shown.size() - 1);
         int last = Math.min(shown.size(), first + 40);
         sweepPriority.clear();
         for (int i = first; i < last; i++) sweepPriority.add(shown.get(i));
