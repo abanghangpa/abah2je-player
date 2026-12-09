@@ -347,6 +347,25 @@ public final class Store {
         prefs(c).edit().putBoolean("hideDuplicates", on).apply();
     }
 
+    /** Same stream under another token, referer or http(s) counts as one channel. */
+    public static boolean matchStreams(Context c) {
+        return prefs(c).getBoolean("matchStreams", true);
+    }
+
+    public static void setMatchStreams(Context c, boolean on) {
+        prefs(c).edit().putBoolean("matchStreams", on).apply();
+        Dedupe.matchStreams = on;
+    }
+
+    /** When a link fails in the player, try the channel's other links by itself. */
+    public static boolean autoSwitchLinks(Context c) {
+        return prefs(c).getBoolean("autoSwitchLinks", true);
+    }
+
+    public static void setAutoSwitchLinks(Context c, boolean on) {
+        prefs(c).edit().putBoolean("autoSwitchLinks", on).apply();
+    }
+
     /** Channel names that must never be merged with same-named channels. */
     public static Set<String> neverMerge(Context c) {
         return new HashSet<>(prefs(c).getStringSet("neverMerge", new HashSet<>()));

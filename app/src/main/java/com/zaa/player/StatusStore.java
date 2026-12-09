@@ -129,6 +129,12 @@ public final class StatusStore {
         return e != null && e.state == ONLINE && e.urlHash == c.url.hashCode();
     }
 
+    /** Known offline with this exact link. */
+    public synchronized boolean isOffline(Channel c) {
+        Entry e = c.key == null ? null : map.get(c.key);
+        return e != null && e.state == OFFLINE && e.urlHash == c.url.hashCode();
+    }
+
     /** Needs a check: never checked, or checked with a different link. Offline ones are excluded. */
     public synchronized boolean needsSweep(Channel c) {
         if (c.key == null) return false;

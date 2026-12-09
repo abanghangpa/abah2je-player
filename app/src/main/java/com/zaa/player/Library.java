@@ -322,10 +322,6 @@ public final class Library {
     public View filter(String selectedKey, String query, boolean sortAz, boolean hideDuplicates) {
         View v = new View();
         String q = query == null ? "" : query.trim();
-        boolean combined = !q.isEmpty() || KEY_ALL.equals(selectedKey) || KEY_FAV.equals(selectedKey)
-                || KEY_ON.equals(selectedKey)
-                || KEY_RECENT.equals(selectedKey) || KEY_AZ.equals(selectedKey) || selectedKey.startsWith(L_PREFIX)
-                || KEY_QF.equals(selectedKey) || selectedKey.startsWith(Q_PREFIX);
         List<Channel> list;
         boolean alreadyUnique = false;
         if (!q.isEmpty()) {
@@ -339,8 +335,9 @@ public final class Library {
         } else {
             list = baseList(selectedKey);
         }
+        // every section folds copies (same name, or same stream) into one row; Offline keeps each dead copy
         if (hideDuplicates && !alreadyUnique && !KEY_OFF.equals(selectedKey)) {
-            list = Dedupe.collapse(list, combined, offlineSet, v.copies);
+            list = Dedupe.collapse(list, true, offlineSet, v.copies);
         }
         boolean letterView = q.isEmpty() && (KEY_AZ.equals(selectedKey) || selectedKey.startsWith(L_PREFIX));
         if ((sortAz || letterView) && !(q.isEmpty() && KEY_RECENT.equals(selectedKey))) {

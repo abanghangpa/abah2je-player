@@ -1308,7 +1308,7 @@ public class PlayerActivity extends Activity {
                 }
                 StatusStore.get(this).setOffline(list.get(index));
                 AppLog.e("play", list.get(index).name + ": marked offline (internet OK, channel failing)");
-                if (tryAnotherCopy()) return; // same channel from another link/playlist
+                if (Store.autoSwitchLinks(this) && tryAnotherCopy()) return; // same channel, another link
                 showError("Can't play this channel (moved to Offline)\n" + codeName
                         + "\nYour internet is working, so the problem is on the channel's side."
                         + "\n\nPress ▲/▼ or swipe to change channel");
@@ -1725,6 +1725,52 @@ public class PlayerActivity extends Activity {
                 .setTitle(fromMenu ? "Other versions of " + cur.name : cur.name + " " + reason + ". Try another version?")
                 .setItems(labels, (d, which) -> playAlternative(alts.get(which)))
                 .setNegativeButton(fromMenu ? "Close" : "Keep watching", null)
+                .show();
+    }
+
+    /**
+     * The channel's links (Link 1, Link 2, …) to pick from, and whether a failing link switches to the
+     * next one by itself.
+     */
+    private void showLinks() {
+        final Channel cur = list.get(index);
+        final Channel first = originalOf(cur);
+        final List<Channel> links = new ArrayList<>();
+        links.add(first);
+        for (Channel x : Dedupe.copiesOf(first, PlaybackQueue.copiesIndex, PlaybackQueue.allChannels)) {
+            if (!Dedupe.urlKey(x).equals(Dedupe.urlKey(first))) links.add(x);
+        }
+        if (!links.contains(cur)) {
+            boolean listed = false;
+            for (Channel x : links) if (Dedupe.urlKey(x).equals(Dedupe.urlKey(cur))) listed = true;
+            if (!listed) links.add(cur);
+        }
+        StatusStore status = StatusStore.get(this);
+        String[] labels = new String[links.size()];
+        for (int i = 0; i < links.size(); i++) {
+            Channel x = links.get(i);
+            String state = Dedupe.urlKey(x).equals(Dedupe.urlKey(cur)) ? "Playing"
+                    : status.isOffline(x) ? "Offline" : status.isOnline(x) ? "Online" : "";
+            labels[i] = "Link " + (i + 1) + (state.isEmpty() ? "" : "  ·  " + state);
+        }
+        final boolean[] auto = {Store.autoSwitchLinks(this)};
+        new AlertDialog.Builder(this)
+                .setTitle(cur.name + " · " + links.size() + " links")
+                .setItems(labels, (d, which) -> {
+                    Channel pick = links.get(which);
+                    if (Dedupe.urlKey(pick).equals(Dedupe.urlKey(cur))) return;
+                    AppLog.i("play", "link " + (which + 1) + " picked: " + AppLog.safe(pick.url));
+                    if (pick != first) originals.put(pick, first);
+                    else originals.remove(pick);
+                    list.set(index, pick);
+                    playNow(index);
+                })
+                .setPositiveButton(auto[0] ? "Auto-switch: on" : "Auto-switch: off", (d, w) -> {
+                    Store.setAutoSwitchLinks(this, !auto[0]);
+                    Toast.makeText(this, !auto[0] ? "A failing link now switches to the next one"
+                            : "A failing link no longer switches by itself", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Close", null)
                 .show();
     }
 
@@ -3083,7 +3129,9 @@ public class PlayerActivity extends Activity {
         final Channel cur = list.get(index);
         final List<Channel> copies = Dedupe.copiesOf(cur, PlaybackQueue.copiesIndex, PlaybackQueue.allChannels);
         if (!copies.isEmpty()) {
-            labels.add("✂ These \"" + cur.name + "\" copies aren't the same channel");
+            labels.add("🔗 Links for this channel (" + (copies.size() + 1) + ")");
+            actions.add(this::showLinks);
+            labels.add("✂ Show these as separate rows");
             actions.add(() -> {
                 Store.addNeverMerge(this, Dedupe.nameKey(cur));
                 triedLinks.clear();

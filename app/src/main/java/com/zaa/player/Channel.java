@@ -34,12 +34,14 @@ public final class Channel {
     public String drmLicense;
     /** #EXT-X-KEY attributes from the channel list ("METHOD=AES-128,URI=\"…\""), or null. */
     public String hlsKey;
+    /** Same-stream tag from the playlist (x-stream="…", set by abah2jer's own server), or null. */
+    public String streamId;
 
     /** "sourceId|name": identifies the channel for favourites, offline status and quality. Set on load. */
     public String key;
 
     // ----- cached derived details (computing twice is harmless, so no locking) -----
-    private String sortKey, mergeKey, baseName, nameTier;
+    private String sortKey, mergeKey, baseName, nameTier, streamNorm;
     private boolean tierDone;
     private InlineKey inlineKey;
     private boolean inlineKeyDone;
@@ -200,6 +202,13 @@ public final class Channel {
         return s;
     }
 
+    /** "x:<tag>" from the playlist, else the address with tokens etc. left out (see {@link Dedupe#normalizeUrl}). */
+    public String streamNorm() {
+        String s = streamNorm;
+        if (s == null) streamNorm = s = streamId != null ? "x:" + streamId : "u:" + Dedupe.normalizeUrl(Dedupe.urlKey(this));
+        return s;
+    }
+
     /** Name without quality tags, for finding other versions ("TV3 HD" -> "tv3"). */
     public String baseName() {
         String s = baseName;
@@ -233,6 +242,7 @@ public final class Channel {
         sortKey();
         groupSortKey();
         mergeKeyBase();
+        streamNorm();
         baseName();
         nameTier();
     }

@@ -2977,8 +2977,15 @@ public class MainActivity extends Activity {
 
         // CHANNELS
         android.widget.LinearLayout ch = settingsSection("CHANNELS", false);
-        settingsSwitch(ch, "Merge duplicate channels", "One row per channel", Store.hideDuplicates(this), on -> {
+        settingsSwitch(ch, "Merge duplicate channels", "One row per channel in every section, except Offline",
+                Store.hideDuplicates(this), on -> {
             Store.setHideDuplicates(this, on);
+            rebuildGroups();
+        });
+        settingsSwitch(ch, "Match near-identical links",
+                "Same stream with a different token, referer or http/https counts as one",
+                Store.matchStreams(this), on -> {
+            Store.setMatchStreams(this, on);
             rebuildGroups();
         });
         settingsSwitch(ch, "Check channels in the background", null, Store.sweepEnabled(this), on -> {
@@ -3308,8 +3315,9 @@ public class MainActivity extends Activity {
             bindTile(h.tile, c.name);
             List<Channel> copies = view.copies.get(c);
             if (copies != null) {
-                android.text.SpannableString sp = new android.text.SpannableString(c.name + "  ×" + copies.size());
-                sp.setSpan(new android.text.style.ForegroundColorSpan(0xFF9AA4B2), c.name.length(), sp.length(), 0);
+                android.text.SpannableString sp = new android.text.SpannableString(c.name + "  · " + copies.size() + " links");
+                sp.setSpan(new android.text.style.ForegroundColorSpan(getResources().getColor(R.color.accent)),
+                        c.name.length(), sp.length(), 0);
                 h.name.setText(sp);
             } else {
                 h.name.setText(c.name);

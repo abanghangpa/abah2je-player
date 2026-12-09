@@ -507,11 +507,14 @@ async function playlist(url, env) {
       const logo = ch.logo ? ` tvg-logo="${attr(ch.logo)}"` : "";
       const tvgId = ch.tvgId ? ` tvg-id="${attr(ch.tvgId)}"` : "";
       const chno = ch.chno ? ` tvg-chno="${attr(ch.chno)}"` : "";
-      lines.push(`#EXTINF:-1${tvgId}${chno} group-title="${attr(g.name || "")}"${logo},${oneLine(ch.name)}`);
       if (ch.url && isYouTube(ch.url)) {
+        lines.push(`#EXTINF:-1${tvgId}${chno} group-title="${attr(g.name || "")}"${logo},${oneLine(ch.name)}`);
         lines.push(cleanUrl(ch.url));
       } else {
         const info = describe(ch);
+        // same stream under another token/referer/http(s): one x-stream value, so the app shows one row
+        const stream = info.url ? ` x-stream="${(await sha256hex(streamKey(info.url))).slice(0, 16)}"` : "";
+        lines.push(`#EXTINF:-1${tvgId}${chno}${stream} group-title="${attr(g.name || "")}"${logo},${oneLine(ch.name)}`);
         lines.push(...channelTagLines(info));
         const id = await channelId(ch);
         const ext = info.kind ? "." + info.kind : "";
@@ -937,6 +940,26 @@ function slug(s) { return String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").re
 
 // Strip IPTV pipe options like "URL|User-Agent=..." / "URL|Referer=..." that break a plain redirect.
 function cleanUrl(u) { return String(u || "").split("|")[0].trim(); }
+
+// Query parts that change per viewer or per hour but not per channel. Anything else (?id=, ?ch=) stays,
+// as some servers carry many channels on one path told apart only by the query.
+const VOLATILE_PARAM = /^(token|tk|t|e|s|exp|expire|expires|st|sig|signature|hash|hmac|auth|wmsauthsign|hdnts|hdntl|_|ts|time|nonce|validfrom|validto|md5)$/i;
+
+/**
+ * The address with what doesn't pick the stream left out: http/https, letter case of the host,
+ * default ports, a trailing "/", |headers and token-type query parts. Same value = same stream.
+ * Keep in step with Dedupe.normalizeUrl in the app.
+ */
+function streamKey(u) {
+  let url;
+  try { url = new URL(cleanUrl(u)); } catch (e) { return cleanUrl(u); }
+  const port = url.port && url.port !== "80" && url.port !== "443" ? ":" + url.port : "";
+  const keep = [];
+  for (const [k, v] of url.searchParams) if (!VOLATILE_PARAM.test(k)) keep.push(k + "=" + v);
+  keep.sort();
+  const path = url.pathname.replace(/\/+$/, "");
+  return url.hostname.toLowerCase() + port + path + (keep.length ? "?" + keep.join("&") : "");
+}
 
 async function sha256hex(s) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
