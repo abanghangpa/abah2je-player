@@ -42,4 +42,11 @@ public class UpdaterInfoTest {
         assertNotNull(r);
         assertEquals("v2.0.0", r.name);
     }
+
+    @Test
+    public void downloadCheckMatchesReleaseSha256() throws Exception {
+        // the in-app download compares against the lower-case hex the Worker sends
+        byte[] d = java.security.MessageDigest.getInstance("SHA-256").digest("abc".getBytes("UTF-8"));
+        assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", Updater.hex(d));
+    }
 }
