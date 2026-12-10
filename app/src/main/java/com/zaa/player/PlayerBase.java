@@ -33,7 +33,7 @@ import java.util.concurrent.Executors;
 
 /**
  * Player screen: shared state (fields, constants, player listeners) and small helpers.
- * Part of {@link PlayerActivity}, split into layers to keep each file small: PlayerBase -> PlayerDataMeter -> PlayerRecovery -> PlayerTracks -> PlayerScreenTime -> PlayerYouTube -> PlayerControls -> PlayerActivity.
+ * Part of {@link PlayerActivity}, split into layers to keep each file small: PlayerBase -> PlayerDataMeter -> PlayerRecovery -> PlayerTracks -> PlayerScreenTime -> PlayerYouTube -> PlayerControls -> PlayerEngine -> PlayerActivity.
  */
 abstract class PlayerBase extends Activity {
     static final int[] RESIZE_MODES = {

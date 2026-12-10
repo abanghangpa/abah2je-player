@@ -26,7 +26,7 @@ import java.util.List;
 
 /**
  * Player screen: YouTube playback, SponsorBlock skips, ad breaks and resume marks.
- * Part of {@link PlayerActivity}, split into layers to keep each file small: PlayerBase -> PlayerDataMeter -> PlayerRecovery -> PlayerTracks -> PlayerScreenTime -> PlayerYouTube -> PlayerControls -> PlayerActivity.
+ * Part of {@link PlayerActivity}, split into layers to keep each file small: PlayerBase -> PlayerDataMeter -> PlayerRecovery -> PlayerTracks -> PlayerScreenTime -> PlayerYouTube -> PlayerControls -> PlayerEngine -> PlayerActivity.
  */
 abstract class PlayerYouTube extends PlayerScreenTime {
     List<long[]> adBreaks = new ArrayList<>();
