@@ -11,6 +11,10 @@ GH_USERS_PATH = "users.json"
 X001_OWNER = "abanghangpa"
 X001_REPO = "X001"
 X001_BRANCH = "main"
+# Serve only this X001 file: the arranged library built from every other list (each channel once,
+# in one set of folders). Set it to "" to serve every .m3u in X001 again, as before. If the file
+# is missing from the repo, every list is served.
+X001_ONLY = "TV.m3u"
 
 GH_CATALOG_PATH = "catalog.json"
 

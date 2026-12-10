@@ -135,6 +135,14 @@ async function repoPlan(env) {
       .map((t) => ({ path: t.path, size: Number(t.size) || 0 }))
       .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   } catch (e) { return plan; }
+  // X001_ONLY (e.g. "TV.m3u", the arranged library built from every other list): serve just that
+  // file, so channels aren't listed twice. When it's missing from the repo, every list is served.
+  const only = String(env.X001_ONLY || "").trim();
+  if (only) {
+    const one = files.filter((f) => f.path === only);
+    if (one.length) files = one;
+    else log("x001_only_missing", { only });
+  }
   const slices = [];
   for (const f of files) {
     plan.total += f.size;
@@ -167,7 +175,10 @@ async function loadRepoM3uGroups(env, slices) {
     for (const ch of parseM3u(body, fileName)) {
       const gname = ch.group || fileName;
       if (!byName.has(gname)) byName.set(gname, { id: slug(gname), name: gname, channels: [] });
-      ch.list = sl.path; // which X001 file: the app treats one link in two files as one stream
+      // which X001 file: the app treats one link in two files as one stream. A row of the arranged
+      // library (TV.m3u) names the list it was taken from in x-src, so the app sees the same as before.
+      ch.list = ch.src || sl.path;
+      delete ch.src;
       byName.get(gname).channels.push(ch);
     }
   }
@@ -269,6 +280,7 @@ function parseM3u(body, defaultGroup) {
           logo: cur.logo || undefined,
           tvgId: cur.tvgId || undefined,
           chno: cur.chno || undefined,
+          src: cur.src || undefined,
           headers: cur.headers,
           kodiprops: normalizeKodiProps(cur.kodiprops),
         });
@@ -280,7 +292,7 @@ function parseM3u(body, defaultGroup) {
 }
 
 function newEntry() {
-  return { name: null, group: null, logo: null, tvgId: null, chno: null, headers: {}, kodiprops: [] };
+  return { name: null, group: null, logo: null, tvgId: null, chno: null, src: null, headers: {}, kodiprops: [] };
 }
 
 function readExtinf(line, cur) {
@@ -298,6 +310,7 @@ function readExtinf(line, cur) {
   cur.logo = attrs["tvg-logo"] || null;
   cur.tvgId = attrs["tvg-id"] || null;
   cur.chno = attrs["tvg-chno"] || null;
+  cur.src = attrs["x-src"] || null;
   if (attrs["user-agent"] || attrs["http-user-agent"]) setHeader(cur.headers, "User-Agent", attrs["http-user-agent"] || attrs["user-agent"]);
   if (attrs["http-referrer"] || attrs["http-referer"]) setHeader(cur.headers, "Referer", attrs["http-referrer"] || attrs["http-referer"]);
   if (attrs["http-origin"]) setHeader(cur.headers, "Origin", attrs["http-origin"]);
