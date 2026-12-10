@@ -57,6 +57,15 @@ stream: `/play/<id>.mpd` for DASH, `.m3u8` for HLS, `.ts` / `.mp4`, or no extens
 tell. The player then fetches the manifest and every segment straight from the origin and decrypts
 ClearKey itself: for the Android app, no video passes through the Worker.
 
+The `<id>` is the channel itself, sealed with AES-GCM (an `s` followed by its stream address,
+headers and group, unreadable without the Worker's secret). So `/play` only checks the code and
+device and opens the link: it never downloads or searches the lists, and a tap costs the same however
+big `TV.m3u` grows. (Before, each tap re-read and searched the lists, which ran past the Worker's
+CPU limit on big lists: HTTP 503, Cloudflare error 1102.) A channel always seals to the same link,
+so rows keep their links across refreshes. The secret is `PROXY_SECRET` (or `ADMIN_KEY`, or
+`GH_TOKEN`); if you change it, apps need to refresh their playlist. Older 16-character ids still
+work through the old lookup.
+
 ### Web player relay
 
 A web page can't send a User-Agent, Referer or Cookie, and can only read origins that allow it
