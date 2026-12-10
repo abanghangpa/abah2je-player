@@ -1,0 +1,395 @@
+package com.zaa.player;
+
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.view.View;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.HashSet;
+import java.util.Set;
+
+/**
+ * Main screen: the Settings page and its pickers (sponsor skip, ad breaks, buffer, quality).
+ * Part of {@link MainActivity}, split into layers to keep each file small: MainBase -> MainLibrary -> MainGroups -> MainOffline -> MainWatching -> MainRowActions -> MainParental -> MainSetupShare -> MainSettings -> MainActivity.
+ */
+abstract class MainSettings extends MainSetupShare {
+
+    // ---------- Settings: full screen, grouped, with switches ----------
+
+    android.app.Dialog settingsDialog;
+    android.widget.LinearLayout settingsBody;
+
+    void promptSignIn() {
+        final EditText box = new EditText(this);
+        box.setHint("Access code");
+        box.setSingleLine(true);
+        new AlertDialog.Builder(this)
+                .setTitle("Sign in to abah2jer")
+                .setMessage("Enter the access code you were given. It works on this one device only.")
+                .setView(box)
+                .setPositiveButton("Sign in", (d, w) -> {
+                    String code = box.getText().toString().trim();
+                    if (code.isEmpty()) return;
+                    Managed.signIn(this, code);
+                    reloadEverything();
+                    renderSettings();
+                    Toast.makeText(this, "Signed in. Loading your lessons…", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    void showSettings() {
+        if (settingsDialog != null && settingsDialog.isShowing()) return;
+        settingsDialog = new android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setBackgroundResource(R.color.bg);
+        scroll.setFillViewport(true);
+        settingsBody = new android.widget.LinearLayout(this);
+        settingsBody.setOrientation(android.widget.LinearLayout.VERTICAL);
+        settingsBody.setPadding(dp(16), dp(12), dp(16), dp(24));
+        int maxW = dp(720);
+        android.widget.FrameLayout centre = new android.widget.FrameLayout(this);
+        android.widget.FrameLayout.LayoutParams clp = new android.widget.FrameLayout.LayoutParams(-1, -2,
+                android.view.Gravity.CENTER_HORIZONTAL);
+        centre.addView(settingsBody, clp);
+        scroll.addView(centre);
+        settingsBody.post(() -> {
+            if (settingsBody.getWidth() > maxW) {
+                settingsBody.getLayoutParams().width = maxW;
+                settingsBody.requestLayout();
+            }
+        });
+        settingsDialog.setContentView(scroll);
+        // values change in the small menus opened from here: refresh when we're back on top
+        scroll.getViewTreeObserver().addOnWindowFocusChangeListener(has -> {
+            if (has && settingsDialog != null && settingsDialog.isShowing()) renderSettings();
+        });
+        renderSettings();
+        settingsDialog.show();
+    }
+
+    void renderSettings() {
+        final android.widget.LinearLayout b = settingsBody;
+        b.removeAllViews();
+
+        android.widget.LinearLayout head = new android.widget.LinearLayout(this);
+        head.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        android.widget.ImageButton back = new android.widget.ImageButton(this);
+        back.setImageResource(R.drawable.ic_back);
+        back.setBackgroundResource(R.drawable.rail_button_bg);
+        back.setContentDescription("Close settings");
+        back.setOnClickListener(v -> settingsDialog.dismiss());
+        head.addView(back, new android.widget.LinearLayout.LayoutParams(dp(44), dp(44)));
+        TextView title = new TextView(this);
+        title.setText("Settings");
+        title.setTextColor(0xFFFFFFFF);
+        title.setTextSize(26);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        title.setPadding(dp(8), 0, 0, 0);
+        head.addView(title);
+        b.addView(head);
+
+        // FAMILY
+        android.widget.LinearLayout fam = settingsSection("FAMILY", true);
+        settingsRow(fam, R.drawable.ic_timer, "Screen time limit",
+                ScreenTime.enabled(this) ? ScreenTime.label(ScreenTime.limitMinutes(this)) + " a day" : "Off", true, () -> {
+                    if (Store.pinHash(this) == null) {
+                        new AlertDialog.Builder(this)
+                                .setTitle("Screen time limit")
+                                .setMessage("First choose a parent PIN, so the limit can't be changed or skipped without you.")
+                                .setPositiveButton("Choose PIN", (d2, w2) -> setNewPin(this::showScreenTimeLimits))
+                                .setNegativeButton("Cancel", null)
+                                .show();
+                    } else {
+                        askPin(this::showScreenTimeLimits);
+                    }
+                });
+        settingsRow(fam, R.drawable.ic_lock, "PIN lock & recovery code", Store.pinHash(this) != null ? "On" : "Off", true,
+                this::showPinSettings);
+
+        // PLAYLISTS
+        android.widget.LinearLayout pl = settingsSection("PLAYLISTS", false);
+        settingsRow(pl, 0, "Manage playlists", String.valueOf(Store.sources(this).size()), false, this::showPlaylists);
+        settingsRow(pl, 0, "Hidden playlists, lists & groups", String.valueOf(Store.hidden(this).size()), false,
+                this::showHiddenManager);
+
+        // ABAH2JER (access-code sign-in), only when the Worker is configured
+        if (Managed.authMode()) {
+            android.widget.LinearLayout acc = settingsSection("ABAH2JER", false);
+            if (Managed.isSignedIn(this)) {
+                settingsRow(acc, 0, "abah2jer sign-in", "Signed in", false, () -> new AlertDialog.Builder(this)
+                        .setTitle("Sign out of abah2jer?")
+                        .setMessage("The locked playlist is removed from this device until you sign in again with a code.")
+                        .setPositiveButton("Sign out", (d, w) -> {
+                            Managed.signOut(this);
+                            reloadEverything();
+                            renderSettings();
+                        })
+                        .setNegativeButton("Cancel", null)
+                        .show());
+            } else {
+                settingsRow(acc, 0, "Sign in to abah2jer", "Enter your access code", false, this::promptSignIn);
+            }
+        }
+
+        // PLAYBACK
+        android.widget.LinearLayout pb = settingsSection("PLAYBACK", false);
+        settingsRow(pb, 0, "Quality", QualityCap.NAMES[Store.qualityCap(this)], false, this::showQualityCaps);
+        settingsRow(pb, 0, "Buffer", BufferMode.NAMES[Store.bufferMode(this)], false, this::showBufferModes);
+        settingsSwitch(pb, "Match TV refresh rate", "Smooth motion", Store.matchFrameRate(this),
+                on -> Store.setMatchFrameRate(this, on));
+        settingsSwitch(pb, "Even out volume", "Between channels", Store.levelVolume(this),
+                on -> Store.setLevelVolume(this, on));
+        settingsSwitch(pb, "Show captions when available", null, Store.captionsOn(this),
+                on -> Store.setCaptionsOn(this, on));
+        settingsSwitch(pb, "Open the last channel at start", null, Store.resumeLast(this),
+                on -> Store.setResumeLast(this, on));
+        settingsSwitch(pb, "Picture-in-picture on phone", "Keep watching in a small window", Store.pipEnabled(this),
+                on -> Store.setPipEnabled(this, on));
+        settingsSwitch(pb, "Block DRM-protected channels", "Off: no 🔒 DRM marks, always try to play",
+                Store.drmBlock(this), on -> {
+                    Store.setDrmBlock(this, on);
+                    rebuildGroups(); // the 🔒 DRM marks come and go with this switch
+                });
+        settingsRow(pb, 0, "Ad breaks", AD_BREAK_NAMES[Store.adBreakMode(this)], false, this::showAdBreakModes);
+        settingsSwitch(pb, "Skip intros automatically", "Once an intro is marked for a show", Store.autoSkipIntro(this),
+                on -> Store.setAutoSkipIntro(this, on));
+
+        // YOUTUBE
+        android.widget.LinearLayout yt = settingsSection("YOUTUBE", false);
+        settingsRow(yt, 0, "SponsorBlock: skip", sponsorSummary(), false, this::showSponsorCategories);
+        settingsSwitch(yt, "Show likes & dislikes", "Return YouTube Dislike", Store.ytVotes(this),
+                on -> Store.setYtVotes(this, on));
+        settingsSwitch(yt, "Better titles", "DeArrow: community titles instead of clickbait", Store.ytDeArrow(this),
+                on -> Store.setYtDeArrow(this, on));
+
+        // CHANNELS
+        android.widget.LinearLayout ch = settingsSection("CHANNELS", false);
+        settingsSwitch(ch, "Merge duplicate channels", "One row per channel in every section, except Offline",
+                Store.hideDuplicates(this), on -> {
+            Store.setHideDuplicates(this, on);
+            rebuildGroups();
+        });
+        settingsSwitch(ch, "Match near-identical links",
+                "Same stream with a different token, referer or http/https counts as one",
+                Store.matchStreams(this), on -> {
+            Store.setMatchStreams(this, on);
+            rebuildGroups();
+        });
+        settingsSwitch(ch, "Check channels in the background", null, Store.sweepEnabled(this), on -> {
+            Store.setSweepEnabled(this, on);
+            if (on) startSweep();
+            else stopSweep();
+        });
+        settingsRow(ch, 0, "Re-check all channels", "Forget online results", false, () -> {
+            final android.content.Context app = getApplicationContext();
+            stopSweep();
+            modelExec.execute(() -> {
+                StatusStore.get(app).clearOnline();
+                StatusStore.get(app).save();
+            });
+            sweptNow.set(0);
+            rebuildGroups(); // the sweep restarts once the list is rebuilt
+            Toast.makeText(this, "All channels will be checked again", Toast.LENGTH_SHORT).show();
+        });
+        settingsRow(ch, 0, "Undo all \"don't merge\" choices", String.valueOf(Store.neverMerge(this).size()), false, () -> {
+            Store.clearNeverMerge(this);
+            rebuildGroups();
+            renderSettings();
+        });
+
+        // SETUP
+        android.widget.LinearLayout su = settingsSection("SETUP", false);
+        settingsRow(su, 0, "Share setup (phone ↔ TV, backup)", "Send / Receive", false, this::showShareSetup);
+        settingsRow(su, 0, "Logs", "See / share what happened", false, () -> showLogs(false));
+        settingsRow(su, 0, "Check for updates", "Version " + Updater.currentVersion(this), false,
+                () -> Updater.check(this, true));
+        settingsSwitch(su, "Check for updates automatically", "Once a day, when the app opens",
+                Store.autoUpdateCheck(this), on -> Store.setAutoUpdateCheck(this, on));
+    }
+
+    /** A section title and its rounded card; returns the card to add rows to. */
+    android.widget.LinearLayout settingsSection(String name, boolean family) {
+        TextView t = new TextView(this);
+        t.setText(name);
+        t.setTextColor(0xFF8A94A3);
+        t.setTextSize(12);
+        t.setLetterSpacing(0.12f);
+        t.setTypeface(null, android.graphics.Typeface.BOLD);
+        t.setPadding(dp(6), dp(20), 0, dp(6));
+        settingsBody.addView(t);
+        android.widget.LinearLayout card = new android.widget.LinearLayout(this);
+        card.setOrientation(android.widget.LinearLayout.VERTICAL);
+        android.graphics.drawable.GradientDrawable bg = rounded(family ? 0xFF1A1508 : 0xFF151A21, 16);
+        if (family) bg.setStroke(dp(1), getResources().getColor(R.color.star));
+        card.setBackground(bg);
+        card.setClipToOutline(true);
+        card.setTag(family ? "family" : null);
+        settingsBody.addView(card);
+        return card;
+    }
+
+    android.widget.LinearLayout settingsRowBase(android.widget.LinearLayout card) {
+        if (card.getChildCount() > 0) {
+            View div = new View(this);
+            div.setBackgroundColor("family".equals(card.getTag()) ? 0xFF3A3018 : 0xFF1E242C);
+            card.addView(div, new android.widget.LinearLayout.LayoutParams(-1, 1));
+        }
+        android.widget.LinearLayout row = new android.widget.LinearLayout(this);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(52));
+        row.setPadding(dp(16), dp(8), dp(12), dp(8));
+        row.setBackgroundResource(R.drawable.list_selector);
+        row.setFocusable(true);
+        row.setClickable(true);
+        card.addView(row, new android.widget.LinearLayout.LayoutParams(-1, -2));
+        return row;
+    }
+
+    TextView settingsLabel(String label, String sub) {
+        TextView t = new TextView(this);
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder(label);
+        if (sub != null) {
+            int st = sb.length();
+            sb.append('\n').append(sub);
+            sb.setSpan(new android.text.style.ForegroundColorSpan(0xFF9AA4B2), st, sb.length(), 0);
+            sb.setSpan(new android.text.style.RelativeSizeSpan(0.85f), st, sb.length(), 0);
+        }
+        t.setText(sb);
+        t.setTextColor(0xFFF2F5F8);
+        t.setTextSize(15);
+        return t;
+    }
+
+    void settingsRow(android.widget.LinearLayout card, int icon, String label, String value,
+                             boolean family, final Runnable action) {
+        android.widget.LinearLayout row = settingsRowBase(card);
+        if (family) {
+            ImageView iv = new ImageView(this);
+            iv.setImageResource(icon != 0 ? icon : R.drawable.ic_star);
+            iv.setColorFilter(getResources().getColor(R.color.star));
+            android.widget.LinearLayout.LayoutParams ilp = new android.widget.LinearLayout.LayoutParams(dp(20), dp(20));
+            ilp.rightMargin = dp(12);
+            row.addView(iv, ilp);
+        }
+        TextView t = settingsLabel(label, null);
+        if (family) t.setTypeface(null, android.graphics.Typeface.BOLD);
+        row.addView(t, new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
+        if (value != null) {
+            TextView v = new TextView(this);
+            v.setText(value);
+            v.setTextSize(14);
+            v.setTextColor(family ? getResources().getColor(R.color.star) : 0xFF9AA4B2);
+            if (family) v.setTypeface(null, android.graphics.Typeface.BOLD);
+            v.setPadding(dp(8), 0, 0, 0);
+            row.addView(v);
+        }
+        row.setOnClickListener(v -> action.run());
+    }
+
+    interface OnToggle { void set(boolean on); }
+
+    void settingsSwitch(android.widget.LinearLayout card, String label, String sub, boolean checked,
+                                final OnToggle change) {
+        android.widget.LinearLayout row = settingsRowBase(card);
+        row.addView(settingsLabel(label, sub), new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
+        final android.widget.Switch sw = new android.widget.Switch(this);
+        sw.setChecked(checked);
+        sw.setFocusable(false);
+        sw.setClickable(false); // the whole row toggles it (works with a TV remote too)
+        sw.setContentDescription(label);
+        row.addView(sw);
+        row.setOnClickListener(v -> {
+            boolean on = !sw.isChecked();
+            sw.setChecked(on);
+            change.set(on);
+        });
+    }
+
+    String sponsorSummary() {
+        String csv = Store.sponsorCategories(this);
+        if (csv.isEmpty()) return "Off";
+        int n = csv.split(",").length;
+        return n == 1 ? YtExtras.categoryName(csv) : n + " kinds";
+    }
+
+    void showSponsorCategories() {
+        final String[] ids = YtExtras.CATEGORIES;
+        final boolean[] on = new boolean[ids.length];
+        java.util.Set<String> current = new java.util.HashSet<>(
+                java.util.Arrays.asList(Store.sponsorCategories(this).split(",")));
+        for (int i = 0; i < ids.length; i++) on[i] = current.contains(ids[i]);
+        new AlertDialog.Builder(this)
+                .setTitle("SponsorBlock: skip these in YouTube videos")
+                .setMultiChoiceItems(YtExtras.CATEGORY_NAMES, on, (d, which, checked) -> on[which] = checked)
+                .setPositiveButton("Save", (d, w) -> {
+                    StringBuilder b = new StringBuilder();
+                    for (int i = 0; i < ids.length; i++) {
+                        if (!on[i]) continue;
+                        if (b.length() > 0) b.append(',');
+                        b.append(ids[i]);
+                    }
+                    Store.setSponsorCategories(this, b.toString());
+                    Toast.makeText(this, "SponsorBlock: " + sponsorSummary(), Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    static final String[] AD_BREAK_NAMES = {"Leave alone", "Mute", "Mute and dim"};
+
+    void showAdBreakModes() {
+        String[] labels = {
+                AD_BREAK_NAMES[0] + "\nPlay breaks as normal",
+                AD_BREAK_NAMES[1] + "\nSilence breaks the channel marks",
+                AD_BREAK_NAMES[2] + "\nSilence and darken the picture during breaks"};
+        new AlertDialog.Builder(this)
+                .setTitle("Ad breaks (live channels that mark them)")
+                .setSingleChoiceItems(labels, Store.adBreakMode(this), (d, which) -> {
+                    Store.setAdBreakMode(this, which);
+                    Toast.makeText(this, "Ad breaks: " + AD_BREAK_NAMES[which], Toast.LENGTH_SHORT).show();
+                    d.dismiss();
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    void showBufferModes() {
+        String[] labels = new String[BufferMode.NAMES.length];
+        for (int i = 0; i < labels.length; i++) labels[i] = BufferMode.NAMES[i] + "\n" + BufferMode.DESCRIPTIONS[i];
+        new AlertDialog.Builder(this)
+                .setTitle("Buffer")
+                .setSingleChoiceItems(labels, Store.bufferMode(this), (d, which) -> {
+                    Store.setBufferMode(this, which);
+                    Toast.makeText(this, "Buffer: " + BufferMode.NAMES[which], Toast.LENGTH_SHORT).show();
+                    d.dismiss();
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    void showQualityCaps() {
+        String[] labels = new String[QualityCap.NAMES.length];
+        for (int i = 0; i < labels.length; i++) labels[i] = QualityCap.NAMES[i] + "\n" + QualityCap.DESCRIPTIONS[i];
+        new AlertDialog.Builder(this)
+                .setTitle("Video quality")
+                .setSingleChoiceItems(labels, Store.qualityCap(this), (d, which) -> {
+                    Store.setQualityCap(this, which);
+                    Toast.makeText(this, "Quality: " + QualityCap.NAMES[which], Toast.LENGTH_SHORT).show();
+                    d.dismiss();
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+
+    void openSourceEditor(String id) {
+        Intent i = new Intent(this, SourceActivity.class);
+        if (id != null) i.putExtra(SourceActivity.EXTRA_ID, id);
+        startActivityForResult(i, REQ_SOURCE);
+    }
+}
