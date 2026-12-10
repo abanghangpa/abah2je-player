@@ -112,4 +112,18 @@ public class DedupeTest {
         a.listTag = b.listTag = "ip4.m3u";
         assertEquals(2, Dedupe.collapse(Arrays.asList(a, b), true, null, null).size());
     }
+
+    @Test
+    public void sameLinkAndSameNameTiesJoinIntoOneRow() {
+        Channel astro = ch("DW English (1080p)", "https://astro.my/linear/9984/default_ott.mpd", "NEWS");
+        Channel news = ch("DW News", "https://amagi.tv/dw/playlist.m3u8", "TV");
+        Channel eng = ch("DW English (1080p)", "https://amagi.tv/dw/playlist.m3u8", "News");
+        astro.listTag = "MYTV.m3u";
+        news.listTag = "ip2.m3u8";
+        eng.listTag = "playlist.m3u";
+        Map<Channel, List<Channel>> copies = Dedupe.newCopiesMap();
+        List<Channel> out = Dedupe.collapse(Arrays.asList(astro, news, eng), true, null, copies);
+        assertEquals(1, out.size());
+        assertEquals(2, copies.get(out.get(0)).size()); // Astro link + Amagi link
+    }
 }
