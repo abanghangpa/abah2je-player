@@ -182,7 +182,8 @@ abstract class PlayerRecovery extends PlayerDataMeter {
             showDrmMessage(c);
             return;
         }
-        if (isNetworkError(e) && !NetCheck.hasNetwork(this)) {
+        // a local link (localhost / LAN) never waits for a network: it doesn't need one
+        if (isNetworkError(e) && !Hosts.isLocal(list.get(index).url) && !NetCheck.hasNetwork(this)) {
             waitForNetwork();
             return;
         }
@@ -286,19 +287,21 @@ abstract class PlayerRecovery extends PlayerDataMeter {
                     + "\n\nPress ▲/▼ or swipe to change channel");
             return;
         }
-        showError("Checking your connection…");
+        final Channel failing = list.get(index);
+        final boolean local = Hosts.isLocal(failing.url);
+        showError(local ? "Checking the local stream…" : "Checking your connection…");
         final int forIndex = index;
         final int token = ++netCheckToken;
         final String codeName = e.getErrorCodeName() + failureHint(list.get(index), e);
-        final Channel failing = list.get(index);
         netExec.execute(() -> {
             final boolean online = NetCheck.hasInternet(getApplicationContext());
-            // look inside the stream: encrypted channels answer normally but can't play here
-            final int probe = online ? StreamProbe.check(failing.url,
+            // look inside the stream: encrypted channels answer normally but can't play here.
+            // Local links (localhost / LAN) are checked too: they work without internet.
+            final int probe = (online || local) ? StreamProbe.check(failing.url,
                     StreamHeaders.forChannel(failing, sourceUa(failing))) : StreamProbe.OFFLINE;
             handler.post(() -> {
                 if (player == null || token != netCheckToken || forIndex != index) return;
-                if (!online) {
+                if (!online && !local) {
                     waitForNetwork();
                     return;
                 }
@@ -322,11 +325,19 @@ abstract class PlayerRecovery extends PlayerDataMeter {
                     return;
                 }
                 StatusStore.get(this).setOffline(list.get(index));
-                AppLog.e("play", list.get(index).name + ": marked offline (internet OK, channel failing)");
+                AppLog.e("play", list.get(index).name + ": marked offline ("
+                        + (local ? "the local stream didn't answer" : "internet OK, channel failing") + ")");
                 if (Store.autoSwitchLinks(this) && tryAnotherCopy()) return; // same channel, another link
-                showError("Can't play this channel (moved to Offline)\n" + codeName
-                        + "\nYour internet is working, so the problem is on the channel's side."
-                        + "\n\nPress ▲/▼ or swipe to change channel");
+                if (local) {
+                    showError("Nothing answered here (moved to Offline)\n" + codeName
+                            + "\nThis link points at this device or your local network (localhost). "
+                            + "Start the local stream app or server it expects — or fix the link — then try again."
+                            + "\n\nPress ▲/▼ or swipe to change channel");
+                } else {
+                    showError("Can't play this channel (moved to Offline)\n" + codeName
+                            + "\nYour internet is working, so the problem is on the channel's side."
+                            + "\n\nPress ▲/▼ or swipe to change channel");
+                }
                 offerBackup("isn't working", false); // #9
             });
         });

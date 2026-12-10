@@ -13,6 +13,7 @@ abah2jer **does not provide any channels**. It plays the playlists you add yours
 - **JSON channel lists.** Add a server's JSON channel list (`.json` or `.json.gz`) as a playlist. abah2jer finds the channels wherever they sit (a list, a map keyed by id, or nested under regions), reads names, logos, groups, numbers, licences and headers, and builds each stream link from a pattern you give, such as `https://host/play/{id}.m3u8` (`{key}` and `{parent}` cover lists keyed by id and by region). Tap **Test** to see how many channels the pattern gives.
 - **Import from Kodi add-ons.** On the Add playlist screen, tap **Import from a Kodi add-on or repo…** and give it an add-on or repository zip, a repo's `addons.xml`, a GitHub repo link, or a Kodi source folder link. abah2jer reads the add-on's files without running any code and takes out the M3U playlists, Xtream logins, JSON channel lists (with the stream link pattern next to them) and direct stream links it finds (base64-hidden links included). Add-ons that only work out their streams inside Kodi at play time can't be imported.
 - **Gets past DNS blocking.** When a Wi-Fi network or ISP blocks a playlist or stream server by its name (the name doesn't resolve, or points at 0.0.0.0, a LAN address or a block page), abah2jer looks the server up over DNS over HTTPS (Cloudflare, then Google) and connects anyway. Short links such as `bit.ly/…` or `tinyurl.com/…` work as playlist links too: they are followed to the real playlist. A network that blocks the server's address itself, rather than its name, still blocks it; for the built-in playlist, add a custom domain to the Worker and list it in `Managed.WORKER_MIRRORS`.
+- **Local sources.** Links served on the device or the local network — `localhost`, `127.x.x.x`, `[::1]` or a LAN address — are used as they are, without DNS tricks, and are checked and played even when the internet is down. When nothing answers there, the error says the local stream app or server didn't respond, instead of blaming the channel.
 - **Family.** A parent PIN with a recovery code locks playlists, lists or groups. A daily screen-time limit (30 minutes to 4 hours) locks the player until a parent enters the PIN.
 - **Share setup.** Send playlists, favourites and settings from a phone to a TV box over Wi-Fi. The transfer is encrypted with the code shown on the TV. You can also save the setup as a backup file.
 
@@ -55,7 +56,7 @@ The two big screens are split into layers, one file per area. Each layer extends
 
 ## Tests
 
-Unit tests for the parsing code live in `app/src/test`. They cover playlists, inline keys, Xtream links, GitHub repo links, Kodi add-on import, upstream hints and quality tiers. Run them with:
+Unit tests for the parsing code live in `app/src/test`. They cover playlists, inline keys, Xtream links, GitHub repo links, Kodi add-on import, upstream hints and quality tiers — and, with a real web server on 127.0.0.1, that local (`localhost` / LAN) sources are found, checked and fetched. Run them with:
 
 ```
 gradle testReleaseUnitTest

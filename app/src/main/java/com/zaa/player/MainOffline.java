@@ -81,11 +81,18 @@ abstract class MainOffline extends MainGroups {
         // the round is coordinated on its own thread; the checks run on the lane's connections
         probeExec.execute(() -> {
             try {
-                if (!NetCheck.hasInternet(app)) return; // our internet is down: don't blame channels
+                // local sources (localhost / LAN) are served on the spot: check those even without internet
+                List<Channel> work = batch;
+                if (!NetCheck.hasInternet(app)) {
+                    List<Channel> local = new ArrayList<>();
+                    for (Channel c : batch) if (Hosts.isLocal(c.url)) local.add(c);
+                    if (local.isEmpty()) return; // our internet is down: don't blame channels
+                    work = local;
+                }
                 final StatusStore st = StatusStore.get(app);
                 final java.util.concurrent.atomic.AtomicInteger backOnline = new java.util.concurrent.atomic.AtomicInteger();
-                final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(batch.size());
-                for (final Channel c : batch) {
+                final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(work.size());
+                for (final Channel c : work) {
                     final Source s = sourcesById.get(srcIds.get(c));
                     lane.execute(() -> {
                         try {
@@ -102,7 +109,7 @@ abstract class MainOffline extends MainGroups {
                 st.save(); // one save per round
                 final int n = backOnline.get();
                 AppLog.i("recheck", (lane == eventLane ? "live events" : "channels") + ": checked "
-                        + batch.size() + ", back online " + n);
+                        + work.size() + ", back online " + n);
                 runOnUiThread(() -> {
                     if (isFinishing()) return;
                     rebuildGroups();
@@ -126,16 +133,22 @@ abstract class MainOffline extends MainGroups {
         if (!Store.sweepEnabled(this) || lib.all.isEmpty() || isFinishing()) return;
         if (!sweeping.compareAndSet(false, true)) return;
         final int gen = sweepGen.incrementAndGet(); // older workers notice and stop
-        final List<Channel> everything = lib.all;
         final Set<String> favSnapshot = new HashSet<>(favs);
         final Set<String> recentKeys = new HashSet<>(recentSnapshot);
         final android.content.Context app = getApplicationContext();
         sweepQueue.clear();
         sweepExec.execute(() -> {
             StatusStore st = StatusStore.get(app);
+            // local sources (localhost / LAN) don't use the internet: sweep those even when it's down
+            List<Channel> everything = lib.all;
             if (!NetCheck.hasInternet(app)) {
-                sweeping.set(false);
-                return;
+                List<Channel> local = new ArrayList<>();
+                for (Channel c : everything) if (Hosts.isLocal(c.url)) local.add(c);
+                if (local.isEmpty()) {
+                    sweeping.set(false);
+                    return;
+                }
+                everything = local;
             }
             // favourites first, then what you watched lately, then channels with a quality tag (fills the
             // Quality folder fast), then the rest. Results are kept per link, so a refresh doesn't start over.
@@ -194,7 +207,9 @@ abstract class MainOffline extends MainGroups {
                 } else {
                     fails++;
                     // a run of failures may mean *our* internet dropped: don't blame the channels
-                    if (!NetCheck.hasNetwork(app) || (fails % 10 == 0 && !NetCheck.hasInternet(app))) {
+                    // (local sources don't use the internet, so their failures are never ours)
+                    if (!Hosts.isLocal(c.url)
+                            && (!NetCheck.hasNetwork(app) || (fails % 10 == 0 && !NetCheck.hasInternet(app)))) {
                         AppLog.w("sweep", "paused: this device has no internet");
                         sweepQueue.offerFirst(c);
                         sweeping.set(false);
