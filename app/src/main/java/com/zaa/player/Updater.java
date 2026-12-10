@@ -9,10 +9,21 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
 import android.widget.Toast;
+
+import androidx.core.content.FileProvider;
 
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.security.MessageDigest;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -23,9 +34,12 @@ import java.util.regex.Pattern;
  * Updates from the Worker ({@link Managed#WORKER_BASE}, then its mirrors): {@code /update} says
  * what the latest version is and {@code /apk} serves its APK. The Worker reads the releases on the
  * server, so the app never talks to where they're kept. Checks at most once a day on start, or when
- * asked in Settings, and tells the viewer when there's a newer version. The app doesn't download or
- * install anything itself: "Download" opens the APK link in the browser, and it's installed the
- * normal way.
+ * asked in Settings, and tells the viewer when there's a newer version.
+ *
+ * <p>"Download" fetches the APK inside the app, through the same connection as the check (which
+ * gets past networks that block the Worker's address in the browser), checks its size and
+ * SHA-256, and hands it to Android's installer. Only if that fails does it fall back to opening
+ * the link in the browser.
  */
 public final class Updater {
 
@@ -184,10 +198,220 @@ public final class Updater {
         AlertDialog.Builder b = new AlertDialog.Builder(a)
                 .setTitle("Update available: " + r.name)
                 .setMessage(msg.toString())
-                .setPositiveButton("Download", (d, w) -> openRelease(a, r))
+                .setPositiveButton("Download", (d, w) -> download(a, r))
                 .setNeutralButton("Later", null);
         if (!manual) b.setNegativeButton("Skip this version", (d, w) -> Store.setSkippedUpdate(a, r.tag));
         b.show();
+    }
+
+    // ---- In-app download + install ----
+
+    private static boolean downloading;
+
+    /** Downloads the APK in the app (with a progress box), then opens Android's installer. */
+    private static void download(final Activity a, final Release r) {
+        if (downloading) return;
+        downloading = true;
+        final Context app = a.getApplicationContext();
+        final int pad = (int) (20 * a.getResources().getDisplayMetrics().density);
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad, pad, pad, pad / 2);
+        final ProgressBar bar = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(1000);
+        bar.setIndeterminate(r.size <= 0);
+        final TextView label = new TextView(a);
+        label.setText("Starting…");
+        label.setPadding(0, pad / 2, 0, 0);
+        box.addView(bar);
+        box.addView(label);
+        final boolean[] cancelled = {false};
+        final AlertDialog dlg = new AlertDialog.Builder(a)
+                .setTitle("Downloading " + r.name)
+                .setView(box)
+                .setCancelable(false)
+                .setNegativeButton("Cancel", (d, w) -> cancelled[0] = true)
+                .show();
+        final Handler main = new Handler(Looper.getMainLooper());
+        EXEC.execute(() -> {
+            File apk = null;
+            String problem = null;
+            try {
+                apk = fetchApk(app, r, cancelled, (done, total) -> main.post(() -> {
+                    if (total > 0) {
+                        bar.setIndeterminate(false);
+                        bar.setProgress((int) (done * 1000 / total));
+                        label.setText(PlayerActivity.formatBytes(done) + " of " + PlayerActivity.formatBytes(total));
+                    } else {
+                        label.setText(PlayerActivity.formatBytes(done));
+                    }
+                }));
+            } catch (Exception e) {
+                problem = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                AppLog.w("update", "download failed: " + e);
+            }
+            final File got = apk;
+            final String why = problem;
+            main.post(() -> {
+                downloading = false;
+                try { dlg.dismiss(); } catch (Exception ignored) {}
+                if (cancelled[0] || a.isFinishing()) return;
+                if (got != null) {
+                    install(a, got);
+                } else {
+                    new AlertDialog.Builder(a)
+                            .setTitle("Download didn't finish")
+                            .setMessage("The update couldn't be downloaded (" + why + ").\n\n"
+                                    + "Try again, or open the download in the browser instead.")
+                            .setPositiveButton("Try again", (d, w) -> download(a, r))
+                            .setNeutralButton("Use browser", (d, w) -> openRelease(a, r))
+                            .setNegativeButton("Cancel", null)
+                            .show();
+                }
+            });
+        });
+    }
+
+    interface Progress {
+        void on(long done, long total);
+    }
+
+    /** Where the update is saved: private cache on Android 7+, else app-specific external cache (the
+     *  old installers can only open file:// links they're allowed to read). */
+    private static File updatesDir(Context c) {
+        File base = Build.VERSION.SDK_INT >= 24 ? c.getCacheDir() : c.getExternalCacheDir();
+        if (base == null) base = c.getCacheDir();
+        File dir = new File(base, "updates");
+        //noinspection ResultOfMethodCallIgnored
+        dir.mkdirs();
+        return dir;
+    }
+
+    static File fetchApk(Context c, Release r, boolean[] cancelled, Progress p) throws Exception {
+        File dir = updatesDir(c);
+        File[] old = dir.listFiles();
+        if (old != null) for (File f : old) //noinspection ResultOfMethodCallIgnored
+            f.delete();
+        String safe = r.tag.replaceAll("^[vV]", "").replaceAll("[^\\w.-]", "");
+        File part = new File(dir, "abah2jer-" + safe + ".apk.part");
+        File out = new File(dir, "abah2jer-" + safe + ".apk");
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        Exception last = null;
+        String base = Managed.WORKER_BASE.trim();
+        for (int n = 0; ; n++) {
+            String url = r.apkUrl.startsWith(base) && !base.isEmpty() ? Managed.onMirror(r.apkUrl, n)
+                    : (n == 0 ? r.apkUrl : null);
+            if (url == null) break;
+            md.reset();
+            long done = 0;
+            try (InputStream in = Http.open(c, url, UA); OutputStream os = new FileOutputStream(part)) {
+                byte[] buf = new byte[64 * 1024];
+                long lastTick = 0;
+                int k;
+                while ((k = in.read(buf)) != -1) {
+                    if (cancelled[0]) throw new IOException("cancelled");
+                    os.write(buf, 0, k);
+                    md.update(buf, 0, k);
+                    done += k;
+                    long now = System.currentTimeMillis();
+                    if (now - lastTick > 200) {
+                        lastTick = now;
+                        p.on(done, r.size);
+                    }
+                }
+                p.on(done, r.size);
+            } catch (Exception e) {
+                if (cancelled[0]) throw e;
+                last = e;
+                continue;
+            }
+            if (r.size > 0 && done != r.size) {
+                last = new IOException("incomplete download");
+                continue;
+            }
+            if (r.sha256 != null && !r.sha256.equals(hex(md.digest()))) {
+                last = new IOException("file check failed");
+                continue;
+            }
+            if (!part.renameTo(out)) throw new IOException("couldn't save the file");
+            if (Build.VERSION.SDK_INT < 24) {
+                //noinspection ResultOfMethodCallIgnored
+                out.setReadable(true, false);
+            }
+            return out;
+        }
+        //noinspection ResultOfMethodCallIgnored
+        part.delete();
+        throw last != null ? last : new IOException("no download address");
+    }
+
+    static String hex(byte[] b) {
+        StringBuilder sb = new StringBuilder(b.length * 2);
+        for (byte x : b) sb.append(String.format(Locale.ROOT, "%02x", x & 0xff));
+        return sb.toString();
+    }
+
+    /** Opens Android's installer on the downloaded APK, asking first for "Install unknown apps" if needed. */
+    private static void install(final Activity a, final File apk) {
+        if (Build.VERSION.SDK_INT >= 26 && !a.getPackageManager().canRequestPackageInstalls()) {
+            new AlertDialog.Builder(a)
+                    .setTitle("Allow installing the update")
+                    .setMessage("The update is downloaded. To install it, allow abah2jer to install apps:\n\n"
+                            + "1. Tap Open settings and turn on \"Allow from this source\".\n"
+                            + "2. Come back and tap Install.")
+                    .setCancelable(false)
+                    .setPositiveButton("Open settings", (d, w) -> {
+                        try {
+                            a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:" + a.getPackageName())));
+                        } catch (Exception e) {
+                            Toast.makeText(a, "Open Settings > Apps > abah2jer > Install unknown apps",
+                                    Toast.LENGTH_LONG).show();
+                        }
+                        // ask again when they come back
+                        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                            if (!a.isFinishing()) installPrompt(a, apk);
+                        }, 600);
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+            return;
+        }
+        launchInstaller(a, apk);
+    }
+
+    /** Shown behind Settings, so it's waiting when the viewer comes back. */
+    private static void installPrompt(final Activity a, final File apk) {
+        new AlertDialog.Builder(a)
+                .setTitle("Install the update")
+                .setMessage("Tap Install once \"Allow from this source\" is on.")
+                .setCancelable(false)
+                .setPositiveButton("Install", (d, w) -> install(a, apk))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private static void launchInstaller(Activity a, File apk) {
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            if (Build.VERSION.SDK_INT >= 24) {
+                Uri uri = FileProvider.getUriForFile(a, a.getPackageName() + ".files", apk);
+                i.setDataAndType(uri, "application/vnd.android.package-archive");
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } else {
+                i.setDataAndType(Uri.fromFile(apk), "application/vnd.android.package-archive");
+            }
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            a.startActivity(i);
+        } catch (Exception e) {
+            AppLog.w("update", "installer failed: " + e);
+            new AlertDialog.Builder(a)
+                    .setTitle("Couldn't open the installer")
+                    .setMessage("The update was downloaded but this device wouldn't open it for installing ("
+                            + e.getClass().getSimpleName() + ").")
+                    .setPositiveButton("OK", null)
+                    .show();
+        }
     }
 
     /** Opens the APK link in the browser; on devices without one (many TV boxes), shows the address. */
