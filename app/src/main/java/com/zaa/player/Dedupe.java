@@ -166,41 +166,55 @@ public final class Dedupe {
      */
     public static List<Channel> collapse(List<Channel> in, boolean byName, Set<Channel> avoid,
                                          Map<Channel, List<Channel>> copiesOut) {
-        Map<String, List<Channel>> groups = new LinkedHashMap<>();
-        // stream -> the rows already seen on it (first of each show) and the group each went to
-        Map<String, List<Channel>> streamReps = new java.util.HashMap<>();
-        Map<Channel, String> repGroup = new java.util.IdentityHashMap<>();
-        for (Channel c : in) {
-            String u = urlKey(c);
+        // Rows join when they share a name key, or play one stream and show the same thing; both
+        // ties count, so "DW News" (same link as "DW English (1080p)") and an Astro "DW English
+        // (1080p)" (same name) end up in one row. Union-find over row positions.
+        int n = in.size();
+        int[] parent = new int[n];
+        for (int i = 0; i < n; i++) parent[i] = i;
+        Map<String, List<Integer>> streamReps = new java.util.HashMap<>(); // first row of each show per stream
+        Map<String, Integer> nameFirst = new java.util.HashMap<>();
+        for (int i = 0; i < n; i++) {
+            Channel c = in.get(i);
             String sk = streamKey(c);
-            if (sk == null) sk = "l:" + u; // never merge: only the very same link folds
-            String g = null;
-            List<Channel> reps = streamReps.get(sk);
+            if (sk == null) sk = "l:" + urlKey(c); // never merge: only the very same link folds
+            List<Integer> reps = streamReps.get(sk);
+            boolean joined = false;
             if (reps != null) {
                 // same link: join only a row that shows the same thing (placeholder links carry many events)
-                for (Channel r : reps) {
-                    if (sameThing(r, c)) {
-                        g = repGroup.get(r);
+                for (int r : reps) {
+                    if (sameThing(in.get(r), c)) {
+                        union(parent, r, i);
+                        joined = true;
                         break;
                     }
                 }
             }
-            if (g == null) {
-                String mk = byName ? mergeKey(c) : null;
-                g = mk != null ? "n:" + mk : "s:" + sk + "#" + (reps == null ? 0 : reps.size());
+            if (!joined) {
                 if (reps == null) {
                     reps = new ArrayList<>(1);
                     streamReps.put(sk, reps);
                 }
-                reps.add(c);
-                repGroup.put(c, g);
+                reps.add(i);
             }
-            List<Channel> l = groups.get(g);
+            String mk = byName ? mergeKey(c) : null;
+            if (mk != null) {
+                Integer first = nameFirst.get(mk);
+                if (first == null) nameFirst.put(mk, i);
+                else union(parent, first, i);
+            }
+        }
+        Map<Integer, List<Channel>> groups = new LinkedHashMap<>();
+        for (int i = 0; i < n; i++) {
+            Channel c = in.get(i);
+            int root = find(parent, i);
+            List<Channel> l = groups.get(root);
             if (l == null) {
                 l = new ArrayList<>();
-                groups.put(g, l);
+                groups.put(root, l);
             }
             // exact same link twice: keep only one copy
+            String u = urlKey(c);
             boolean sameLink = false;
             for (Channel x : l) if (urlKey(x).equals(u)) sameLink = true;
             if (!sameLink) l.add(c);
@@ -220,6 +234,22 @@ public final class Dedupe {
             if (copiesOut != null && l.size() > 1) copiesOut.put(pick, l);
         }
         return out;
+    }
+
+    private static int find(int[] p, int i) {
+        while (p[i] != i) {
+            p[i] = p[p[i]];
+            i = p[i];
+        }
+        return i;
+    }
+
+    /** Joins two groups; the earlier row stays the root, so rows keep their list order. */
+    private static void union(int[] p, int a, int b) {
+        int ra = find(p, a), rb = find(p, b);
+        if (ra == rb) return;
+        if (ra < rb) p[rb] = ra;
+        else p[ra] = rb;
     }
 
     /**
