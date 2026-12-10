@@ -68,6 +68,21 @@ public final class Dedupe {
 
     private static final java.util.regex.Pattern NON_ALNUM = java.util.regex.Pattern.compile("[^\\p{L}\\p{N}]+");
 
+    /**
+     * Two rows on one stream: do they show the same thing? The very same link in two different lists
+     * is one stream however each list names it. Inside one list (where a placeholder link can stand
+     * for several events), or when only a token differs (one sports feed listed once per match), the
+     * names decide.
+     */
+    static boolean sameThing(Channel a, Channel b) {
+        if (urlKey(a).equals(urlKey(b)) && !sameList(a, b)) return true;
+        return ShowMatch.sameShow(a.name, b.name);
+    }
+
+    private static boolean sameList(Channel a, Channel b) {
+        return java.util.Objects.equals(a.sourceId, b.sourceId) && java.util.Objects.equals(a.listTag, b.listTag);
+    }
+
     /** Off ("Match near-identical links" switched off): only the very same link counts as a copy. */
     public static volatile boolean matchStreams = true;
 
@@ -152,16 +167,33 @@ public final class Dedupe {
     public static List<Channel> collapse(List<Channel> in, boolean byName, Set<Channel> avoid,
                                          Map<Channel, List<Channel>> copiesOut) {
         Map<String, List<Channel>> groups = new LinkedHashMap<>();
-        Map<String, String> streamToGroup = new java.util.HashMap<>();
+        // stream -> the rows already seen on it (first of each show) and the group each went to
+        Map<String, List<Channel>> streamReps = new java.util.HashMap<>();
+        Map<Channel, String> repGroup = new java.util.IdentityHashMap<>();
         for (Channel c : in) {
             String u = urlKey(c);
             String sk = streamKey(c);
             if (sk == null) sk = "l:" + u; // never merge: only the very same link folds
-            String g = streamToGroup.get(sk);
+            String g = null;
+            List<Channel> reps = streamReps.get(sk);
+            if (reps != null) {
+                // same link: join only a row that shows the same thing (placeholder links carry many events)
+                for (Channel r : reps) {
+                    if (sameThing(r, c)) {
+                        g = repGroup.get(r);
+                        break;
+                    }
+                }
+            }
             if (g == null) {
                 String mk = byName ? mergeKey(c) : null;
-                g = mk != null ? "n:" + mk : "s:" + sk;
-                streamToGroup.put(sk, g);
+                g = mk != null ? "n:" + mk : "s:" + sk + "#" + (reps == null ? 0 : reps.size());
+                if (reps == null) {
+                    reps = new ArrayList<>(1);
+                    streamReps.put(sk, reps);
+                }
+                reps.add(c);
+                repGroup.put(c, g);
             }
             List<Channel> l = groups.get(g);
             if (l == null) {
@@ -241,7 +273,11 @@ public final class Dedupe {
         String sk = streamKey(c);
         if (sk != null) {
             List<Channel> same = index.get("~" + sk);
-            if (same != null) for (Channel x : same) if (x != c && seen.add(urlKey(x))) out.add(x);
+            if (same != null) {
+                for (Channel x : same) {
+                    if (x != c && sameThing(c, x) && seen.add(urlKey(x))) out.add(x);
+                }
+            }
         }
         String k = mergeKey(c);
         if (k != null) {
@@ -262,7 +298,8 @@ public final class Dedupe {
         seen.add(urlKey(c));
         for (Channel x : all) {
             if (x == c) continue;
-            boolean same = (sk != null && sk.equals(streamKey(x))) || (k != null && k.equals(mergeKey(x)));
+            boolean same = (sk != null && sk.equals(streamKey(x)) && sameThing(c, x))
+                    || (k != null && k.equals(mergeKey(x)));
             if (same && seen.add(urlKey(x))) out.add(x);
         }
         return out;

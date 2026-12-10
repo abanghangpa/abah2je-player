@@ -95,4 +95,21 @@ public class DedupeTest {
         assertEquals(2, Dedupe.collapse(Arrays.asList(a, b), true, null, null).size());
         assertTrue(Dedupe.copiesOf(a, Arrays.asList(a, b)).isEmpty());
     }
+
+    @Test
+    public void sameLinkInTwoListsIsOneStreamWhateverTheNames() {
+        Channel a = ch("DW News", "https://amagi.tv/dw/playlist.m3u8", "TV");
+        Channel b = ch("DW English (1080p)", "https://amagi.tv/dw/playlist.m3u8", "News");
+        a.listTag = "ip2.m3u8";
+        b.listTag = "playlist.m3u";
+        assertEquals(1, Dedupe.collapse(Arrays.asList(a, b), true, null, null).size());
+    }
+
+    @Test
+    public void placeholderLinkInOneListKeepsEventsApart() {
+        Channel a = ch("FURY vs JOSHUA - Dec 11 (12:30 PM EST)", "https://x.br/ppv.m3u8", "FIGHTING RS");
+        Channel b = ch("PFL MENA 12: Al Khobar - Dec 12 (10:00 AM EST)", "https://x.br/ppv.m3u8", "FIGHTING RS");
+        a.listTag = b.listTag = "ip4.m3u";
+        assertEquals(2, Dedupe.collapse(Arrays.asList(a, b), true, null, null).size());
+    }
 }

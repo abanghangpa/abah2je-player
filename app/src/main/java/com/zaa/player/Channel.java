@@ -36,6 +36,10 @@ public final class Channel {
     public String hlsKey;
     /** Same-stream tag from the playlist (x-stream="…", set by abah2jer's own server), or null. */
     public String streamId;
+    /** Which file of the playlist the row came from (x-list="…", set by abah2jer's own server), or null. */
+    public String listTag;
+    /** The playlist (source id) the row belongs to; set when the library is built. */
+    public String sourceId;
 
     /** "sourceId|name": identifies the channel for favourites, offline status and quality. Set on load. */
     public String key;

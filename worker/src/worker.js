@@ -167,6 +167,7 @@ async function loadRepoM3uGroups(env, slices) {
     for (const ch of parseM3u(body, fileName)) {
       const gname = ch.group || fileName;
       if (!byName.has(gname)) byName.set(gname, { id: slug(gname), name: gname, channels: [] });
+      ch.list = sl.path; // which X001 file: the app treats one link in two files as one stream
       byName.get(gname).channels.push(ch);
     }
   }
@@ -513,7 +514,8 @@ async function playlist(url, env) {
       } else {
         const info = describe(ch);
         // same stream under another token/referer/http(s): one x-stream value, so the app shows one row
-        const stream = info.url ? ` x-stream="${(await sha256hex(streamKey(info.url))).slice(0, 16)}"` : "";
+        const stream = (info.url ? ` x-stream="${(await sha256hex(streamKey(info.url))).slice(0, 16)}"` : "")
+          + ` x-list="${attr(ch.list || "catalog")}"`;
         lines.push(`#EXTINF:-1${tvgId}${chno}${stream} group-title="${attr(g.name || "")}"${logo},${oneLine(ch.name)}`);
         lines.push(...channelTagLines(info));
         const id = await channelId(ch);

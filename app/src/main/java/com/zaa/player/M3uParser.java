@@ -43,7 +43,7 @@ public final class M3uParser {
 
         String name = null, group = null, logo = null, tvgId = null, extGrp = null;
         int chno = 0;
-        String streamId = null;
+        String streamId = null, listTag = null;
         Map<String, String> headers = new LinkedHashMap<>();
         boolean drm = false;
         String drmType = null, drmLicense = null, hlsKey = null;
@@ -62,7 +62,7 @@ public final class M3uParser {
                 if (upper.startsWith("#EXTINF")) {
                     name = group = logo = tvgId = extGrp = null;
                     chno = 0;
-                    streamId = null;
+                    streamId = listTag = null;
                     int colon = line.indexOf(':');
                     String body = colon >= 0 ? line.substring(colon + 1) : "";
                     int comma = findTitleComma(body);
@@ -87,6 +87,7 @@ public final class M3uParser {
                                 break;
                             case "tvg-name": tvgName = val; break;
                             case "x-stream": streamId = val; break;
+                            case "x-list": listTag = val; break;
                             case "user-agent":
                             case "http-user-agent":
                             case "http-referrer":
@@ -163,8 +164,9 @@ public final class M3uParser {
                     drmType, emptyToNull(drmLicense), emptyToNull(hlsKey)));
             if (chno > 0) out.get(out.size() - 1).chno = chno;
             if (notEmpty(streamId)) out.get(out.size() - 1).streamId = streamId;
+            if (notEmpty(listTag)) out.get(out.size() - 1).listTag = listTag;
             chno = 0;
-            streamId = null;
+            streamId = listTag = null;
 
             name = group = logo = tvgId = extGrp = null;
             headers = new LinkedHashMap<>();
