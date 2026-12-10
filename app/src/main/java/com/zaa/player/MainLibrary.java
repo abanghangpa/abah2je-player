@@ -1,0 +1,322 @@
+package com.zaa.player;
+
+import android.app.AlertDialog;
+import android.view.View;
+import android.widget.Toast;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Main screen: loading playlists, refreshing them and filtering the channel list.
+ * Part of {@link MainActivity}, split into layers to keep each file small: MainBase -> MainLibrary -> MainGroups -> MainOffline -> MainWatching -> MainRowActions -> MainParental -> MainSetupShare -> MainSettings -> MainActivity.
+ */
+abstract class MainLibrary extends MainBase {
+    static final int SYNC_FILTER_LIMIT = 3000;
+
+    static final Set<String> REFRESHED_THIS_LAUNCH = new HashSet<>();
+    final Map<String, String> loadErrors = new HashMap<>();
+    boolean firstLoadDone;
+
+    void setSources(List<Source> list) {
+        sources = list;
+        sourcesById.clear();
+        for (Source s : list) sourcesById.put(s.id, s);
+    }
+
+    // =====================================================================================
+    // Loading playlists
+    // =====================================================================================
+
+    void showEmpty() {
+        channelsBySource.clear();
+        rebuildGroups();
+        status.setText("No playlist yet. Open Settings → Playlists to add your M3U link, Xtream login or GitHub repo.");
+    }
+
+    void loadSources(final List<Source> which, final boolean refresh, final boolean background) {
+        final int token = loadToken;
+        for (final Source s : which) {
+            final boolean hadCache = Store.cacheFile(this, s.id).exists();
+            loadingCount++;
+            progress.setVisibility(View.VISIBLE);
+            if (background) status.setText("Updating " + nameOf(s) + "…");
+            else if (refresh || !hadCache) status.setText("Downloading " + nameOf(s) + "…");
+            else status.setText("Loading " + nameOf(s) + "…");
+            final String verb = background ? "Updating " : refresh || !hadCache ? "Downloading " : "Loading ";
+            final boolean showPartial = !hadCache && !background && !channelsBySource.containsKey(s.id);
+            final long[] lastShown = {0};
+            final ChannelLoader.Listener listener = new ChannelLoader.Listener() {
+                @Override
+                public void progress(String text) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastShown[0] < 250 && !text.startsWith("0 /")) return; // keep the screen calm
+                    lastShown[0] = now;
+                    runOnUiThread(() -> {
+                        if (isFinishing() || token != loadToken) return;
+                        status.setText(verb + nameOf(s) + ": " + text);
+                    });
+                }
+
+                @Override
+                public void partial(List<Channel> soFar) {
+                    if (!showPartial) return; // a refresh keeps showing the old channels until it's done
+                    runOnUiThread(() -> {
+                        if (isFinishing() || token != loadToken || building) return;
+                        channelsBySource.put(s.id, soFar);
+                        rebuildGroups(); // you can start watching while the rest download
+                    });
+                }
+            };
+            exec.execute(() -> {
+                List<Channel> list = null;
+                Throwable err = null;
+                long t0 = System.currentTimeMillis();
+                try {
+                    list = ChannelLoader.load(getApplicationContext(), s, refresh, listener);
+                    AppLog.i("playlist", nameOf(s) + ": " + list.size() + " channels "
+                            + (refresh || !hadCache ? "downloaded" : "from saved copy") + " in "
+                            + (System.currentTimeMillis() - t0) + " ms");
+                } catch (Throwable e) {
+                    err = e;
+                    AppLog.e("playlist", nameOf(s) + " couldn't load: " + e.getClass().getSimpleName()
+                            + " " + e.getMessage());
+                }
+                final List<Channel> result = list;
+                final Throwable error = err;
+                final String notice = ChannelLoader.takeNotice();
+                runOnUiThread(() -> {
+                    if (isFinishing() || token != loadToken) return;
+                    loadingCount = Math.max(0, loadingCount - 1);
+                    if (result != null) {
+                        if (refresh || !hadCache) REFRESHED_THIS_LAUNCH.add(s.id);
+                        loadErrors.remove(s.id);
+                        channelsBySource.put(s.id, result);
+                    } else {
+                        String msg = error.getMessage() != null ? error.getMessage() : error.getClass().getSimpleName();
+                        loadErrors.put(s.id, msg);
+                        if (!background && !channelsBySource.containsKey(s.id)) {
+                            channelsBySource.put(s.id, new ArrayList<>());
+                        }
+                    }
+                    if (notice != null) {
+                        Toast.makeText(MainLibrary.this, nameOf(s) + ": " + notice, Toast.LENGTH_LONG).show();
+                    } else if (result != null && !hadCache && !background && result.size() <= HUGE_PLAYLIST) {
+                        Toast.makeText(MainLibrary.this, String.format(Locale.US, "%s added: %,d channels",
+                                nameOf(s), result.size()), Toast.LENGTH_LONG).show();
+                    }
+                    if (result != null && !hadCache && !background && result.size() > HUGE_PLAYLIST) {
+                        adviseHugePlaylist(s, result.size());
+                    }
+                    rebuildGroups();
+                    if (loadingCount == 0) {
+                        if (!background) maybeAutoRefresh();
+                        checkOffline(refresh);
+                    }
+                });
+            });
+        }
+    }
+
+    void reloadEverything() {
+        final android.content.Context app = getApplicationContext();
+        modelExec.execute(() -> Store.cleanupOrphans(app)); // e.g. a deleted playlist's hidden entry
+        loadToken++;
+        loadingCount = 0;
+        setSources(Store.sources(this));
+        channelsBySource.clear();
+        loadErrors.clear();
+        if (sources.isEmpty()) {
+            showEmpty();
+            return;
+        }
+        loadSources(sources, false, false);
+    }
+
+    /** Big playlists cost real data to download: on mobile data, ask first. */
+    void askRefreshSelected() {
+        if (sources.isEmpty()) return;
+        String sid = sourceIdOfKey(selectedKey);
+        long kb = 0;
+        int big = 0;
+        for (Source s : sources) {
+            if (sid != null && !s.id.equals(sid)) continue;
+            if (isBig(s)) {
+                big++;
+                kb += Store.cacheFile(this, s.id).length() / 1024;
+            }
+        }
+        if (big == 0 || !isMeteredNetwork()) {
+            refreshSelected();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Refresh on mobile data?")
+                .setMessage(String.format(Locale.US, "This is a large playlist (about %,d MB). Lists that haven't "
+                        + "changed are skipped, but the first refresh can still use a lot of data.", Math.max(1, kb / 1024)))
+                .setPositiveButton("Refresh", (d, w) -> refreshSelected())
+                .setNegativeButton("Wait for Wi-Fi", null)
+                .show();
+    }
+
+    static final int BIG_PLAYLIST = 20000;
+    static final int HUGE_PLAYLIST = 50000;
+
+    /** Once, after adding a very large playlist: what it means for slower devices, and what to do. */
+    void adviseHugePlaylist(Source s, int count) {
+        android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        boolean lowRam = am != null && am.isLowRamDevice();
+        long maxMb = Runtime.getRuntime().maxMemory() / (1024 * 1024);
+        AppLog.i("playlist", String.format(Locale.US, "%s: %,d channels added; app memory limit %d MB%s",
+                nameOf(s), count, maxMb, lowRam ? " (low-memory device)" : ""));
+        new AlertDialog.Builder(this)
+                .setTitle(String.format(Locale.US, "%s added: %,d channels", nameOf(s), count))
+                .setMessage((lowRam ? "This device has little memory, so a playlist this big will likely be slow."
+                        : "On TV boxes with 2 GB of memory or less, a playlist this big can make the app slow.")
+                        + "\n\nIf it feels slow, untick lists you don't need: Playlists → edit "
+                        + nameOf(s) + " → Find playlists."
+                        + (Store.hideDuplicates(this) ? "\n\nThe same channel found in several lists is shown once." : "")
+                        + "\n\nChecking which channels work runs in the background, starting with your "
+                        + "favourites and the group you open.")
+                .setPositiveButton("OK", null)
+                .show();
+    }
+
+    boolean isBig(Source s) {
+        List<Channel> l = channelsBySource.get(s.id);
+        return l != null && l.size() > BIG_PLAYLIST;
+    }
+
+    boolean isMeteredNetwork() {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+                    getSystemService(CONNECTIVITY_SERVICE);
+            return cm != null && cm.isActiveNetworkMetered();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    void refreshSelected() {
+        if (sources.isEmpty()) return;
+        String sid = sourceIdOfKey(selectedKey);
+        List<Source> which = new ArrayList<>();
+        for (Source s : sources) if (sid == null || s.id.equals(sid)) which.add(s);
+        loadSources(which, true, false);
+    }
+
+    void maybeAutoRefresh() {
+        if (loadingCount > 0) return;
+        List<Source> due = new ArrayList<>();
+        boolean metered = isMeteredNetwork();
+        for (Source s : sources) {
+            if (!channelsBySource.containsKey(s.id) || !isRefreshDue(s)) continue;
+            if (metered && isBig(s)) { // large playlists wait for Wi-Fi to update on their own
+                AppLog.i("playlist", nameOf(s) + ": update due, waiting for Wi-Fi (on mobile data)");
+                continue;
+            }
+            due.add(s);
+        }
+        if (!due.isEmpty()) loadSources(due, true, true);
+    }
+
+    boolean isRefreshDue(Source s) {
+        if (s.refreshHours < 0) return false;
+        File cache = Store.cacheFile(this, s.id);
+        if (!cache.exists()) return false;
+        if (s.refreshHours == 0) return !REFRESHED_THIS_LAUNCH.contains(s.id);
+        long age = System.currentTimeMillis() - cache.lastModified();
+        return age >= s.refreshHours * 3600_000L;
+    }
+
+    void updateStatus() {
+        progress.setVisibility(loadingCount > 0 || building ? View.VISIBLE : View.GONE);
+        if (loadingCount > 0) return;
+        StringBuilder b = new StringBuilder();
+        int n = sources.size();
+        b.append(n).append(n == 1 ? " playlist · " : " playlists · ")
+                .append(String.format(Locale.US, "%,d channels", lib.uniqueAllCount));
+        if (!loadErrors.isEmpty()) {
+            List<String> bad = new ArrayList<>();
+            for (Source s : sources) if (loadErrors.containsKey(s.id)) bad.add(nameOf(s));
+            b.append(" · couldn't load ").append(android.text.TextUtils.join(", ", bad));
+            if (bad.size() == 1) b.append(" (").append(loadErrors.values().iterator().next()).append(')');
+        } else if (lib.endedCount > 0 && (lib.checkedCount >= lib.all.size() || !Store.sweepEnabled(this))) {
+            b.append(String.format(Locale.US, " · %,d ended live events hidden", lib.endedCount));
+        } else if (lib.all.size() > 0 && lib.checkedCount < lib.all.size() && Store.sweepEnabled(this)) {
+            int done = Math.min(lib.all.size(), lib.checkedCount + sweptNow.get());
+            b.append(String.format(Locale.US, " · %s %,d / %,d links", sweeping.get() ? "checking" : "checked",
+                    done, lib.all.size()));
+        } else {
+            b.append(" · long-press a channel to favourite");
+        }
+        status.setText(b.toString());
+    }
+
+    void applyLibrary(Library built) {
+        lib = built;
+        favCount = 0;
+        for (Channel c : lib.all) if (favs.contains(c.key)) favCount++;
+        if (!firstLoadDone && !lib.all.isEmpty()) {
+            firstLoadDone = true;
+            selectedKey = !lib.recentList.isEmpty() ? KEY_RECENT : favCount > 0 ? KEY_FAV : KEY_ALL;
+        }
+        if (resumeLastPending && !lib.recentList.isEmpty() && loadingCount == 0) {
+            resumeLastPending = false; // reopen the channel you watched last
+            openChannel(lib.recentList, 0);
+        }
+        applyPendingFavourite();
+        buildGroupKeys();
+        rebuildNumbers();
+        rebuildContinue();
+        requestFilter(true);
+        updateStatus();
+        startSweep();
+    }
+
+    // =====================================================================================
+    // Filtering (instant for small views, background for big ones)
+    // =====================================================================================
+
+    void requestFilter(final boolean keepPosition) {
+        handler.removeCallbacks(runFilter);
+        final String key = selectedKey;
+        final String q = search.getText().toString();
+        final boolean az = sortAz;
+        final boolean dup = Store.hideDuplicates(this);
+        final Library l = lib;
+        final int token = ++filterToken;
+        final int keepPos = keepPosition ? channelList.getFirstVisiblePosition() : 0;
+        int size = q.trim().isEmpty() ? l.baseListSizeHint(key) : l.all.size();
+        if (size <= SYNC_FILTER_LIMIT) {
+            applyView(l.filter(key, q, az, dup), keepPos);
+            return;
+        }
+        progress.setVisibility(View.VISIBLE);
+        filterExec.execute(() -> {
+            final Library.View v = l.filter(key, q, az, dup);
+            runOnUiThread(() -> {
+                if (isFinishing() || token != filterToken) return;
+                applyView(v, keepPos);
+                updateStatus();
+            });
+        });
+    }
+
+    void applyView(Library.View v, int keepPos) {
+        view = v;
+        shown = v.shown;
+        channelAdapter.notifyDataSetChanged();
+        // ListView caches fast-scroll sections; toggling makes it pick up the new letters
+        channelList.setFastScrollEnabled(false);
+        channelList.setFastScrollEnabled(true);
+        channelList.setSelection(keepPos > 0 && keepPos < shown.size() ? keepPos : 0);
+        prioritiseVisible();
+    }
+}

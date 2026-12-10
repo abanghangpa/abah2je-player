@@ -46,6 +46,13 @@ The app is built by GitHub Actions (`.github/workflows/build.yml`) on every push
 
 Keep an offline backup of the keystore. Without it, the app can never be updated again.
 
+## Code layout
+
+The two big screens are split into layers, one file per area. Each layer extends the one below it, and the last one is the real Activity. Shared fields and helpers live in the base layer. A method that a lower layer calls but a higher layer defines is declared `abstract` in the base.
+
+- **Main screen:** `MainBase` → `MainLibrary` (loading, refresh, filtering) → `MainGroups` (sidebar, chips, numbering) → `MainOffline` (offline checks, sweep) → `MainWatching` (Continue watching, links, favourites) → `MainRowActions` (rename, hide, delete) → `MainParental` (PIN, locks, screen time) → `MainSetupShare` (setup transfer, logs) → `MainSettings` → `MainActivity` (lifecycle, layout, navigation)
+- **Player screen:** `PlayerBase` → `PlayerDataMeter` (mobile data, network waits) → `PlayerRecovery` (errors, retries, backup copies) → `PlayerTracks` (quality, audio, captions) → `PlayerScreenTime` → `PlayerYouTube` (YouTube, skips, ad breaks) → `PlayerControls` (controls, info box, casting, menu) → `PlayerActivity` (lifecycle, starting and switching channels)
+
 ## Tests
 
 Unit tests for the parsing code live in `app/src/test`. They cover playlists, inline keys, Xtream links, GitHub repo links, Kodi add-on import, upstream hints and quality tiers. Run them with:
