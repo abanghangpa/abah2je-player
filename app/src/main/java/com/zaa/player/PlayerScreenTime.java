@@ -17,7 +17,7 @@ import androidx.media3.common.Player;
 
 /**
  * Player screen: screen-time limits and the parent PIN prompt.
- * Part of {@link PlayerActivity}, split into layers to keep each file small: PlayerBase -> PlayerDataMeter -> PlayerRecovery -> PlayerTracks -> PlayerScreenTime -> PlayerYouTube -> PlayerControls -> PlayerActivity.
+ * Part of {@link PlayerActivity}, split into layers to keep each file small: PlayerBase -> PlayerDataMeter -> PlayerRecovery -> PlayerTracks -> PlayerScreenTime -> PlayerYouTube -> PlayerControls -> PlayerEngine -> PlayerActivity.
  */
 abstract class PlayerScreenTime extends PlayerTracks {
 

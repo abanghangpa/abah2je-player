@@ -27,7 +27,7 @@ import com.zaa.player.CastController.TvTarget;
 
 /**
  * Player screen: on-screen controls, info box, TV seeking, casting, number entry and the player menu.
- * Part of {@link PlayerActivity}, split into layers to keep each file small: PlayerBase -> PlayerDataMeter -> PlayerRecovery -> PlayerTracks -> PlayerScreenTime -> PlayerYouTube -> PlayerControls -> PlayerActivity.
+ * Part of {@link PlayerActivity}, split into layers to keep each file small: PlayerBase -> PlayerDataMeter -> PlayerRecovery -> PlayerTracks -> PlayerScreenTime -> PlayerYouTube -> PlayerControls -> PlayerEngine -> PlayerActivity.
  */
 abstract class PlayerControls extends PlayerYouTube {
     TextView ctlName, ctlSub, ctlTile, ctlScreen, ctlQuality, ctlBehind;
