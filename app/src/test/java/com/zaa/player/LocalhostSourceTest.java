@@ -4,16 +4,17 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
-
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.InetAddress;
-import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.junit.After;
 import org.junit.Before;
@@ -29,41 +30,101 @@ public class LocalhostSourceTest {
     private static final Map<String, String> HEADERS =
             Collections.singletonMap("User-Agent", StreamHeaders.PLAYER_UA);
 
-    private HttpServer server;
+    /** A tiny web server (Android unit tests have no com.sun.net.httpserver): path -> type + body. */
+    private static final class LocalServer {
+        final Map<String, String[]> types = new ConcurrentHashMap<>();
+        final Map<String, byte[]> bodies = new ConcurrentHashMap<>();
+        final ServerSocket socket;
+        final Thread thread;
+
+        LocalServer() throws IOException {
+            socket = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
+            thread = new Thread(() -> {
+                while (!socket.isClosed()) {
+                    try {
+                        final Socket s = socket.accept();
+                        new Thread(() -> serve(s)).start();
+                    } catch (IOException e) {
+                        return; // closed
+                    }
+                }
+            });
+            thread.setDaemon(true);
+            thread.start();
+        }
+
+        int port() {
+            return socket.getLocalPort();
+        }
+
+        void route(String path, String type, byte[] body) {
+            types.put(path, new String[] {type});
+            bodies.put(path, body);
+        }
+
+        void route(String path, String type, String body) {
+            route(path, type, body.getBytes(StandardCharsets.UTF_8));
+        }
+
+        private void serve(Socket s) {
+            try (Socket c = s) {
+                BufferedReader in = new BufferedReader(
+                        new InputStreamReader(c.getInputStream(), StandardCharsets.ISO_8859_1));
+                String line = in.readLine();
+                if (line == null) return;
+                String[] parts = line.split(" ");
+                String method = parts.length > 0 ? parts[0] : "GET";
+                String path = parts.length > 1 ? parts[1] : "/";
+                int q = path.indexOf('?');
+                if (q >= 0) path = path.substring(0, q);
+                while ((line = in.readLine()) != null && !line.isEmpty()) {
+                    // headers are not needed
+                }
+                byte[] body = bodies.get(path);
+                String head;
+                if (body == null) {
+                    body = new byte[0];
+                    head = "HTTP/1.1 404 Not Found\r\n";
+                } else {
+                    head = "HTTP/1.1 200 OK\r\nContent-Type: " + types.get(path)[0] + "\r\n";
+                }
+                head += "Content-Length: " + body.length + "\r\nConnection: close\r\n\r\n";
+                OutputStream out = c.getOutputStream();
+                out.write(head.getBytes(StandardCharsets.ISO_8859_1));
+                if (!"HEAD".equals(method)) out.write(body);
+                out.flush();
+            } catch (IOException ignored) {
+                // the client hung up
+            }
+        }
+
+        void stop() throws IOException {
+            socket.close();
+        }
+    }
+
+    private LocalServer server;
     private String base;
 
     @Before
     public void start() throws Exception {
-        server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
-        server.createContext("/ch/559148_", ex -> send(ex, "application/vnd.apple.mpegurl",
-                "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=1280x720\nvariant.m3u8\n"));
-        server.createContext("/ch/variant.m3u8", ex -> send(ex, "application/vnd.apple.mpegurl",
-                "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nseg1.ts\n"));
+        server = new LocalServer();
+        server.route("/ch/559148_", "application/vnd.apple.mpegurl",
+                "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=1280x720\nvariant.m3u8\n");
+        server.route("/ch/variant.m3u8", "application/vnd.apple.mpegurl",
+                "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nseg1.ts\n");
         byte[] ts = new byte[376]; // two MPEG-TS packets
         ts[0] = 0x47;
         ts[188] = 0x47;
-        server.createContext("/ch/seg1.ts", ex -> sendBytes(ex, "video/mp2t", ts));
-        server.createContext("/playlist.m3u", ex -> send(ex, "audio/x-mpegurl",
-                "#EXTM3U\n#EXTINF:-1,Local\nhttp://localhost/ch/559148_\n"));
-        server.start();
-        base = "http://localhost:" + server.getAddress().getPort();
+        server.route("/ch/seg1.ts", "video/mp2t", ts);
+        server.route("/playlist.m3u", "audio/x-mpegurl",
+                "#EXTM3U\n#EXTINF:-1,Local\nhttp://localhost/ch/559148_\n");
+        base = "http://localhost:" + server.port();
     }
 
     @After
-    public void stop() {
-        server.stop(0);
-    }
-
-    private static void send(HttpExchange ex, String type, String body) throws IOException {
-        sendBytes(ex, type, body.getBytes(StandardCharsets.UTF_8));
-    }
-
-    private static void sendBytes(HttpExchange ex, String type, byte[] body) throws IOException {
-        ex.getResponseHeaders().set("Content-Type", type);
-        ex.sendResponseHeaders(200, body.length);
-        try (OutputStream out = ex.getResponseBody()) {
-            out.write(body);
-        }
+    public void stop() throws IOException {
+        server.stop();
     }
 
     // ── the channel check plays a localhost link ──
@@ -76,7 +137,7 @@ public class LocalhostSourceTest {
     @Test
     public void probePlaysLoopbackIpToo() {
         assertEquals(StreamProbe.ONLINE,
-                StreamProbe.check("http://127.0.0.1:" + server.getAddress().getPort() + "/ch/559148_", HEADERS));
+                StreamProbe.check("http://127.0.0.1:" + server.port() + "/ch/559148_", HEADERS));
     }
 
     @Test
@@ -87,7 +148,7 @@ public class LocalhostSourceTest {
 
     @Test
     public void probeIsOfflineWhenLocalServerSendsAWebPage() {
-        server.createContext("/ch/page", ex -> send(ex, "text/html", "<html><body>login</body></html>"));
+        server.route("/ch/page", "text/html", "<html><body>login</body></html>");
         assertEquals(StreamProbe.OFFLINE, StreamProbe.check(base + "/ch/page", HEADERS));
     }
 
