@@ -118,7 +118,10 @@ public final class Library {
         // Lists that strip key lines may link the same streams as lists that keep them: share
         // the key material between same-link copies before anything else looks at the channels
         List<Channel> every = new ArrayList<>();
-        for (List<Channel> l : in.channels.values()) every.addAll(l);
+        for (Map.Entry<String, List<Channel>> e : in.channels.entrySet()) {
+            for (Channel c : e.getValue()) c.sourceId = e.getKey(); // which playlist: see Dedupe.sameThing
+            every.addAll(e.getValue());
+        }
         Dedupe.shareKeys(every);
         Map<String, List<Channel>> visible = new HashMap<>();
         for (String sid : in.sourceIds) {
