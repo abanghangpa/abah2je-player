@@ -2,7 +2,11 @@
  * abah2jer gatekeeper Worker — access codes, 1 device per code, auto-merged catalogue
  *   GET /playlist?code=CODE&device=DEV   -> user's M3U = catalog.json (private) + every .m3u in X001 (public)
  *   GET /playlist?...&part=N             -> one part of it; the #EXTM3U line says x-abah2jer-parts="COUNT"
- *   GET /play/<id>.<ext>?code=CODE&device=DEV -> checks code+device, 302 to the real stream
+ *   GET /play/<id>.<ext>?code=CODE&device=DEV -> checks code+device, 302 to the real stream.
+ *        <id> is the channel itself, sealed (AES-GCM): "s" + its stream address, headers and
+ *        group. /play only opens it, so a tap never reads or searches the lists (that ran past the
+ *        Worker's CPU limit on big lists: HTTP 503, error 1102). Older 16-character ids still work
+ *        through the old lookup.
  *        <ext> matches the real stream (.mpd for DASH, .m3u8 for HLS, .ts / .mp4, or none when
  *        unknown) so players pick the right format. Only the redirect goes through the Worker:
  *        the player fetches the manifest and every segment straight from the origin and decrypts
@@ -531,7 +535,7 @@ async function playlist(url, env) {
           + ` x-list="${attr(ch.list || "catalog")}"`;
         lines.push(`#EXTINF:-1${tvgId}${chno}${stream} group-title="${attr(g.name || "")}"${logo},${oneLine(ch.name)}`);
         lines.push(...channelTagLines(info));
-        const id = await channelId(ch);
+        const id = (await sealPlayId(ch, g.id, info, env)) || (await channelId(ch));
         const ext = info.kind ? "." + info.kind : "";
         lines.push(`${base}/play/${encodeURIComponent(id)}${ext}?code=${code}&device=${device}${partArg}`);
       }
@@ -548,6 +552,15 @@ function attr(s) { return String(s).replace(/"/g, "'").replace(/[\r\n]/g, " "); 
 async function play(id, url, env) {
   const auth = await authorize(url, env);
   if (auth.error) return auth.error;
+  if (id.startsWith("s")) {
+    // a sealed link: everything needed is in it, so no list is read
+    const sealed = await openPlayId(id, env);
+    if (!sealed) { log("play_badlink", {}); return text("This link is out of date. Refresh the playlist.", 404); }
+    const allowed = allowedFilter(auth.user);
+    if (allowed && !allowed.has(sealed.g)) return text("Not found", 404);
+    const ch = sealed.s ? { uid: sealed.s, name: sealed.n || "" } : { url: sealed.u, headers: sealed.h || {}, name: sealed.n || "" };
+    return redirectTo(ch, url, auth, env);
+  }
   const plan = await repoPlan(env);
   const allowed = allowedFilter(auth.user);
   // the link names its part; links from before parts are looked up part by part
@@ -569,29 +582,86 @@ async function findChannel(id, groups, allowed, auth, url, env) {
     for (const ch of g.channels) {
       if (!ch || (!ch.url && !ch.uid) || (ch.url && isYouTube(ch.url))) continue;
       if ((await channelId(ch)) !== id) continue;
-      // a plain redirect: the player fetches the manifest and segments from the origin itself,
-      // with the headers the playlist gave it, and handles ClearKey on its own
-      const info = describe(ch);
-      const target = ch.uid ? await signStreamUrl(ch.uid, env) : info.url;
-      if (url.searchParams.get("web") === "1" && !ch.uid) {
-        // web player only: relay through /w/ (Cloudflare Stream already allows web pages)
-        const t = new URL(target);
-        const direct = url.searchParams.get("seg") === "direct" ? 1 : 0;
-        const token = await sealToken({ o: t.origin, h: info.headers, e: nowSec() + TOKEN_TTL_SECONDS, d: direct }, env);
-        log("play", { code: auth.user.code, name: ch.name, kind: info.kind || "unknown", via: direct ? "relay-manifest" : "relay" });
-        return new Response(null, {
-          status: 302,
-          headers: { Location: `${url.origin}/w/${token}${t.pathname}${t.search}`, "Cache-Control": "no-store" },
-        });
-      }
-      log("play", { code: auth.user.code, name: ch.name, kind: ch.uid ? "stream" : info.kind || "unknown" });
-      return new Response(null, {
-        status: 302,
-        headers: { Location: target, "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" },
-      });
+      return redirectTo(ch, url, auth, env);
     }
   }
   return null;
+}
+
+async function redirectTo(ch, url, auth, env) {
+  // a plain redirect: the player fetches the manifest and segments from the origin itself,
+  // with the headers the playlist gave it, and handles ClearKey on its own
+  const info = describe(ch);
+  const target = ch.uid ? await signStreamUrl(ch.uid, env) : info.url;
+  if (url.searchParams.get("web") === "1" && !ch.uid) {
+    // web player only: relay through /w/ (Cloudflare Stream already allows web pages)
+    const t = new URL(target);
+    const direct = url.searchParams.get("seg") === "direct" ? 1 : 0;
+    const token = await sealToken({ o: t.origin, h: info.headers, e: nowSec() + TOKEN_TTL_SECONDS, d: direct }, env);
+    log("play", { code: auth.user.code, name: ch.name, kind: info.kind || "unknown", via: direct ? "relay-manifest" : "relay" });
+    return new Response(null, {
+      status: 302,
+      headers: { Location: `${url.origin}/w/${token}${t.pathname}${t.search}`, "Cache-Control": "no-store" },
+    });
+  }
+  log("play", { code: auth.user.code, name: ch.name, kind: ch.uid ? "stream" : info.kind || "unknown" });
+  return new Response(null, {
+    status: 302,
+    headers: { Location: target, "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" },
+  });
+}
+
+// Sealed play links. The same channel always seals to the same id (the IV is an HMAC of the
+// contents), so a row keeps its link across playlist refreshes. The keys come from the same
+// secret as the web relay, under their own labels; changing that secret means apps must refresh.
+let playKeys = null; // { secret, enc, mac } — kept for the life of the isolate
+
+async function playKeysFor(env) {
+  const secret = env.PROXY_SECRET || env.ADMIN_KEY || env.GH_TOKEN;
+  if (!secret) return null;
+  if (playKeys && playKeys.secret === secret) return playKeys;
+  const te = new TextEncoder();
+  const encRaw = await crypto.subtle.digest("SHA-256", te.encode("abah2jer-play|" + secret));
+  const macRaw = await crypto.subtle.digest("SHA-256", te.encode("abah2jer-play-iv|" + secret));
+  playKeys = {
+    secret,
+    enc: await crypto.subtle.importKey("raw", encRaw, "AES-GCM", false, ["encrypt", "decrypt"]),
+    mac: await crypto.subtle.importKey("raw", macRaw, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]),
+  };
+  return playKeys;
+}
+
+/** "s" + sealed {u, h, s, g, n}; null when no secret is set (the old hash id is used then). */
+async function sealPlayId(ch, groupId, info, env) {
+  const keys = await playKeysFor(env);
+  if (!keys) return null;
+  const p = ch.uid ? { s: ch.uid, g: groupId } : { u: info.url, g: groupId };
+  if (!ch.uid && info.headers && Object.keys(info.headers).length) p.h = info.headers;
+  if (ch.name) p.n = String(ch.name).slice(0, 80);
+  const pt = new TextEncoder().encode(JSON.stringify(p));
+  const iv = new Uint8Array(await crypto.subtle.sign("HMAC", keys.mac, pt)).slice(0, 12);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, keys.enc, pt));
+  const all = new Uint8Array(12 + ct.length);
+  all.set(iv, 0);
+  all.set(ct, 12);
+  return "s" + b64url(all);
+}
+
+async function openPlayId(id, env) {
+  try {
+    const keys = await playKeysFor(env);
+    if (!keys) return null;
+    let t = id.slice(1).replace(/-/g, "+").replace(/_/g, "/");
+    while (t.length % 4) t += "=";
+    const all = Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
+    if (all.length < 29) return null;
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: all.slice(0, 12) }, keys.enc, all.slice(12));
+    const p = JSON.parse(new TextDecoder().decode(pt));
+    if (!p || (typeof p.u !== "string" && typeof p.s !== "string")) return null;
+    return p;
+  } catch (e) {
+    return null;
+  }
 }
 
 async function channelId(ch) {
