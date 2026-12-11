@@ -71,14 +71,16 @@ public class MainActivity extends MainSettings {
         playLinkRow = findViewById(R.id.playLinkRow);
         playLink.setOnClickListener(v -> {
             String t = search.getText().toString().trim();
-            if (isPlaylistPaste(t)) addPastedPlaylist(t);
+            if (RepoLists.isGithubM3u8(withScheme(t))) openPastedM3u8(t);
+            else if (isPlaylistPaste(t)) addPastedPlaylist(t);
             else playPastedLink(t);
         });
         findViewById(R.id.saveLink).setOnClickListener(v -> saveLinkDialog(search.getText().toString().trim()));
         search.setOnEditorActionListener((v, actionId, ev) -> {
             String t = search.getText().toString().trim();
             if (!looksLikeLink(t)) return false;
-            if (isPlaylistPaste(t)) addPastedPlaylist(t);
+            if (RepoLists.isGithubM3u8(withScheme(t))) openPastedM3u8(t);
+            else if (isPlaylistPaste(t)) addPastedPlaylist(t);
             else playPastedLink(t);
             return true;
         });
