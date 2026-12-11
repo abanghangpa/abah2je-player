@@ -46,6 +46,8 @@ public class SourceActivity extends Activity {
     private TextView repoStatus;
     /** Lists picked from the repo: {label, rawUrl}. */
     private final List<String[]> pickedParts = new ArrayList<>();
+    /** Several lists picked: save each as its own playlist instead of one playlist holding them all. */
+    private boolean splitParts;
     private List<String[]> foundLists;   // everything found in the repo
     private String foundFor;             // repo link the found lists belong to
     /** Folders confirmed (by looking inside two files) to hold one stream per file: one row each in the picker. */
@@ -320,6 +322,10 @@ public class SourceActivity extends Activity {
                 toast("Tap Find playlists and pick at least one list");
                 return;
             }
+            if (splitParts && !editing && pickedParts.size() > 1) {
+                saveSeparate();
+                return;
+            }
             source.type = Source.TYPE_REPO;
             source.repo = text(repoUrl);
             if (RepoLists.parse(source.repo) == null && !source.repo.contains("://")) source.repo = "https://" + source.repo;
@@ -518,6 +524,67 @@ public class SourceActivity extends Activity {
 
     // ---------- GitHub repo lists ----------
 
+    /** Most separate playlists made from one pick: more than this would bury the playlist menu. */
+    static final int MAX_SEPARATE = 100;
+
+    /** Several files picked: one playlist holding them all, or one playlist per file? */
+    private void askOneOrSeparate() {
+        final int n = pickedParts.size();
+        String[] choices = {
+                "One playlist  ·  all " + n + " files together",
+                n <= MAX_SEPARATE ? n + " separate playlists  ·  one per file"
+                        : n + " separate playlists  ·  too many (" + MAX_SEPARATE + " at most)"};
+        new AlertDialog.Builder(this)
+                .setTitle("Add " + n + " files as")
+                .setItems(choices, (d, which) -> {
+                    if (which == 1 && n > MAX_SEPARATE) {
+                        toast("Pick " + MAX_SEPARATE + " files or fewer to add them as separate playlists");
+                        splitParts = false;
+                    } else {
+                        splitParts = which == 1;
+                    }
+                    updateRepoStatus();
+                })
+                .show(); // closed without choosing: one playlist
+    }
+
+    /**
+     * Saves each picked file as its own playlist, named after the file (with the name you typed in front,
+     * if any). They don't pick up new lists by themselves: that would put every new file in every one.
+     */
+    private void saveSeparate() {
+        String prefix = source.name;
+        String repoLink = text(repoUrl);
+        if (RepoLists.parse(repoLink) == null && !repoLink.contains("://")) repoLink = "https://" + repoLink;
+        List<String> known = new ArrayList<>();
+        if (foundLists != null) for (String[] f : foundLists) known.add(f[2]);
+        String first = null;
+        for (String[] part : pickedParts) {
+            Source s = new Source();
+            s.type = Source.TYPE_REPO;
+            s.repo = repoLink;
+            s.parts = new ArrayList<>();
+            s.parts.add(part.clone());
+            s.autoAddNew = false;
+            s.knownPaths = new ArrayList<>(known);
+            s.lastRepoScan = foundLists != null ? System.currentTimeMillis() : 0;
+            s.userAgent = source.userAgent;
+            s.refreshHours = source.refreshHours;
+            s.drmType = source.drmType;
+            s.drmLicenseUrl = source.drmLicenseUrl;
+            String label = part[0] == null || part[0].isEmpty() ? "Playlist" : part[0];
+            s.name = prefix.isEmpty() ? label : prefix + " · " + label;
+            Store.saveSource(this, s);
+            Store.cacheFile(this, s.id).delete();
+            if (first == null) first = s.id;
+        }
+        AppLog.i("repo", "added " + pickedParts.size() + " separate playlists from " + AppLog.safe(repoLink));
+        Store.setCurrent(this, first);
+        toast(pickedParts.size() + " playlists added");
+        setResult(RESULT_OK);
+        finish();
+    }
+
     private void updateRepoStatus() {
         if (pickedParts.isEmpty()) {
             repoStatus.setText("No lists picked yet");
@@ -529,7 +596,8 @@ public class SourceActivity extends Activity {
             b.append(pickedParts.get(i)[0]);
         }
         if (pickedParts.size() > 4) b.append(" +").append(pickedParts.size() - 4).append(" more");
-        repoStatus.setText(pickedParts.size() + " files picked: " + b);
+        repoStatus.setText(pickedParts.size() + " files picked: " + b
+                + (splitParts ? "\nSaved as " + pickedParts.size() + " separate playlists" : ""));
     }
 
     private void findLists() {
@@ -843,8 +911,11 @@ public class SourceActivity extends Activity {
                 .setPositiveButton("Done", (d, w) -> {
                     pickedParts.clear();
                     for (int i = 0; i < n; i++) if (checked[i]) pickedParts.add(foundLists.get(i).clone());
+                    splitParts = false;
                     updateRepoStatus();
-                    if (pickedParts.size() > 150) {
+                    if (!editing && pickedParts.size() > 1) {
+                        askOneOrSeparate();
+                    } else if (pickedParts.size() > 150) {
                         toast(pickedParts.size() + " files picked. The first download can take a few minutes.");
                     }
                 })

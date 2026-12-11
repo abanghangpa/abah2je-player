@@ -147,6 +147,45 @@ public final class RepoLists {
         return m3u || github; // a .m3u8 elsewhere is usually a stream (HLS), not a list
     }
 
+    /**
+     * A .m3u8 file on GitHub: it may be a channel list or one stream (collector repos keep one HLS
+     * playlist per channel), so it has to be looked inside before deciding to play it or add it.
+     */
+    public static boolean isGithubM3u8(String link) {
+        if (link == null) return false;
+        String l = link.trim().toLowerCase(Locale.ROOT);
+        int cut = l.length();
+        for (char c : new char[]{'?', '#', '|'}) {
+            int i = l.indexOf(c);
+            if (i >= 0 && i < cut) cut = i;
+        }
+        String path = l.substring(0, cut);
+        if (!path.endsWith(".m3u8")) return false;
+        return path.contains("://github.com/") || path.contains("://www.github.com/")
+                || path.contains("://raw.githubusercontent.com/") || path.contains("://gist.githubusercontent.com/");
+    }
+
+    /** A channel name for a one-stream file from its link: ".../Web/main/TV3.m3u8" -> "TV3". */
+    public static String streamNameFromUrl(String link) {
+        String t = link == null ? "" : link.trim();
+        int cut = t.length();
+        for (char c : new char[]{'?', '#', '|'}) {
+            int i = t.indexOf(c);
+            if (i >= 0 && i < cut) cut = i;
+        }
+        t = t.substring(0, cut);
+        while (t.endsWith("/")) t = t.substring(0, t.length() - 1);
+        String file = t.substring(t.lastIndexOf('/') + 1);
+        try {
+            file = java.net.URLDecoder.decode(file.replace("+", "%2B"), "UTF-8");
+        } catch (Exception ignored) {
+        }
+        int dot = file.lastIndexOf('.');
+        String stem = dot >= 0 ? file.substring(0, dot) : file;
+        String name = tidyName(stem);
+        return name.isEmpty() ? "Stream" : name;
+    }
+
     /** GitHub "blob" / "raw" page links to a file become the direct file address. */
     public static String directFileUrl(String link) {
         String t = link.trim();

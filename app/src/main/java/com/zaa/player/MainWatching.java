@@ -160,7 +160,8 @@ abstract class MainWatching extends MainOffline {
             return;
         }
         boolean list = isPlaylistPaste(t);
-        playLink.setText(list ? (RepoLists.isRepoPage(withScheme(t)) ? "＋  Add this GitHub repo as a playlist"
+        playLink.setText(RepoLists.isGithubM3u8(withScheme(t)) ? "▶  Play this file (or add it, if it's a channel list)"
+                : list ? (RepoLists.isRepoPage(withScheme(t)) ? "＋  Add this GitHub repo as a playlist"
                 : WebFolders.isFolderLink(withScheme(t)) ? "＋  Find playlists on this site"
                 : "＋  Add this as a playlist")
                 : YouTube.isYouTube(withScheme(t)) ? "▶  Play this YouTube link" : "▶  Play this link");
@@ -238,11 +239,43 @@ abstract class MainWatching extends MainOffline {
         startActivityForResult(i, REQ_SOURCE);
     }
 
+    /**
+     * A pasted .m3u8 file on GitHub: looked inside first. One stream (e.g. TV3.m3u8) plays straight away,
+     * named after the file; a channel list is added as a playlist, as before.
+     */
+    void openPastedM3u8(String text) {
+        final String raw = RepoLists.directFileUrl(withScheme(text.trim()));
+        hideKeyboard();
+        Toast.makeText(this, "Opening the file…", Toast.LENGTH_SHORT).show();
+        probeExec.execute(() -> {
+            final Boolean stream = ChannelLoader.isOneStream(raw);
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                if (stream == null) {
+                    Toast.makeText(this, "Couldn't open that file. Check the link and your connection.",
+                            Toast.LENGTH_LONG).show();
+                } else if (stream) {
+                    search.setText("");
+                    playPastedLink(raw, RepoLists.streamNameFromUrl(raw));
+                } else {
+                    addPastedPlaylist(raw);
+                }
+            });
+        });
+    }
+
     /** Plays a pasted address once, without adding a playlist. "url|User-Agent=…" headers work too. */
     void playPastedLink(String text) {
+        playPastedLink(text, null);
+    }
+
+    /** As above, with a channel name (null: the link's host). */
+    void playPastedLink(String text, String given) {
         String t = withScheme(text.trim());
         String name = "Link";
-        if (YouTube.isYouTube(t)) {
+        if (given != null && !given.isEmpty()) {
+            name = given;
+        } else if (YouTube.isYouTube(t)) {
             name = "YouTube";
         } else {
             try {

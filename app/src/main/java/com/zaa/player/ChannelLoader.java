@@ -139,8 +139,20 @@ public final class ChannelLoader {
         } else if (Managed.isManaged(s) && Managed.authMode()) {
             list = loadManagedParts(ctx, s, listener);
         } else {
-            try (InputStream in = playlistStream(Http.open(ctx, s.url, s.userAgent))) {
-                list = M3uParser.parse(new InputStreamReader(in, StandardCharsets.UTF_8));
+            try (InputStream raw = playlistStream(Http.open(ctx, s.url, s.userAgent))) {
+                // a playlist link that is really one stream (an HLS file, e.g. TV3.m3u8 on GitHub) is one channel
+                java.io.BufferedInputStream in = new java.io.BufferedInputStream(raw, HEAD_BYTES);
+                in.mark(HEAD_BYTES);
+                byte[] head = readHead(in, HEAD_BYTES);
+                in.reset();
+                if (RepoLists.isHlsStream(new String(head, StandardCharsets.UTF_8))) {
+                    AppLog.i("load", "playlist link is one HLS stream: one channel");
+                    list = new ArrayList<>();
+                    list.add(new Channel(RepoLists.streamNameFromUrl(s.url), s.url, M3uParser.NO_GROUP, null, null,
+                            java.util.Collections.<String, String>emptyMap()));
+                } else {
+                    list = M3uParser.parse(new InputStreamReader(in, StandardCharsets.UTF_8));
+                }
             }
         }
         if (list.isEmpty()) throw new IOException("No channels found in this playlist");
@@ -580,11 +592,34 @@ public final class ChannelLoader {
     /** GitHub cut the last repo listing short (repos with ~100,000+ files): some lists may be missing. */
     public static volatile boolean lastListingCut;
 
+    /** How much of a download is looked at to tell one HLS stream from a channel list. */
+    static final int HEAD_BYTES = 64 * 1024;
+
+    /** Up to {@code max} bytes from the start of {@code in} (fewer if it ends first). */
+    static byte[] readHead(InputStream in, int max) throws IOException {
+        byte[] buf = new byte[max];
+        int n = 0, r;
+        while (n < max && (r = in.read(buf, n, max - n)) > 0) n += r;
+        return java.util.Arrays.copyOf(buf, n);
+    }
+
+    /**
+     * A pasted .m3u8 file: TRUE if it is one stream (play it), FALSE if it is a channel list (add it),
+     * null when it couldn't be downloaded.
+     */
+    public static Boolean isOneStream(String url) {
+        try (InputStream in = Http.open(null, url, null)) {
+            return RepoLists.isHlsStream(new String(readHead(in, HEAD_BYTES), StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            AppLog.w("link", "couldn't look inside " + AppLog.safe(url) + ": " + e.getMessage());
+            return null;
+        }
+    }
+
     /** Looks inside a file of a suspected stream folder: true if it's one stream (HLS), not a playlist. */
     public static boolean isStreamFile(String rawUrl) {
         try (InputStream in = Http.open(null, rawUrl, null)) {
-            byte[] head = Http.readAll(in, 64 * 1024);
-            return RepoLists.isHlsStream(new String(head, StandardCharsets.UTF_8));
+            return RepoLists.isHlsStream(new String(readHead(in, HEAD_BYTES), StandardCharsets.UTF_8));
         } catch (Exception e) {
             return false;
         }
