@@ -149,6 +149,11 @@ public class SourceActivity extends Activity {
             if (RepoLists.isRepoPage(pasted)) {
                 type.check(R.id.typeRepo);
                 repoUrl.setText(pasted);
+            } else if (RepoLists.accountOf(pasted) != null) {
+                // a GitHub account: pick one of its repos straight away
+                type.check(R.id.typeRepo);
+                repoUrl.setText(pasted);
+                repoUrl.post(this::findLists);
             } else if (WebFolders.isFolderLink(pasted)) {
                 // a site or folder: look through it for playlists straight away
                 type.check(R.id.typeRepo);
@@ -324,6 +329,10 @@ public class SourceActivity extends Activity {
             }
             if (splitParts && !editing && pickedParts.size() > 1) {
                 saveSeparate();
+                return;
+            }
+            if (RepoLists.accountOf(text(repoUrl)) != null) {
+                toast("That's a GitHub account: tap Find playlists and pick one of its repos first");
                 return;
             }
             source.type = Source.TYPE_REPO;
@@ -604,8 +613,13 @@ public class SourceActivity extends Activity {
         String typed = text(repoUrl);
         if (RepoLists.parse(typed) == null && !typed.isEmpty() && !typed.contains("://")) typed = "https://" + typed;
         final String link = typed;
+        final String account = RepoLists.accountOf(link);
+        if (account != null) {
+            pickAccountRepo(account);
+            return;
+        }
         if (RepoLists.parse(link) == null && !WebFolders.isWebLink(link)) {
-            toast("Enter a GitHub repo link or a web folder link");
+            toast("Enter a GitHub repo or account link, or a web folder link");
             return;
         }
         final String where = ChannelLoader.listsDisplay(link);
@@ -623,7 +637,7 @@ public class SourceActivity extends Activity {
                 runOnUiThread(() -> {
                     if (isFinishing()) return;
                     if (found.isEmpty()) {
-                        repoStatus.setText(RepoLists.parse(link) != null ? "No .m3u playlists found there"
+                        repoStatus.setText(RepoLists.parse(link) != null ? "No playlists (.m3u or .txt) found there"
                                 : "No playlists or JSON channel lists found in those folders");
                         return;
                     }
@@ -651,6 +665,47 @@ public class SourceActivity extends Activity {
                         + (pickedParts.isEmpty() ? "" : ". Your picked lists still work.")));
             }
         });
+    }
+
+    /** A GitHub account link: lists its repos to pick one, then looks for that repo's lists. */
+    private void pickAccountRepo(final String owner) {
+        repoStatus.setText("Looking for " + owner + "'s repos…");
+        Executors.newSingleThreadExecutor().execute(() -> {
+            try {
+                final List<String[]> repos = ChannelLoader.accountRepos(getApplicationContext(), owner);
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    if (repos.isEmpty()) {
+                        repoStatus.setText(owner + " has no public repos");
+                        return;
+                    }
+                    if (repos.size() == 1) {
+                        openAccountRepo(owner, repos.get(0)[0]);
+                        return;
+                    }
+                    repoStatus.setText(repos.size() + " repos in " + owner + ": pick one");
+                    CharSequence[] names = new CharSequence[repos.size()];
+                    for (int i = 0; i < names.length; i++) {
+                        String[] r = repos.get(i);
+                        names[i] = r[1].isEmpty() ? r[0] : r[0] + "\n" + (r[1].length() > 80 ? r[1].substring(0, 79) + "…" : r[1]);
+                    }
+                    new AlertDialog.Builder(this)
+                            .setTitle(owner + "'s repos")
+                            .setItems(names, (d, w) -> openAccountRepo(owner, repos.get(w)[0]))
+                            .setNegativeButton("Cancel", null)
+                            .show();
+                });
+            } catch (final Exception e) {
+                final String why = ChannelLoader.listsError("https://github.com/" + owner, e);
+                AppLog.e("repo", owner + ": couldn't list repos (" + why + ")");
+                runOnUiThread(() -> repoStatus.setText("Couldn't read " + owner + "'s repos: " + why));
+            }
+        });
+    }
+
+    private void openAccountRepo(String owner, String repo) {
+        repoUrl.setText("https://github.com/" + owner + "/" + repo);
+        findLists();
     }
 
     /** Folder part of a list's path ("LiveTV/Malaysia/LiveTV.m3u" -> "LiveTV/Malaysia"), "(top)" at the top. */

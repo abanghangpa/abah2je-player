@@ -627,7 +627,12 @@ public final class ChannelLoader {
 
     /** Why finding a GitHub repo's or web folder's lists failed, in plain words. */
     public static String listsError(String link, Exception e) {
-        if (RepoLists.parse(link) != null) return repoError(e);
+        if (RepoLists.parse(link) != null || RepoLists.accountOf(link) != null) {
+            if (e instanceof Http.HttpError && ((Http.HttpError) e).code == 404 && RepoLists.accountOf(link) != null) {
+                return "no GitHub account by that name";
+            }
+            return repoError(e);
+        }
         if (e instanceof Http.HttpError && ((Http.HttpError) e).code == 404) return "not found (check the link)";
         return e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
     }
@@ -658,6 +663,37 @@ public final class ChannelLoader {
         AppLog.i("repo", WebFolders.display(link) + ": " + l.size() + " lists found in web folders ("
                 + (System.currentTimeMillis() - t0) / 1000 + " s)");
         return l;
+    }
+
+    /**
+     * The repos of a GitHub user or organisation, most recently updated first, as {name, description}.
+     * GitHub's API first; its account page when the hourly limit is used up.
+     */
+    public static List<String[]> accountRepos(Context ctx, String owner) throws Exception {
+        List<String[]> out = new ArrayList<>();
+        try {
+            for (int page = 1; page <= 3; page++) {
+                JSONArray a = new JSONArray(Http.getString(ctx, "https://api.github.com/users/" + owner
+                        + "/repos?per_page=100&sort=pushed&page=" + page, null));
+                for (int i = 0; i < a.length(); i++) {
+                    JSONObject r = a.getJSONObject(i);
+                    if (r.optBoolean("private", false)) continue;
+                    String about = r.optString("description", "");
+                    if ("null".equals(about)) about = "";
+                    if (r.optBoolean("fork", false)) about = about.isEmpty() ? "fork" : "fork · " + about;
+                    out.add(new String[]{r.optString("name"), about});
+                }
+                if (a.length() < 100) break;
+            }
+        } catch (Http.HttpError e) {
+            if (e.code != 403 && e.code != 429) throw e;
+            AppLog.w("repo", owner + ": GitHub refused the repo list (HTTP " + e.code + "); reading the account page");
+            String html = Http.getString(ctx, "https://github.com/" + owner + "?tab=repositories", null);
+            for (String name : RepoLists.reposInAccountPage(owner, html)) out.add(new String[]{name, ""});
+            if (out.isEmpty()) throw e;
+        }
+        AppLog.i("repo", owner + ": " + out.size() + " public repos");
+        return out;
     }
 
     /** The link's HTML if it's a web page (a site or folder), else null. */

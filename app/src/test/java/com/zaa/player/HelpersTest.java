@@ -179,4 +179,23 @@ public class HelpersTest {
         assertTrue(RepoLists.isTextLink("http://site.test/live.TXT?x=1"));
         assertFalse(RepoLists.isTextLink("http://site.test/live.m3u8"));
     }
+
+    @Test
+    public void githubAccountLinks() {
+        assertEquals("Jstore7", RepoLists.accountOf("https://github.com/Jstore7/"));
+        assertEquals("Jstore7", RepoLists.accountOf("github.com/Jstore7"));
+        assertEquals("Jstore7", RepoLists.accountOf("https://www.github.com/Jstore7?tab=repositories"));
+        assertEquals("some-org", RepoLists.accountOf("https://github.com/orgs/some-org/repositories"));
+        assertNull("a repo, not an account", RepoLists.accountOf("https://github.com/Jstore7/iptv"));
+        assertNull(RepoLists.accountOf("https://github.com/features"));
+        assertNull(RepoLists.accountOf("https://github.com/"));
+        assertNull(RepoLists.accountOf("https://example.com/Jstore7"));
+        assertFalse(RepoLists.isRepoPage("https://github.com/Jstore7/"));
+        assertFalse("an account isn't crawled as a web folder", WebFolders.isFolderLink("https://github.com/Jstore7/"));
+
+        String html = "<a href=\"/Jstore7/tv-list\" itemprop=\"name codeRepository\" >tv-list</a>"
+                + "<a href=\"/Jstore7/other.repo\" itemprop=\"name codeRepository\">x</a>"
+                + "<a href=\"/Jstore7/tv-list/stargazers\">1</a><a href=\"/someone/else\" itemprop=\"name codeRepository\">";
+        assertEquals(java.util.Arrays.asList("tv-list", "other.repo"), RepoLists.reposInAccountPage("Jstore7", html));
+    }
 }

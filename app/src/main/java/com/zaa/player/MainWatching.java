@@ -162,6 +162,7 @@ abstract class MainWatching extends MainOffline {
         boolean list = isPlaylistPaste(t);
         playLink.setText(RepoLists.isGithubM3u8(withScheme(t)) ? "▶  Play this file (or add it, if it's a channel list)"
                 : list ? (RepoLists.isRepoPage(withScheme(t)) ? "＋  Add this GitHub repo as a playlist"
+                : RepoLists.accountOf(withScheme(t)) != null ? "＋  Pick a repo from this GitHub account"
                 : WebFolders.isFolderLink(withScheme(t)) ? "＋  Find playlists on this site"
                 : "＋  Add this as a playlist")
                 : YouTube.isYouTube(withScheme(t)) ? "▶  Play this YouTube link" : "▶  Play this link");
