@@ -24,8 +24,9 @@
  *   #KODIPROP lines (manifest type, ClearKey licence keys, stream headers…),
  *   #EXTVLCOPT http-user-agent / http-referrer / http-origin, #EXTHTTP, and |Header=… suffixes.
  *   GET /reset?code=CODE&admin=ADMIN_KEY -> clears a code's device binding
- *   GET /codes?admin=ADMIN_KEY           -> every code in users.json: used or not, first used,
- *        last seen (HTML; add &format=json for JSON)
+ *   GET /codes                           -> admin page (asks for ADMIN_PANEL_KEY): every code in
+ *        users.json, used or not, first used, last seen; can clear a code's device
+ *   POST /codes/data, /codes/reset       -> what that page calls, with the key in X-Admin-Key
  *   GET /update                          -> the app's latest release as JSON (version, name, plain
  *        notes, size, sha256, apk link on this Worker). Read from the app repo's releases here on
  *        the server, so the app never talks to GitHub and the repo can be private (set APP_GH_TOKEN).
@@ -35,6 +36,7 @@
  */
 
 import PLAYER_HTML from "./player.html";
+import CODES_HTML from "./codes.html";
 
 const TOKEN_TTL_SECONDS = 6 * 60 * 60;
 // The X001 lists are served in parts so no single request runs past the Worker's CPU limit
@@ -57,9 +59,14 @@ export default {
       if (url.pathname.startsWith("/w/") && (request.method === "GET" || request.method === "HEAD")) {
         return relay(request, url, env);
       }
+      if (url.pathname === "/codes/data" && request.method === "POST") return codesData(request, env);
+      if (url.pathname === "/codes/reset" && request.method === "POST") return codesReset(request, env);
       if (request.method !== "GET" && request.method !== "HEAD") return text("Method not allowed", 405);
       if (url.pathname === "/reset") return reset(url, env);
-      if (url.pathname === "/codes") return codesPage(url, env);
+      if (url.pathname === "/codes") {
+        return new Response(CODES_HTML, { headers: { "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer" } });
+      }
       if (url.pathname === "/playlist") return playlist(url, env);
       if (url.pathname === "/update") return updateInfo(url, env);
       if (url.pathname === "/apk") return apkDownload(request, env);
@@ -692,13 +699,35 @@ async function reset(url, env) {
 }
 
 /**
- * Admin page: every code in users.json with whether it has been used (bound to a device), when it
- * was first used and when it was last seen. Codes used before first/seen were recorded show
- * "used" with no date until the device is next seen. Also lists bindings for codes no longer in users.json.
+ * The /codes page's key, sent in the X-Admin-Key header (never in the address). ADMIN_PANEL_KEY is
+ * its own secret, so setting or changing it doesn't touch the key that seals channel links.
  */
-async function codesPage(url, env) {
-  if (!env.ADMIN_KEY || (url.searchParams.get("admin") || "") !== env.ADMIN_KEY) return text("Forbidden", 403);
-  if (!env.BINDINGS) return text("Server not configured (no device store)", 500);
+function isAdmin(request, env) {
+  const given = request.headers.get("X-Admin-Key") || "";
+  const keys = [env.ADMIN_PANEL_KEY, env.ADMIN_KEY].filter((k) => k && k.length >= 12);
+  return given.length > 0 && keys.some((k) => sameText(given, k));
+}
+
+function sameText(a, b) {
+  if (a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+
+const NO_STORE = { "Cache-Control": "no-store", "Content-Type": "application/json; charset=utf-8" };
+
+/**
+ * Every code in users.json with whether it has been used (bound to a device), when it was first
+ * used and when it was last seen; also bindings for codes no longer in users.json. Codes bound
+ * before first/seen were recorded have no first date.
+ */
+async function codesData(request, env) {
+  if (!isAdmin(request, env)) {
+    log("admin_denied", {});
+    return new Response(JSON.stringify({ error: "Wrong key" }), { status: 403, headers: NO_STORE });
+  }
+  if (!env.BINDINGS) return new Response(JSON.stringify({ error: "No device store" }), { status: 500, headers: NO_STORE });
   const users = await loadJson(env, env.GH_USERS_PATH || "users.json");
   const binds = new Map();
   let cursor;
@@ -707,42 +736,31 @@ async function codesPage(url, env) {
     for (const k of page.keys) binds.set(k.name.slice(5), k.metadata || {});
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
+  const iso = (t) => (t ? new Date(t).toISOString() : null);
   const rows = [];
   for (const u of Array.isArray(users) ? users : []) {
     if (!u || !u.code) continue;
     const b = binds.get(u.code);
     binds.delete(u.code);
     rows.push({ code: u.code, name: u.name || "", active: u.active !== false, used: !!b,
-      first: (b && b.first) || null, seen: (b && b.seen) || null });
+      first: iso(b && b.first), seen: iso(b && b.seen) });
   }
   for (const [code, b] of binds) {
-    rows.push({ code, name: "(not in users.json)", active: false, used: true, first: b.first || null, seen: b.seen || null });
+    rows.push({ code, name: "", missing: true, active: false, used: true, first: iso(b.first), seen: iso(b.seen) });
   }
-  const used = rows.filter((r) => r.used).length;
-  const headers = { "Cache-Control": "no-store", "X-Robots-Tag": "noindex" };
-  if (url.searchParams.get("format") === "json") {
-    const iso = (t) => (t ? new Date(t).toISOString() : null);
-    return new Response(JSON.stringify({ total: rows.length, used,
-      codes: rows.map((r) => ({ ...r, first: iso(r.first), seen: iso(r.seen) })) }, null, 2),
-    { headers: { ...headers, "Content-Type": "application/json; charset=utf-8" } });
-  }
-  const tz = env.ADMIN_TZ || "Asia/Kuala_Lumpur";
-  const when = (t) => (t ? new Date(t).toLocaleString("en-GB", { timeZone: tz, dateStyle: "medium", timeStyle: "short" }) : "");
-  const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  const body = rows.map((r) => `<tr class="${r.used ? "used" : "free"}${r.active ? "" : " off"}">` +
-    `<td>${esc(r.code)}</td><td>${esc(r.name)}</td>` +
-    `<td>${r.used ? "Used" : "Not used"}${r.active ? "" : " · disabled"}</td>` +
-    `<td>${r.used ? esc(when(r.first) || "before tracking") : ""}</td><td>${esc(when(r.seen))}</td></tr>`).join("");
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>abah2jer codes</title><style>
-body{font:15px system-ui,sans-serif;margin:16px;color:#222}h1{font-size:20px;margin:0 0 4px}p{margin:0 0 12px;color:#555}
-table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #e5e5e5;white-space:nowrap}
-th{background:#f5f5f5;position:sticky;top:0}tr.free td:nth-child(3){color:#1a7f37;font-weight:600}tr.off{color:#999}
-.wrap{overflow-x:auto}</style></head><body>
-<h1>Access codes</h1><p>${used} of ${rows.length} used · times in ${esc(tz)}</p>
-<div class="wrap"><table><thead><tr><th>Code</th><th>Name</th><th>Status</th><th>First used</th><th>Last seen</th></tr></thead>
-<tbody>${body}</tbody></table></div></body></html>`;
-  return new Response(html, { headers: { ...headers, "Content-Type": "text/html; charset=utf-8" } });
+  return new Response(JSON.stringify({ total: rows.length, used: rows.filter((r) => r.used).length, codes: rows }),
+    { headers: NO_STORE });
+}
+
+/** Clears a code's device, so its user can sign in on a new one. Body: {"code":"…"}. */
+async function codesReset(request, env) {
+  if (!isAdmin(request, env)) return new Response(JSON.stringify({ error: "Wrong key" }), { status: 403, headers: NO_STORE });
+  let code = "";
+  try { code = String((await request.json()).code || "").trim(); } catch (e) { /* bad body */ }
+  if (!code) return new Response(JSON.stringify({ error: "Missing code" }), { status: 400, headers: NO_STORE });
+  if (env.BINDINGS) await env.BINDINGS.delete("bind:" + code);
+  log("admin_reset", { code });
+  return new Response(JSON.stringify({ ok: true, code }), { headers: NO_STORE });
 }
 
 async function signStreamUrl(uid, env) {

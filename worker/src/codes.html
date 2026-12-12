@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>abah2jer · access codes</title>
+<style>
+  :root { --ink:#1d1f23; --muted:#646a73; --line:#e4e6ea; --bg:#f6f7f9; --ok:#1a7f37; --warn:#b54708; --accent:#2457c5; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:var(--bg); }
+  main { max-width:960px; margin:0 auto; padding:20px 16px 40px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 16px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:16px; }
+  form.login { max-width:380px; display:grid; gap:10px; }
+  input[type=password], input[type=search] { width:100%; padding:9px 11px; border:1px solid #c9ccd2; border-radius:8px; font:inherit; }
+  label.tick { display:flex; gap:8px; align-items:center; color:var(--muted); font-size:14px; }
+  button { font:inherit; padding:8px 14px; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:#fff; cursor:pointer; }
+  button.plain { background:#fff; color:var(--ink); border-color:#c9ccd2; }
+  button.small { padding:3px 10px; font-size:13px; }
+  .err { color:#b42318; min-height:1.2em; margin:0; font-size:14px; }
+  .bar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:12px; }
+  .bar input { flex:1 1 220px; }
+  .stats { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px; }
+  .stat { background:#fff; border:1px solid var(--line); border-radius:10px; padding:10px 14px; min-width:120px; }
+  .stat b { display:block; font-size:22px; }
+  .stat span { color:var(--muted); font-size:13px; }
+  .filters button { background:#fff; color:var(--ink); border-color:#c9ccd2; padding:5px 12px; font-size:14px; }
+  .filters button.on { background:var(--ink); color:#fff; border-color:var(--ink); }
+  .wrap { overflow-x:auto; background:#fff; border:1px solid var(--line); border-radius:10px; }
+  table { border-collapse:collapse; width:100%; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { background:#fafbfc; font-size:13px; color:var(--muted); font-weight:600; }
+  tr:last-child td { border-bottom:0; }
+  td.code { font-family:ui-monospace,Menlo,Consolas,monospace; }
+  .pill { display:inline-block; padding:1px 9px; border-radius:99px; font-size:13px; font-weight:600; }
+  .pill.used { background:#eef3ff; color:var(--accent); }
+  .pill.free { background:#e9f7ee; color:var(--ok); }
+  .pill.off { background:#f1f2f4; color:var(--muted); }
+  tr.dim td { color:#9aa0a8; }
+  .note { color:var(--warn); font-size:13px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Access codes</h1>
+  <p class="sub">Which codes from users.json have been used, and when.</p>
+
+  <section id="login" class="card">
+    <form class="login" id="loginForm" autocomplete="off">
+      <label for="key">Admin key</label>
+      <input id="key" type="password" autocomplete="current-password" required>
+      <label class="tick"><input id="remember" type="checkbox"> Remember on this browser</label>
+      <div><button type="submit">Open</button></div>
+      <p class="err" id="loginErr"></p>
+    </form>
+  </section>
+
+  <section id="panel" hidden>
+    <div class="stats" id="stats"></div>
+    <div class="bar">
+      <input id="q" type="search" placeholder="Search code or name">
+      <div class="filters" id="filters">
+        <button type="button" data-f="all" class="on">All</button>
+        <button type="button" data-f="used">Used</button>
+        <button type="button" data-f="free">Not used</button>
+      </div>
+      <button type="button" class="plain" id="refresh">Refresh</button>
+      <button type="button" class="plain" id="logout">Sign out</button>
+    </div>
+    <p class="err" id="panelErr"></p>
+    <div class="wrap">
+      <table>
+        <thead><tr><th>Code</th><th>Name</th><th>Status</th><th>First used</th><th>Last seen</th><th></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <p class="sub" style="margin-top:10px">Times are Malaysia time. "Last seen" updates at most every 6 hours.
+      "Clear device" lets that code sign in on a new phone or TV box.</p>
+  </section>
+</main>
+<script>
+(() => {
+  const STORE = "abah2jer-admin-key";
+  const $ = (id) => document.getElementById(id);
+  let key = "", data = null, filter = "all";
+
+  const remembered = (() => { try { return localStorage.getItem(STORE) || ""; } catch (e) { return ""; } })();
+
+  const when = (iso) => iso ? new Date(iso).toLocaleString("en-GB",
+    { timeZone: "Asia/Kuala_Lumpur", dateStyle: "medium", timeStyle: "short" }) : "";
+
+  async function call(path, body) {
+    const r = await fetch(path, { method: "POST", cache: "no-store",
+      headers: { "X-Admin-Key": key, "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+    let j = {};
+    try { j = await r.json(); } catch (e) { /* not JSON */ }
+    if (!r.ok) throw Object.assign(new Error(j.error || ("Error " + r.status)), { status: r.status });
+    return j;
+  }
+
+  async function load() {
+    $("panelErr").textContent = "";
+    try {
+      data = await call("/codes/data");
+      render();
+      return true;
+    } catch (e) {
+      if (e.status === 403) { signOut("Wrong admin key."); return false; }
+      $("panelErr").textContent = "Couldn't load the codes: " + e.message;
+      return false;
+    }
+  }
+
+  function render() {
+    const q = $("q").value.trim().toLowerCase();
+    const s = $("stats");
+    s.replaceChildren();
+    for (const [n, label] of [[data.total, "codes"], [data.used, "used"], [data.total - data.used, "not used"]]) {
+      const d = document.createElement("div"); d.className = "stat";
+      const b = document.createElement("b"); b.textContent = n;
+      const sp = document.createElement("span"); sp.textContent = label;
+      d.append(b, sp); s.append(d);
+    }
+    const tb = $("rows");
+    tb.replaceChildren();
+    const list = data.codes.filter((r) =>
+      (filter === "all" || (filter === "used") === r.used) &&
+      (!q || r.code.toLowerCase().includes(q) || (r.name || "").toLowerCase().includes(q)));
+    for (const r of list) {
+      const tr = document.createElement("tr");
+      if (!r.active) tr.className = "dim";
+      const td = (t, cls) => { const c = document.createElement("td"); if (cls) c.className = cls; if (t != null) c.textContent = t; tr.append(c); return c; };
+      td(r.code, "code");
+      const nameCell = td(r.missing ? "" : r.name);
+      if (r.missing) { const n = document.createElement("span"); n.className = "note"; n.textContent = "not in users.json"; nameCell.append(n); }
+      const st = td(null);
+      const pill = document.createElement("span");
+      pill.className = "pill " + (r.used ? "used" : "free");
+      pill.textContent = r.used ? "Used" : "Not used";
+      st.append(pill);
+      if (!r.active && !r.missing) { const o = document.createElement("span"); o.className = "pill off"; o.style.marginLeft = "6px"; o.textContent = "Disabled"; st.append(o); }
+      td(r.used ? (when(r.first) || "before tracking") : "");
+      td(when(r.seen));
+      const act = td(null);
+      if (r.used) {
+        const btn = document.createElement("button");
+        btn.type = "button"; btn.className = "plain small"; btn.textContent = "Clear device";
+        btn.onclick = async () => {
+          if (!confirm("Clear the device for " + r.code + "? Its user can then sign in on a new device.")) return;
+          btn.disabled = true;
+          try { await call("/codes/reset", { code: r.code }); await load(); }
+          catch (e) { btn.disabled = false; $("panelErr").textContent = "Couldn't clear it: " + e.message; }
+        };
+        act.append(btn);
+      }
+      tb.append(tr);
+    }
+    if (!list.length) {
+      const tr = document.createElement("tr"), c = document.createElement("td");
+      c.colSpan = 6; c.textContent = "No codes match."; c.style.color = "#646a73"; tr.append(c); tb.append(tr);
+    }
+  }
+
+  function signOut(msg) {
+    key = ""; data = null;
+    try { localStorage.removeItem(STORE); } catch (e) { /* ignore */ }
+    $("panel").hidden = true; $("login").hidden = false;
+    $("key").value = ""; $("loginErr").textContent = msg || "";
+    $("key").focus();
+  }
+
+  $("loginForm").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    key = $("key").value.trim();
+    if (!key) return;
+    $("loginErr").textContent = "Checking…";
+    $("login").hidden = true; $("panel").hidden = false;
+    if (await load()) {
+      try { if ($("remember").checked) localStorage.setItem(STORE, key); else localStorage.removeItem(STORE); } catch (e) { /* ignore */ }
+      $("loginErr").textContent = "";
+    }
+  });
+  $("q").addEventListener("input", () => data && render());
+  $("filters").addEventListener("click", (ev) => {
+    const b = ev.target.closest("button"); if (!b) return;
+    filter = b.dataset.f;
+    for (const x of $("filters").children) x.classList.toggle("on", x === b);
+    if (data) render();
+  });
+  $("refresh").onclick = load;
+  $("logout").onclick = () => signOut("");
+
+  if (remembered) {
+    key = remembered; $("remember").checked = true;
+    $("login").hidden = true; $("panel").hidden = false;
+    load();
+  } else {
+    $("key").focus();
+  }
+})();
+</script>
+</body>
+</html>
