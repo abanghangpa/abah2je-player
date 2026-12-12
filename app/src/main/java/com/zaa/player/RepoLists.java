@@ -131,6 +131,18 @@ public final class RepoLists {
     }
 
     /** A link to a playlist file (.m3u anywhere; .m3u/.m3u8 kept on GitHub), not a video stream. */
+    /** A link to a .txt file: added as a playlist (never a stream to play). */
+    public static boolean isTextLink(String link) {
+        if (link == null) return false;
+        String l = link.trim().toLowerCase(Locale.ROOT);
+        int cut = l.length();
+        for (char c : new char[]{'?', '#', '|'}) {
+            int i = l.indexOf(c);
+            if (i >= 0 && i < cut) cut = i;
+        }
+        return l.startsWith("http") && l.substring(0, cut).endsWith(".txt");
+    }
+
     public static boolean isPlaylistLink(String link) {
         if (link == null) return false;
         String l = link.trim().toLowerCase(Locale.ROOT);
@@ -197,6 +209,35 @@ public final class RepoLists {
     public static boolean isPlaylist(String path) {
         String l = path.toLowerCase(Locale.ROOT);
         return l.endsWith(".m3u") || l.endsWith(".m3u8");
+    }
+
+    /** A plain-text file (".txt"): a channel list only if what's inside says so. */
+    public static boolean isTextFile(String path) {
+        return path.toLowerCase(Locale.ROOT).endsWith(".txt");
+    }
+
+    /** .txt names that are never channel lists (readme, licence, Python requirements, …). */
+    private static final Set<String> NOT_LISTS = new HashSet<>(Arrays.asList(
+            "readme", "license", "licence", "copying", "notice", "changelog", "changes", "history", "authors",
+            "contributors", "contributing", "credits", "thanks", "todo", "requirements", "robots", "humans",
+            "security", "version", "cname", "notes", "release", "releasenotes", "news", "install", "log", "ads",
+            "keywords", "blacklist", "blocklist", "whitelist", "allowlist", "cookies", "useragent", "useragents"));
+
+    /**
+     * A .txt worth looking inside when searching a repo or site for lists. Not a readme-type file, and not
+     * the hints file sitting beside a playlist of the same name ("TV3.txt" next to "TV3.m3u").
+     */
+    public static boolean isTextCandidate(String path, Set<String> allPaths) {
+        if (!isTextFile(path)) return false;
+        String stemPath = path.substring(0, path.length() - 4);
+        String stem = stemPath.substring(stemPath.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9]", "");
+        if (stem.isEmpty() || NOT_LISTS.contains(stem)) return false;
+        if (stem.startsWith("readme") || stem.startsWith("license") || stem.startsWith("requirements")) return false;
+        for (String ext : new String[]{".m3u", ".m3u8", ".M3U", ".M3U8"}) {
+            if (allPaths.contains(stemPath + ext)) return false;
+        }
+        return true;
     }
 
     /** Is this file inside the chosen folder (or anywhere when no folder was given)? */

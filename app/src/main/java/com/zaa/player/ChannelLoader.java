@@ -708,6 +708,11 @@ public final class ChannelLoader {
         }
 
         @Override
+        public boolean isTextList(String url) {
+            return ChannelLoader.isTextList(url);
+        }
+
+        @Override
         public int jsonChannels(String url) {
             try {
                 byte[] b;
@@ -724,7 +729,7 @@ public final class ChannelLoader {
     };
 
     /**
-     * Lists every .m3u/.m3u8 in a GitHub repo (or one folder of it): {label, rawUrl, path}, sorted by label.
+     * Lists every .m3u/.m3u8 (and .txt channel list) in a GitHub repo (or one folder of it): {label, rawUrl, path}, sorted by label.
      * Uses one GitHub lookup; if GitHub refuses (hourly limit), asks jsDelivr's file list instead.
      */
     public static List<String[]> findRepoLists(Context ctx, RepoLists.Ref ref) throws Exception {
@@ -835,10 +840,56 @@ public final class ChannelLoader {
         return out;
     }
 
+    /** Most .txt files looked inside per search; a repo with more is mostly not lists anyway. */
+    static final int MAX_TEXT_PROBES = 80;
+
+    /** Does the file at this link start like a channel list (M3U, links, or "Name,link" lines)? */
+    static boolean isTextList(String url) {
+        try {
+            String t = new String(head(url, 32 * 1024), StandardCharsets.UTF_8);
+            return M3uParser.looksLikeList(t) && !RepoLists.isHlsStream(t);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** The repo's .txt files (in the chosen folder) that really hold channels, looked inside a few at a time. */
+    private static java.util.Set<String> textLists(RepoLists.Ref ref, String branch, List<String> paths) {
+        java.util.Set<String> all = new java.util.HashSet<>(paths);
+        List<String> cands = new ArrayList<>();
+        for (String p : paths) {
+            if (RepoLists.inFolder(p, ref.path) && RepoLists.isTextCandidate(p, all)) cands.add(p);
+        }
+        java.util.Set<String> ok = new java.util.HashSet<>();
+        if (cands.isEmpty()) return ok;
+        if (cands.size() > MAX_TEXT_PROBES) {
+            AppLog.w("repo", ref.display() + ": " + cands.size() + " .txt files; only the first "
+                    + MAX_TEXT_PROBES + " were checked for channels");
+            cands = cands.subList(0, MAX_TEXT_PROBES);
+        }
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(6);
+        try {
+            List<java.util.concurrent.Future<Boolean>> got = new ArrayList<>();
+            for (final String p : cands) got.add(pool.submit(() -> isTextList(RepoLists.rawUrl(ref, branch, p))));
+            for (int i = 0; i < cands.size(); i++) {
+                try {
+                    if (Boolean.TRUE.equals(got.get(i).get())) ok.add(cands.get(i));
+                } catch (Exception ignored) {
+                    // unreadable: left out
+                }
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        AppLog.i("repo", ref.display() + ": " + ok.size() + " of " + cands.size() + " .txt files hold channels");
+        return ok;
+    }
+
     private static List<String[]> listsFrom(RepoLists.Ref ref, String branch, List<String> paths) {
+        java.util.Set<String> texts = textLists(ref, branch, paths);
         List<String[]> out = new ArrayList<>();
         for (String path : paths) {
-            if (!RepoLists.isPlaylist(path)) continue;
+            if (!RepoLists.isPlaylist(path) && !texts.contains(path)) continue;
             if (!RepoLists.inFolder(path, ref.path)) continue;
             out.add(new String[]{RepoLists.label(path), RepoLists.rawUrl(ref, branch, path), path});
         }

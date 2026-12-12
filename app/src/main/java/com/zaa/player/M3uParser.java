@@ -22,6 +22,8 @@ import java.util.regex.Pattern;
  *   <li>#KODIPROP:inputstream.adaptive.stream_headers=User-Agent=..&amp;Referer=..</li>
  *   <li>Kodi style URL suffix: http://host/stream.m3u8|User-Agent=..&amp;Referer=..</li>
  * </ul>
+ * It also reads plain-text (.txt) lists: one link per line, or the common "TXT IPTV" style with
+ * {@code Name,link} lines under {@code Group,#genre#} headings.
  */
 public final class M3uParser {
 
@@ -36,6 +38,42 @@ public final class M3uParser {
     /** A link line starts with "scheme://" (http, https, rtmp, udp, …), not just contains one somewhere. */
     private static final java.util.regex.Pattern LINK_START = java.util.regex.Pattern.compile("^[A-Za-z][A-Za-z0-9+.-]*://");
 
+    /** A TXT list's channel line: "Name,link" (the comma right before the link's "scheme://"). */
+    private static final Pattern NAME_LINK = Pattern.compile("^(.*?)\\s*[,\uFF0C]\\s*([A-Za-z][A-Za-z0-9+.-]*://\\S.*)$");
+
+    /** A TXT list's group heading: "Group,#genre#". */
+    private static final Pattern GENRE = Pattern.compile("^(.*?)\\s*[,\uFF0C]\\s*#genre#\\s*$", Pattern.CASE_INSENSITIVE);
+
+    /** In a TXT line, "link1#link2" lists backup sources: the "#" right before another "scheme://". */
+    private static final Pattern NEXT_SOURCE = Pattern.compile("#(?=[A-Za-z][A-Za-z0-9+.-]*://)");
+
+    /** The link of a TXT line: the first source, without a trailing "$label" ("http://x/a.m3u8$HD"). */
+    static String txtLink(String s) {
+        String u = NEXT_SOURCE.split(s.trim(), 2)[0].trim();
+        int dollar = u.lastIndexOf('$');
+        if (dollar > 0 && u.indexOf('/', dollar) < 0 && u.indexOf('|', dollar) < 0) u = u.substring(0, dollar).trim();
+        return u;
+    }
+
+    /**
+     * Does this text (the start of a file) look like a channel list? An #EXTM3U header, or mostly lines
+     * that are links, "Name,link" or "Group,#genre#". A readme with a link or two in it doesn't count.
+     */
+    public static boolean looksLikeList(String text) {
+        if (text == null) return false;
+        String t = text.startsWith("\uFEFF") ? text.substring(1) : text;
+        if (t.trim().startsWith("#EXTM3U")) return true;
+        int lines = 0, links = 0, other = 0;
+        for (String raw : t.split("\n")) {
+            String line = raw.trim();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            if (++lines > 300) break;
+            if (LINK_START.matcher(line).find() || NAME_LINK.matcher(line).matches()) links++;
+            else if (!GENRE.matcher(line).matches()) other++;
+        }
+        return links > 0 && links >= other * 2;
+    }
+
     public static List<Channel> parse(Reader reader) throws IOException {
         BufferedReader br = reader instanceof BufferedReader
                 ? (BufferedReader) reader : new BufferedReader(reader, 64 * 1024);
@@ -48,6 +86,7 @@ public final class M3uParser {
         boolean drm = false;
         String drmType = null, drmLicense = null, hlsKey = null;
         boolean first = true;
+        String txtGroup = null; // the last "Group,#genre#" heading of a TXT list
         String line;
         while ((line = br.readLine()) != null) {
             if (first) {
@@ -149,8 +188,23 @@ public final class M3uParser {
 
             // A stream URL line. Anything without "scheme://" isn't one (stray text, or a binary file such as a
             // zip read by mistake): skip it, keeping the #EXTINF details for the real link that follows.
-            if (!LINK_START.matcher(line).find()) continue;
-            String url = line;
+            String url;
+            if (LINK_START.matcher(line).find()) {
+                url = line;
+            } else {
+                // a TXT list: "Group,#genre#" starts a group, "Name,link" is a channel; anything else is skipped
+                Matcher genre = GENRE.matcher(line);
+                if (genre.matches()) {
+                    txtGroup = genre.group(1).trim();
+                    if (txtGroup.isEmpty()) txtGroup = null;
+                    continue;
+                }
+                Matcher nl = NAME_LINK.matcher(line);
+                if (!nl.matches()) continue;
+                if (!notEmpty(name)) name = nl.group(1).trim();
+                url = txtLink(nl.group(2));
+            }
+            if (!notEmpty(group) && !notEmpty(extGrp) && txtGroup != null) group = txtGroup;
             int pipe = url.indexOf('|');
             if (pipe > 0) {
                 String suffix = url.substring(pipe + 1);

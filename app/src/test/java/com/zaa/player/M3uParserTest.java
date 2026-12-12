@@ -1,6 +1,7 @@
 package com.zaa.player;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
@@ -86,5 +87,53 @@ public class M3uParserTest {
         assertEquals(0, parse("<addon id=\"r\">\n  <info compressed=\"false\">https://x.example/addons.xml</info>\n</addon>\n").size());
         List<Channel> l = parse("#EXTM3U\n#EXTINF:-1,A\n  rtmp://h/live/a\n#EXTINF:-1,B\nudp://@239.0.0.1:1234\n");
         assertEquals(2, l.size());
+    }
+
+    @Test
+    public void txtListWithGenreHeadings() throws Exception {
+        List<Channel> l = parse("\uFEFFBerita,#genre#\n"
+                + "TV3,http://h/tv3.m3u8\n"
+                + "Astro Awani, HD ,https://h/awani.m3u8$Line 1#https://backup/awani.m3u8\n"
+                + "Sukan,#genre#\n"
+                + "Sukan RTM\uFF0Chttp://h/sukan.m3u8|User-Agent=abc\n"
+                + "rtmp://h/live/bare\n"
+                + "not a channel line\n");
+        assertEquals(4, l.size());
+        assertEquals("TV3", l.get(0).name);
+        assertEquals("Berita", l.get(0).group);
+        assertEquals("http://h/tv3.m3u8", l.get(0).url);
+        assertEquals("Astro Awani, HD", l.get(1).name);
+        assertEquals("https://h/awani.m3u8", l.get(1).url);
+        assertEquals("Sukan RTM", l.get(2).name);
+        assertEquals("Sukan", l.get(2).group);
+        assertEquals("http://h/sukan.m3u8", l.get(2).url);
+        assertEquals("abc", l.get(2).headers.get("User-Agent"));
+        assertEquals("rtmp://h/live/bare", l.get(3).url);
+        assertEquals("Sukan", l.get(3).group);
+    }
+
+    @Test
+    public void plainLinkListGetsNoGroup() throws Exception {
+        List<Channel> l = parse("http://h/a.m3u8\nhttp://h/b.m3u8\n");
+        assertEquals(2, l.size());
+        assertEquals(M3uParser.NO_GROUP, l.get(0).group);
+    }
+
+    @Test
+    public void extinfNameWinsOverTxtStyle() throws Exception {
+        List<Channel> l = parse("#EXTM3U\n#EXTINF:-1 group-title=\"G\",Real Name\nhttp://h/a.m3u8\n");
+        assertEquals("Real Name", l.get(0).name);
+        assertEquals("G", l.get(0).group);
+    }
+
+    @Test
+    public void tellsListsFromReadmes() {
+        assertTrue(M3uParser.looksLikeList("#EXTM3U\n"));
+        assertTrue(M3uParser.looksLikeList("News,#genre#\nTV3,http://h/tv3.m3u8\nTV9,http://h/tv9.m3u8\n"));
+        assertTrue(M3uParser.looksLikeList("http://h/a.m3u8\nhttp://h/b.m3u8\n"));
+        assertFalse(M3uParser.looksLikeList("My IPTV lists\nUse the files in the folders.\n"
+                + "Made by someone.\nSee https://example.com for more\n"));
+        assertFalse(M3uParser.looksLikeList("requests==2.0\nflask\n"));
+        assertFalse(M3uParser.looksLikeList(""));
     }
 }
