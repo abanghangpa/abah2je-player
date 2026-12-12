@@ -453,6 +453,31 @@ public final class Store {
         prefs(c).edit().putString("hiddenLabel:" + key, label).apply();
     }
 
+    // ---------- per-event stream links hidden by the viewer ----------
+    private static String hiddenLinkKey(String eventKey, String urlKey) {
+        return eventKey + "\\n" + urlKey;
+    }
+
+    public static boolean isLinkHidden(Context c, String eventKey, String urlKey) {
+        if (eventKey == null || urlKey == null) return false;
+        return prefs(c).getStringSet("hiddenLinks", new HashSet<>())
+                .contains(hiddenLinkKey(eventKey, urlKey));
+    }
+
+    public static void setLinkHidden(Context c, String eventKey, String urlKey, boolean hidden) {
+        if (eventKey == null || urlKey == null) return;
+        Set<String> keys = new HashSet<>(prefs(c).getStringSet("hiddenLinks", new HashSet<>()));
+        String key = hiddenLinkKey(eventKey, urlKey);
+        if (hidden) keys.add(key); else keys.remove(key);
+        prefs(c).edit().putStringSet("hiddenLinks", keys).apply();
+    }
+
+    public static int hiddenLinkCount(Context c, String eventKey, List<String> urlKeys) {
+        int count = 0;
+        for (String url : urlKeys) if (isLinkHidden(c, eventKey, url)) count++;
+        return count;
+    }
+
     // ---------- per-channel memory: picture size, audio language, working copy ----------
 
     private static SharedPreferences memPrefs(Context c) {

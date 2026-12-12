@@ -3,6 +3,8 @@ package com.zaa.player;
 import android.app.AlertDialog;
 import android.view.View;
 import android.widget.Toast;
+import android.widget.ArrayAdapter;
+import android.widget.ListView;
 
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
@@ -435,11 +437,15 @@ abstract class PlayerRecovery extends PlayerDataMeter {
                 .show();
     }
 
-    /**
-     * The channel's links (Link 1, Link 2, …) to pick from, and whether a failing link switches to the
-     * next one by itself.
-     */
-    void showLinks() {
+    /** Stable per-event key: hiding one stream must not hide it from other events. */
+    String linkEventKey(Channel channel) {
+        Channel first = originalOf(channel);
+        String name = first.name == null ? "" : first.name.trim().toLowerCase(Locale.ROOT);
+        return name;
+    }
+
+    /** Ordered alternatives for the current event/channel, with its original link first. */
+    List<Channel> allLinksForCurrent() {
         final Channel cur = list.get(index);
         final Channel first = originalOf(cur);
         final List<Channel> links = new ArrayList<>();
@@ -447,46 +453,164 @@ abstract class PlayerRecovery extends PlayerDataMeter {
         for (Channel x : Dedupe.copiesOf(first, PlaybackQueue.copiesIndex, PlaybackQueue.allChannels)) {
             if (!Dedupe.urlKey(x).equals(Dedupe.urlKey(first))) links.add(x);
         }
-        if (!links.contains(cur)) {
-            boolean listed = false;
-            for (Channel x : links) if (Dedupe.urlKey(x).equals(Dedupe.urlKey(cur))) listed = true;
-            if (!listed) links.add(cur);
+        boolean listed = false;
+        for (Channel x : links) if (Dedupe.urlKey(x).equals(Dedupe.urlKey(cur))) listed = true;
+        if (!listed) links.add(cur);
+        return links;
+    }
+
+    List<Channel> linksForCurrent() {
+        String eventKey = linkEventKey(list.get(index));
+        List<Channel> visible = new ArrayList<>();
+        for (Channel x : allLinksForCurrent()) {
+            if (!Store.isLinkHidden(this, eventKey, Dedupe.urlKey(x))) visible.add(x);
         }
+        return visible;
+    }
+
+    void hideLink(Channel link) {
+        Channel current = list.get(index);
+        String eventKey = linkEventKey(current);
+        String urlKey = Dedupe.urlKey(link);
+        new AlertDialog.Builder(this)
+                .setTitle("Hide this link?")
+                .setMessage("It will be removed from this event's link list and skipped during automatic failover. You can restore it later.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Hide link", (d, w) -> {
+                    Store.setLinkHidden(this, eventKey, urlKey, true);
+                    Toast.makeText(this, "Link hidden for this event", Toast.LENGTH_SHORT).show();
+                    boolean hidingCurrent = urlKey.equals(Dedupe.urlKey(list.get(index)));
+                    if (hidingCurrent) {
+                        triedLinks.add(urlKey);
+                        keepTried = true;
+                        if (!tryAnotherCopy()) {
+                            Toast.makeText(this, "No other visible links are available", Toast.LENGTH_LONG).show();
+                        }
+                    }
+                    showLinks();
+                })
+                .show();
+    }
+
+    void showHiddenLinks(String eventKey, List<Channel> hidden) {
+        if (hidden.isEmpty()) {
+            Toast.makeText(this, "No hidden links for this event", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] labels = new String[hidden.size()];
+        for (int i = 0; i < hidden.size(); i++) {
+            Channel c = hidden.get(i);
+            labels[i] = "Restore Link " + (i + 1) + "  ·  " + c.name;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Hidden links · " + hidden.size())
+                .setItems(labels, (d, which) -> {
+                    Channel c = hidden.get(which);
+                    Store.setLinkHidden(this, eventKey, Dedupe.urlKey(c), false);
+                    Toast.makeText(this, "Link restored", Toast.LENGTH_SHORT).show();
+                    showLinks();
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    /** Manual selection preserves this event's failover history. */
+    void selectLink(Channel pick, int number, int total) {
+        Channel cur = list.get(index);
+        Channel first = originalOf(cur);
+        if (Dedupe.urlKey(pick).equals(Dedupe.urlKey(cur))) return;
+        AppLog.i("play", "link " + number + " picked: " + AppLog.safe(pick.url));
+        LinkAttemptHistory.preserveManualSelection(triedLinks, Dedupe.urlKey(cur), Dedupe.urlKey(pick));
+        keepTried = true;
+        if (pick != first) originals.put(pick, first);
+        else originals.remove(pick);
+        list.set(index, pick);
+        Toast.makeText(this, "Trying link " + number + " of " + total, Toast.LENGTH_SHORT).show();
+        playNow(index);
+    }
+
+    /** Swipe left for next link, right for previous. Stops at either end; never wraps. */
+    void switchLink(int direction) {
+        if (list == null || list.isEmpty() || index < 0 || index >= list.size()) return;
+        List<Channel> links = linksForCurrent();
+        if (links.size() < 2) {
+            Toast.makeText(this, "No other visible links for this channel", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String currentKey = Dedupe.urlKey(list.get(index));
+        int current = -1;
+        for (int i = 0; i < links.size(); i++) {
+            if (Dedupe.urlKey(links.get(i)).equals(currentKey)) { current = i; break; }
+        }
+        if (current < 0) return;
+        int next = current + (direction >= 0 ? 1 : -1);
+        if (next < 0 || next >= links.size()) {
+            Toast.makeText(this, next < 0 ? "Already at the first link" : "Already at the last link",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        selectLink(links.get(next), next + 1, links.size());
+    }
+
+    /**
+     * Link list: tap to play, long-press to hide. Hidden links can be restored without editing the playlist.
+     */
+    void showLinks() {
+        if (list == null || list.isEmpty() || index < 0 || index >= list.size()) return;
+        final Channel cur = list.get(index);
+        final List<Channel> all = allLinksForCurrent();
+        final List<Channel> links = linksForCurrent();
+        final String eventKey = linkEventKey(cur);
+        final List<Channel> hidden = new ArrayList<>();
+        for (Channel x : all) if (Store.isLinkHidden(this, eventKey, Dedupe.urlKey(x))) hidden.add(x);
+
         StatusStore status = StatusStore.get(this);
         String[] labels = new String[links.size()];
         for (int i = 0; i < links.size(); i++) {
             Channel x = links.get(i);
             String state = Dedupe.urlKey(x).equals(Dedupe.urlKey(cur)) ? "Playing"
                     : status.isOffline(x) ? "Offline" : status.isOnline(x) ? "Online" : "";
-            labels[i] = "Link " + (i + 1) + (state.isEmpty() ? "" : "  ·  " + state);
+            labels[i] = "Link " + (i + 1) + (state.isEmpty() ? "" : "  ·  " + state)
+                    + "  ·  " + x.name;
         }
         final boolean[] auto = {Store.autoSwitchLinks(this)};
-        new AlertDialog.Builder(this)
+        ListView listView = new ListView(this);
+        listView.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, labels));
+        AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(cur.name + " · " + links.size() + " links")
-                .setItems(labels, (d, which) -> {
-                    Channel pick = links.get(which);
-                    if (Dedupe.urlKey(pick).equals(Dedupe.urlKey(cur))) return;
-                    AppLog.i("play", "link " + (which + 1) + " picked: " + AppLog.safe(pick.url));
-                    if (pick != first) originals.put(pick, first);
-                    else originals.remove(pick);
-                    list.set(index, pick);
-                    playNow(index);
-                })
+                .setView(listView)
+                .setNeutralButton("Hidden (" + hidden.size() + ")", (d, w) -> showHiddenLinks(eventKey, hidden))
                 .setPositiveButton(auto[0] ? "Auto-switch: on" : "Auto-switch: off", (d, w) -> {
                     Store.setAutoSwitchLinks(this, !auto[0]);
                     Toast.makeText(this, !auto[0] ? "A failing link now switches to the next one"
                             : "A failing link no longer switches by itself", Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("Close", null)
-                .show();
+                .create();
+        listView.setOnItemClickListener((parent, view, which, id) -> {
+            Channel pick = links.get(which);
+            if (!Dedupe.urlKey(pick).equals(Dedupe.urlKey(cur))) {
+                dialog.dismiss();
+                selectLink(pick, which + 1, links.size());
+            }
+        });
+        listView.setOnItemLongClickListener((parent, view, which, id) -> {
+            Channel pick = links.get(which);
+            hideLink(pick);
+            dialog.dismiss();
+            return true;
+        });
+        dialog.show();
     }
 
     /** Silently switches to another link for the same channel name, if one hasn't been tried yet. */
     boolean tryAnotherCopy() {
         Channel cur = list.get(index);
         triedLinks.add(Dedupe.urlKey(cur));
+        String eventKey = linkEventKey(cur);
         for (Channel copy : Dedupe.copiesOf(cur, PlaybackQueue.copiesIndex,
                 PlaybackQueue.allChannels != null ? PlaybackQueue.allChannels : list)) {
+            if (Store.isLinkHidden(this, eventKey, Dedupe.urlKey(copy))) continue;
             if (triedLinks.contains(Dedupe.urlKey(copy))) continue;
             triedLinks.add(Dedupe.urlKey(copy));
             Source s = PlaybackQueue.sourceFor(copy);
