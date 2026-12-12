@@ -102,6 +102,48 @@ public final class Managed {
         return id;
     }
 
+    /** What the Worker said about a code at sign-in. */
+    public enum Check { OK, INVALID, IN_USE, UNREACHABLE, UNKNOWN }
+
+    /**
+     * Asks the Worker whether {@code code} is valid for this device (trying each of its addresses).
+     * Blocking: call off the main thread. {@link Check#UNKNOWN} means the Worker is older than the
+     * /signin check (or replied something unexpected): go ahead as before and let the playlist decide.
+     */
+    public static Check checkCode(Context c, String code) {
+        String base = WORKER_BASE.trim();
+        if (base.isEmpty()) return Check.UNKNOWN;
+        String path = base + "/signin?code=" + Uri.encode(code.trim()) + "&device=" + Uri.encode(deviceId(c));
+        boolean reached = false;
+        for (int n = 0; ; n++) {
+            String url = onMirror(path, n);
+            if (url == null) break;
+            try {
+                return parseCheck(Http.getString(c, url, Http.DEFAULT_UA));
+            } catch (Http.HttpError e) {
+                reached = true;  // the Worker answered, just not with a check (e.g. 404 before redeploy)
+                break;
+            } catch (Exception e) {
+                // can't reach this address: try the next mirror
+            }
+        }
+        return reached ? Check.UNKNOWN : Check.UNREACHABLE;
+    }
+
+    /** {"ok":true,…} or {"ok":false,"reason":"invalid"|"in_use"|…} from /signin. */
+    static Check parseCheck(String json) {
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(json);
+            if (o.optBoolean("ok", false)) return Check.OK;
+            String r = o.optString("reason", "");
+            if ("invalid".equals(r) || "missing".equals(r)) return Check.INVALID;
+            if ("in_use".equals(r)) return Check.IN_USE;
+        } catch (Exception ignored) {
+            // not JSON: an older Worker
+        }
+        return Check.UNKNOWN;
+    }
+
     /** Save the code and (re)create the built-in playlist pointing at the Worker with code + device. */
     public static void signIn(Context c, String code) {
         auth(c).edit().putString(KEY_CODE, code == null ? "" : code.trim()).apply();

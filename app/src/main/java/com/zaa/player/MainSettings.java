@@ -28,24 +28,73 @@ abstract class MainSettings extends MainSetupShare {
 
     /** Ask for the access code. {@code onSignedIn} runs after a successful sign-in (may be null). */
     void promptSignIn(final Runnable onSignedIn) {
+        final android.widget.LinearLayout body = new android.widget.LinearLayout(this);
+        body.setOrientation(android.widget.LinearLayout.VERTICAL);
+        body.setPadding(dp(20), dp(4), dp(20), 0);
         final EditText box = new EditText(this);
         box.setHint("Access code");
         box.setSingleLine(true);
-        new AlertDialog.Builder(this)
+        body.addView(box);
+        final TextView err = new TextView(this);
+        err.setTextColor(0xFFFF6B6B);
+        err.setTextSize(14);
+        err.setVisibility(View.GONE);
+        body.addView(err);
+        final AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("Sign in to abah2jer")
                 .setMessage("Enter the access code you were given. It works on this one device only.")
-                .setView(box)
-                .setPositiveButton("Sign in", (d, w) -> {
-                    String code = box.getText().toString().trim();
-                    if (code.isEmpty()) return;
-                    Managed.signIn(this, code);
-                    if (onSignedIn != null) onSignedIn.run();
-                    reloadEverything();
-                    if (settingsDialog != null && settingsDialog.isShowing()) renderSettings();
-                    Toast.makeText(this, "Signed in. Loading your lessons…", Toast.LENGTH_SHORT).show();
-                })
+                .setView(body)
+                .setPositiveButton("Sign in", null) // set below, so a wrong code keeps the box open
                 .setNegativeButton("Cancel", null)
-                .show();
+                .create();
+        dlg.setOnShowListener(d -> {
+            final android.widget.Button ok = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
+            ok.setOnClickListener(v -> {
+                final String code = box.getText().toString().trim();
+                if (code.isEmpty()) {
+                    showSignInError(err, "Enter your access code.");
+                    return;
+                }
+                ok.setEnabled(false);
+                ok.setText("Checking…");
+                err.setVisibility(View.GONE);
+                final android.content.Context app = getApplicationContext();
+                new Thread(() -> { // own thread: the playlist loader may be busy
+                    final Managed.Check result = Managed.checkCode(app, code);
+                    runOnUiThread(() -> {
+                        if (isFinishing() || !dlg.isShowing()) return;
+                        ok.setEnabled(true);
+                        ok.setText("Sign in");
+                        switch (result) {
+                            case INVALID:
+                                showSignInError(err, "That code isn't valid. Check it and try again.");
+                                box.selectAll();
+                                box.requestFocus();
+                                return;
+                            case IN_USE:
+                                showSignInError(err, "This code is already used on another device. Ask for it to be moved to this one.");
+                                return;
+                            case UNREACHABLE:
+                                showSignInError(err, "Couldn't reach abah2jer. Check your internet connection and try again.");
+                                return;
+                            default: // OK, or an older Worker that can't check: sign in as before
+                                dlg.dismiss();
+                                Managed.signIn(this, code);
+                                if (onSignedIn != null) onSignedIn.run();
+                                reloadEverything();
+                                if (settingsDialog != null && settingsDialog.isShowing()) renderSettings();
+                                Toast.makeText(this, "Signed in. Loading your lessons…", Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                }, "signin-check").start();
+            });
+        });
+        dlg.show();
+    }
+
+    private void showSignInError(TextView err, String msg) {
+        err.setText(msg);
+        err.setVisibility(View.VISIBLE);
     }
 
     // ---------- Welcome: first launch with nothing set up ----------
