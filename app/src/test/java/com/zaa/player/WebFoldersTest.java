@@ -28,6 +28,7 @@ public class WebFoldersTest {
         final Map<String, String> pages = new HashMap<>();
         final List<String> playlists = new ArrayList<>();
         final Map<String, Integer> json = new HashMap<>();
+        final List<String> textLists = new ArrayList<>();
         final List<String> asked = new ArrayList<>();
 
         @Override
@@ -42,6 +43,12 @@ public class WebFoldersTest {
         public synchronized boolean isPlaylist(String url) {
             asked.add(url);
             return playlists.contains(url.replaceFirst("^https://", "http://"));
+        }
+
+        @Override
+        public synchronized boolean isTextList(String url) {
+            asked.add(url);
+            return textLists.contains(url.replaceFirst("^https://", "http://"));
         }
 
         @Override
@@ -170,5 +177,21 @@ public class WebFoldersTest {
         assertEquals("mjh-10-shake", it.tvgId);
         assertEquals("otg/1.5.1", it.headers.get("user-agent"));
         assertFalse("a blank referer isn't sent", it.headers.containsKey("referer"));
+    }
+
+    @Test
+    public void textListsAreLookedInside() throws IOException {
+        Site s = new Site();
+        s.pages.put("http://host.test/", index("readme.txt", "cn.txt", "notes2.txt", "tv3.m3u", "tv3.txt"));
+        s.textLists.add("http://host.test/cn.txt");
+        List<String[]> rows = WebFolders.crawl("http://host.test/", s);
+        List<String> paths = new ArrayList<>();
+        for (String[] r : rows) paths.add(r[2]);
+        assertTrue(paths.toString(), paths.contains("cn.txt"));
+        assertTrue(paths.contains("tv3.m3u"));
+        assertFalse("not a list inside", paths.contains("notes2.txt"));
+        assertFalse("readme isn't even downloaded", s.asked.contains("http://host.test/readme.txt"));
+        assertFalse("a playlist's hints file isn't downloaded", s.asked.contains("http://host.test/tv3.txt"));
+        assertEquals(2, rows.size());
     }
 }

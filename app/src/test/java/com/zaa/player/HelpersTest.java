@@ -2,6 +2,7 @@ package com.zaa.player;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -160,5 +161,22 @@ public class HelpersTest {
         List<Channel> list = M3uParser.parse(new java.io.StringReader(
                 "#EXTM3U x-abah2jer-parts=\"2\"\n#EXTINF:-1 group-title=\"G\",A\nhttp://a/1.m3u8\n"));
         assertEquals(1, list.size());
+    }
+
+    @Test
+    public void textFilesWorthLookingInside() {
+        java.util.Set<String> all = new java.util.HashSet<>(java.util.Arrays.asList(
+                "README.txt", "lists/TV3.m3u", "lists/TV3.txt", "lists/china.txt", "requirements.txt", "LICENSE.txt"));
+        assertTrue(RepoLists.isTextCandidate("lists/china.txt", all));
+        assertFalse("readme", RepoLists.isTextCandidate("README.txt", all));
+        assertFalse("python", RepoLists.isTextCandidate("requirements.txt", all));
+        assertFalse("licence", RepoLists.isTextCandidate("LICENSE.txt", all));
+        assertFalse("hints file beside a playlist", RepoLists.isTextCandidate("lists/TV3.txt", all));
+        assertFalse(RepoLists.isTextCandidate("lists/TV3.m3u", all));
+        assertEquals("China", RepoLists.label("lists/china.txt"));
+
+        assertTrue(RepoLists.isTextLink("https://raw.githubusercontent.com/o/r/main/tv.txt"));
+        assertTrue(RepoLists.isTextLink("http://site.test/live.TXT?x=1"));
+        assertFalse(RepoLists.isTextLink("http://site.test/live.m3u8"));
     }
 }

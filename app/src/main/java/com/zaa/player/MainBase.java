@@ -183,10 +183,10 @@ abstract class MainBase extends Activity {
                 || l.startsWith("www.youtube.com/") || l.startsWith("m.youtube.com/");
     }
 
-    /** A GitHub repo page or a playlist file: added as a playlist, not played as a stream. */
+    /** A GitHub repo page or a playlist file (.m3u, .txt list): added as a playlist, not played as a stream. */
     static boolean isPlaylistPaste(String t) {
         String u = withScheme(t);
-        return !YouTube.isYouTube(u) && (RepoLists.isRepoPage(u) || RepoLists.isPlaylistLink(u)
+        return !YouTube.isYouTube(u) && (RepoLists.isRepoPage(u) || RepoLists.isPlaylistLink(u) || RepoLists.isTextLink(u)
                 || WebFolders.isFolderLink(u));
     }
 

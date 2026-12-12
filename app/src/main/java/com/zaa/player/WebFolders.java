@@ -23,6 +23,7 @@ import java.util.regex.Pattern;
  * {@code i.mjh.nz}. Starting from the pasted link this walks every sub-folder under it and collects:
  * <ul>
  *   <li>.m3u / .m3u8 files,</li>
+ *   <li>.txt files that hold channels (links, or "Name,link" lines), looked inside first,</li>
  *   <li>.json / .json.gz channel lists, kept only when they hold channels with their own links,</li>
  *   <li>an .m3u8 sitting next to a TV guide ({@code us.xml} → {@code us.m3u8}) that the folder page
  *       doesn't show, which is how some sites make their playlists on the fly.</li>
@@ -41,11 +42,14 @@ public final class WebFolders {
         /** Does this link return a playlist (starts with #EXTM3U)? */
         boolean isPlaylist(String url);
 
+        /** Does this .txt file hold a channel list (M3U, links, or "Name,link" lines)? */
+        boolean isTextList(String url);
+
         /** How many channels with links this JSON file holds (0 if none or unreadable). */
         int jsonChannels(String url);
     }
 
-    static final int MAX_PAGES = 200, MAX_DEPTH = 6, MAX_PROBES = 120, MAX_JSON = 80, THREADS = 6;
+    static final int MAX_PAGES = 200, MAX_DEPTH = 6, MAX_PROBES = 120, MAX_JSON = 80, MAX_TEXT = 80, THREADS = 6;
 
     public static boolean isWebLink(String link) {
         String l = link == null ? "" : link.trim().toLowerCase(Locale.ROOT);
@@ -199,6 +203,7 @@ public final class WebFolders {
         Map<String, String> playlists = new LinkedHashMap<>(); // path -> url
         Map<String, String> jsons = new LinkedHashMap<>();
         Map<String, String> guides = new LinkedHashMap<>();
+        Map<String, String> texts = new LinkedHashMap<>();
         Set<String> seen = new HashSet<>();
         seen.add(key(root));
 
@@ -226,6 +231,8 @@ public final class WebFolders {
                             if (!jsons.containsKey(path)) jsons.put(path, u);
                         } else if (isGuide(u) && under(u, root)) {
                             if (!guides.containsKey(path)) guides.put(path, u);
+                        } else if (RepoLists.isTextFile(lowerPath(u)) && under(u, root)) {
+                            if (!texts.containsKey(path)) texts.put(path, u);
                         }
                     }
                 }
@@ -278,6 +285,16 @@ public final class WebFolders {
                 counted.put(j.getKey(), pool.submit(() -> f.jsonChannels(j.getValue())));
             }
 
+            // .txt files: only those that hold channels (not readmes, not a playlist's hints file)
+            Set<String> allPaths = new HashSet<>(playlists.keySet());
+            allPaths.addAll(texts.keySet());
+            Map<String, Future<Boolean>> textChecked = new LinkedHashMap<>();
+            for (final Map.Entry<String, String> t : texts.entrySet()) {
+                if (textChecked.size() >= MAX_TEXT) break;
+                if (!RepoLists.isTextCandidate(t.getKey(), allPaths)) continue;
+                textChecked.put(t.getKey(), pool.submit(() -> f.isTextList(t.getValue())));
+            }
+
             List<String[]> out = new ArrayList<>();
             for (Map.Entry<String, String> p : playlists.entrySet()) out.add(row(p.getKey(), p.getValue()));
             for (Map.Entry<String, Future<Boolean>> p : probed.entrySet()) {
@@ -286,6 +303,9 @@ public final class WebFolders {
             for (Map.Entry<String, Future<Integer>> j : counted.entrySet()) {
                 Integer n = get(j.getValue());
                 if (n != null && n > 0) out.add(row(j.getKey(), jsonOnce.get(j.getKey())));
+            }
+            for (Map.Entry<String, Future<Boolean>> t : textChecked.entrySet()) {
+                if (Boolean.TRUE.equals(get(t.getValue()))) out.add(row(t.getKey(), texts.get(t.getKey())));
             }
             distinctLabels(out);
             return out;
