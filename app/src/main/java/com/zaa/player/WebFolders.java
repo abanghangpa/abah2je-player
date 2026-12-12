@@ -58,7 +58,7 @@ public final class WebFolders {
 
     /** A link that may be a folder rather than a file: no path, a trailing "/", or a last part with no extension. */
     public static boolean mightBeFolder(String link) {
-        if (!isWebLink(link) || RepoLists.isRepoPage(link)) return false;
+        if (!isWebLink(link) || RepoLists.isRepoPage(link) || RepoLists.accountOf(link) != null) return false;
         String path = pathOf(link);
         if (path.isEmpty() || path.endsWith("/")) return true;
         String last = path.substring(path.lastIndexOf('/') + 1);
@@ -67,7 +67,7 @@ public final class WebFolders {
 
     /** Only a site's top or a link ending in "/": clearly a folder, never one stream. */
     public static boolean isFolderLink(String link) {
-        if (!isWebLink(link) || RepoLists.isRepoPage(link)) return false;
+        if (!isWebLink(link) || RepoLists.isRepoPage(link) || RepoLists.accountOf(link) != null) return false;
         String path = pathOf(link);
         return path.isEmpty() || path.endsWith("/");
     }

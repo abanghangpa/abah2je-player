@@ -186,7 +186,8 @@ abstract class MainBase extends Activity {
     /** A GitHub repo page or a playlist file (.m3u, .txt list): added as a playlist, not played as a stream. */
     static boolean isPlaylistPaste(String t) {
         String u = withScheme(t);
-        return !YouTube.isYouTube(u) && (RepoLists.isRepoPage(u) || RepoLists.isPlaylistLink(u) || RepoLists.isTextLink(u)
+        return !YouTube.isYouTube(u) && (RepoLists.isRepoPage(u) || RepoLists.accountOf(u) != null || RepoLists.isPlaylistLink(u)
+                || RepoLists.isTextLink(u)
                 || WebFolders.isFolderLink(u));
     }
 

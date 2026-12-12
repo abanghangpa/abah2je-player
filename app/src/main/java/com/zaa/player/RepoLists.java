@@ -1,5 +1,6 @@
 package com.zaa.player;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
@@ -121,6 +122,52 @@ public final class RepoLists {
         return new Ref(owner, repo, branch, path);
     }
 
+    /** GitHub's own pages that look like "github.com/name" but aren't a user or organisation. */
+    private static final Set<String> NOT_ACCOUNTS = new HashSet<>(Arrays.asList(
+            "features", "topics", "collections", "trending", "explore", "marketplace", "sponsors", "settings",
+            "login", "logout", "signup", "join", "about", "pricing", "enterprise", "team", "customer-stories",
+            "security", "readme", "search", "notifications", "issues", "pulls", "discussions", "codespaces",
+            "orgs", "users", "new", "organizations", "site", "contact", "apps", "events", "stars", "watching",
+            "dashboard", "account", "home", "resources", "solutions", "partners", "git-guides", "copilot"));
+
+    /**
+     * The GitHub user or organisation of an account link ("github.com/Jstore7", ".../Jstore7?tab=repositories"),
+     * else null. A repo link ("github.com/owner/repo") isn't an account link.
+     */
+    public static String accountOf(String input) {
+        if (input == null) return null;
+        String s = input.trim().replaceFirst("(?i)^https?://", "").replaceFirst("(?i)^www\\.", "");
+        if (!s.toLowerCase(Locale.ROOT).startsWith("github.com/")) return null;
+        s = s.substring("github.com/".length());
+        for (char c : new char[]{'?', '#'}) {
+            int i = s.indexOf(c);
+            if (i >= 0) s = s.substring(0, i);
+        }
+        while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
+        if (s.startsWith("orgs/")) s = s.substring(5); // github.com/orgs/Name(/repositories)
+        if (s.endsWith("/repositories")) s = s.substring(0, s.length() - "/repositories".length());
+        if (s.isEmpty() || s.contains("/")) return null;
+        if (!s.matches("[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")) return null;
+        if (NOT_ACCOUNTS.contains(s.toLowerCase(Locale.ROOT))) return null;
+        return s;
+    }
+
+    /**
+     * Repo names on a GitHub account page's HTML (the fallback when GitHub's API limit is used up):
+     * links like href="/owner/repo" marked as code repositories.
+     */
+    public static List<String> reposInAccountPage(String owner, String html) {
+        List<String> out = new ArrayList<>();
+        if (html == null) return out;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "href=\"/" + java.util.regex.Pattern.quote(owner) + "/([A-Za-z0-9_.-]+)\"[^>]*codeRepository",
+                java.util.regex.Pattern.CASE_INSENSITIVE).matcher(html);
+        while (m.find()) {
+            if (!out.contains(m.group(1))) out.add(m.group(1));
+        }
+        return out;
+    }
+
     /** A GitHub repository page (not a single file): it holds playlists, so it's added as "GitHub lists". */
     public static boolean isRepoPage(String link) {
         if (link == null) return false;
@@ -130,7 +177,6 @@ public final class RepoLists {
         return parse(link) != null;
     }
 
-    /** A link to a playlist file (.m3u anywhere; .m3u/.m3u8 kept on GitHub), not a video stream. */
     /** A link to a .txt file: added as a playlist (never a stream to play). */
     public static boolean isTextLink(String link) {
         if (link == null) return false;
@@ -143,6 +189,7 @@ public final class RepoLists {
         return l.startsWith("http") && l.substring(0, cut).endsWith(".txt");
     }
 
+    /** A link to a playlist file (.m3u anywhere; .m3u/.m3u8 kept on GitHub), not a video stream. */
     public static boolean isPlaylistLink(String link) {
         if (link == null) return false;
         String l = link.trim().toLowerCase(Locale.ROOT);
