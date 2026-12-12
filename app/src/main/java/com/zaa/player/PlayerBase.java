@@ -88,6 +88,11 @@ abstract class PlayerBase extends Activity {
     final java.util.Set<Integer> ytSkipped = new java.util.HashSet<>();
 
     ExoPlayer player;
+    /**
+     * The remote is moving around the on-screen buttons (opened with OK). Otherwise the controls only
+     * show as a banner, e.g. after changing channel, and up/down keep changing channel.
+     */
+    boolean remoteNav;
     final Runnable hideInfo = () -> {
         // a menu opened from the controls is on top: keep the controls for when it closes
         if (remoteNav && !hasWindowFocus()) {
@@ -100,11 +105,6 @@ abstract class PlayerBase extends Activity {
             remoteNav = false;
         }
     };
-    /**
-     * The remote is moving around the on-screen buttons (opened with OK). Otherwise the controls only
-     * show as a banner, e.g. after changing channel, and up/down keep changing channel.
-     */
-    boolean remoteNav;
     List<Channel> list;
     int index;
     int retries;
