@@ -24,4 +24,19 @@ public class UpdaterNotesTest {
         assertEquals("- One\n- Two", Updater.cleanNotes("- One\n- Two\n"));
         assertEquals("Faster start, see", Updater.cleanNotes("Faster start, see https://example.com"));
     }
+
+    @Test
+    public void dropsOldVersionNotice() {
+        String body = "> TV box says no app can open the link? Install \"Downloader\", then enter code 12345.\n"
+                + "\n- One\n- Two";
+        assertEquals("- One\n- Two", Updater.cleanNotes(body));
+    }
+
+    @Test
+    public void tvStubIsNotABrowser() {
+        org.junit.Assert.assertFalse(Updater.isRealHandler("com.android.tv.frameworkpackagestubs"));
+        org.junit.Assert.assertFalse(Updater.isRealHandler("android"));
+        org.junit.Assert.assertFalse(Updater.isRealHandler(null));
+        org.junit.Assert.assertTrue(Updater.isRealHandler("com.android.chrome"));
+    }
 }
