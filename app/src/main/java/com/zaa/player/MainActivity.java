@@ -178,7 +178,11 @@ public class MainActivity extends MainSettings {
         setSources(Store.sources(this));
         if (sources.isEmpty()) {
             showEmpty();
-            if (savedInstanceState == null) openSourceEditor(null);
+            if (savedInstanceState == null) {
+                // nothing set up yet: sign in (the main way) or add your own playlist
+                if (Managed.authMode()) showWelcome();
+                else openSourceEditor(null);
+            }
         } else {
             loadSources(sources, false, false);
         }
@@ -468,7 +472,14 @@ public class MainActivity extends MainSettings {
             }
             return;
         }
-        if (requestCode != REQ_SOURCE || resultCode != RESULT_OK) return;
+        if (requestCode != REQ_SOURCE) return;
+        boolean fromWelcome = editorFromWelcome;
+        editorFromWelcome = false;
+        if (resultCode != RESULT_OK) {
+            // backed out of "Use my own playlist" with still nothing set up: back to the welcome screen
+            if (fromWelcome && Store.sources(this).isEmpty()) showWelcome();
+            return;
+        }
         reloadEverything();
     }
 }

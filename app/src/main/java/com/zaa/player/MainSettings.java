@@ -23,6 +23,11 @@ abstract class MainSettings extends MainSetupShare {
     android.widget.LinearLayout settingsBody;
 
     void promptSignIn() {
+        promptSignIn(null);
+    }
+
+    /** Ask for the access code. {@code onSignedIn} runs after a successful sign-in (may be null). */
+    void promptSignIn(final Runnable onSignedIn) {
         final EditText box = new EditText(this);
         box.setHint("Access code");
         box.setSingleLine(true);
@@ -34,12 +39,121 @@ abstract class MainSettings extends MainSetupShare {
                     String code = box.getText().toString().trim();
                     if (code.isEmpty()) return;
                     Managed.signIn(this, code);
+                    if (onSignedIn != null) onSignedIn.run();
                     reloadEverything();
-                    renderSettings();
+                    if (settingsDialog != null && settingsDialog.isShowing()) renderSettings();
                     Toast.makeText(this, "Signed in. Loading your lessons…", Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    // ---------- Welcome: first launch with nothing set up ----------
+
+    android.app.Dialog welcomeDialog;
+    /** The playlist editor was opened from the welcome screen (backing out returns there). */
+    boolean editorFromWelcome;
+
+    /**
+     * First launch (no playlist, not signed in): sign in with an access code — the main way — or add
+     * your own playlist. Shown instead of dropping straight into the playlist editor. Back leaves the app.
+     */
+    void showWelcome() {
+        if (welcomeDialog != null && welcomeDialog.isShowing()) return;
+        final android.app.Dialog dlg = new android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar);
+        welcomeDialog = dlg;
+
+        android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+        root.setBackgroundResource(R.color.bg);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setFillViewport(true);
+        root.addView(scroll, new android.widget.FrameLayout.LayoutParams(-1, -1));
+
+        android.widget.FrameLayout centre = new android.widget.FrameLayout(this);
+        scroll.addView(centre, new android.widget.FrameLayout.LayoutParams(-1, -1));
+
+        final android.widget.LinearLayout col = new android.widget.LinearLayout(this);
+        col.setOrientation(android.widget.LinearLayout.VERTICAL);
+        col.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+        col.setPadding(dp(24), dp(32), dp(24), dp(32));
+        centre.addView(col, new android.widget.FrameLayout.LayoutParams(-1, -2, android.view.Gravity.CENTER));
+        final int maxW = dp(460);
+        col.post(() -> {
+            if (col.getWidth() > maxW) {
+                col.getLayoutParams().width = maxW;
+                col.requestLayout();
+            }
+        });
+
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.ic_launcher);
+        col.addView(logo, new android.widget.LinearLayout.LayoutParams(dp(72), dp(72)));
+
+        TextView title = new TextView(this);
+        title.setText("Welcome to abah2jer");
+        title.setTextColor(0xFFFFFFFF);
+        title.setTextSize(26);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        title.setGravity(android.view.Gravity.CENTER);
+        title.setPadding(0, dp(16), 0, dp(6));
+        col.addView(title);
+
+        TextView sub = new TextView(this);
+        sub.setText("Sign in with the access code you were given to get your channels.");
+        sub.setTextColor(getResources().getColor(R.color.text_dim));
+        sub.setTextSize(15);
+        sub.setGravity(android.view.Gravity.CENTER);
+        sub.setPadding(0, 0, 0, dp(28));
+        col.addView(sub);
+
+        final TextView signIn = welcomeButton("Sign in", null, true);
+        signIn.setOnClickListener(v -> promptSignIn(dlg::dismiss));
+        col.addView(signIn, welcomeButtonParams());
+
+        TextView own = welcomeButton("Use my own playlist", "M3U link, Xtream login or GitHub repo", false);
+        own.setOnClickListener(v -> {
+            dlg.dismiss();
+            editorFromWelcome = true;
+            openSourceEditor(null);
+        });
+        android.widget.LinearLayout.LayoutParams olp = welcomeButtonParams();
+        olp.topMargin = dp(12);
+        col.addView(own, olp);
+
+        dlg.setContentView(root);
+        dlg.setOnCancelListener(d -> finish()); // Back on the welcome screen: leave, as TV apps do
+        dlg.setOnDismissListener(d -> {
+            if (welcomeDialog == dlg) welcomeDialog = null;
+        });
+        dlg.show();
+        signIn.requestFocus(); // one press of OK on the remote starts sign-in
+    }
+
+    private TextView welcomeButton(String label, String hint, boolean primary) {
+        TextView b = new TextView(this);
+        CharSequence text = label;
+        if (hint != null) {
+            android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder(label + "\n" + hint);
+            int at = label.length() + 1;
+            sb.setSpan(new android.text.style.RelativeSizeSpan(0.8f), at, sb.length(), 0);
+            sb.setSpan(new android.text.style.ForegroundColorSpan(getResources().getColor(R.color.text_dim)),
+                    at, sb.length(), 0);
+            text = sb;
+        }
+        b.setText(text);
+        b.setGravity(android.view.Gravity.CENTER);
+        b.setTextSize(primary ? 18 : 16);
+        b.setTypeface(null, primary ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+        b.setTextColor(primary ? getResources().getColor(R.color.on_accent) : 0xFFFFFFFF);
+        b.setBackgroundResource(primary ? R.drawable.welcome_primary_bg : R.drawable.group_button_bg);
+        b.setPadding(dp(16), dp(primary ? 16 : 12), dp(16), dp(primary ? 16 : 12));
+        b.setFocusable(true);
+        b.setClickable(true);
+        return b;
+    }
+
+    private android.widget.LinearLayout.LayoutParams welcomeButtonParams() {
+        return new android.widget.LinearLayout.LayoutParams(-1, -2);
     }
 
     void showSettings() {
