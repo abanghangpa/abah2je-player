@@ -24,6 +24,8 @@
  *   #KODIPROP lines (manifest type, ClearKey licence keys, stream headers…),
  *   #EXTVLCOPT http-user-agent / http-referrer / http-origin, #EXTHTTP, and |Header=… suffixes.
  *   GET /reset?code=CODE&admin=ADMIN_KEY -> clears a code's device binding
+ *   GET /codes?admin=ADMIN_KEY           -> every code in users.json: used or not, first used,
+ *        last seen (HTML; add &format=json for JSON)
  *   GET /update                          -> the app's latest release as JSON (version, name, plain
  *        notes, size, sha256, apk link on this Worker). Read from the app repo's releases here on
  *        the server, so the app never talks to GitHub and the repo can be private (set APP_GH_TOKEN).
@@ -44,6 +46,8 @@ const PART_BYTES = 256 * 1024;
 const LEGACY_MAX_BYTES = 800 * 1024;
 // How far past a cut point to read to finish the channel that straddles it.
 const LOOKAHEAD_BYTES = 64 * 1024;
+// How often a code's "last seen" time is refreshed (one KV write per code at most this often).
+const SEEN_EVERY_MS = 6 * 60 * 60 * 1000;
 
 export default {
   async fetch(request, env) {
@@ -55,6 +59,7 @@ export default {
       }
       if (request.method !== "GET" && request.method !== "HEAD") return text("Method not allowed", 405);
       if (url.pathname === "/reset") return reset(url, env);
+      if (url.pathname === "/codes") return codesPage(url, env);
       if (url.pathname === "/playlist") return playlist(url, env);
       if (url.pathname === "/update") return updateInfo(url, env);
       if (url.pathname === "/apk") return apkDownload(request, env);
@@ -93,9 +98,18 @@ async function authorize(url, env) {
   if (!user) { log("auth_invalid", { code }); return { error: text("Invalid or disabled code", 403) }; }
   if (!env.BINDINGS) return { error: text("Server not configured (no device store)", 500) };
   const key = "bind:" + code;
-  const bound = await env.BINDINGS.get(key);
-  if (!bound) { await env.BINDINGS.put(key, device); log("auth_newdevice", { code }); }
-  else if (bound !== device) { log("auth_conflict", { code }); return { error: text("This code is already in use on another device.", 403) }; }
+  const { value: bound, metadata } = await env.BINDINGS.getWithMetadata(key);
+  const now = Date.now();
+  if (!bound) {
+    await env.BINDINGS.put(key, device, { metadata: { first: now, seen: now } });
+    log("auth_newdevice", { code });
+  } else if (bound !== device) {
+    log("auth_conflict", { code });
+    return { error: text("This code is already in use on another device.", 403) };
+  } else if (!metadata || !(now - (metadata.seen || 0) < SEEN_EVERY_MS)) {
+    // "last seen" for /codes, written at most every few hours per code to stay within KV's write limits
+    await env.BINDINGS.put(key, device, { metadata: { first: (metadata && metadata.first) || 0, seen: now } });
+  }
   return { user };
 }
 
@@ -675,6 +689,60 @@ async function reset(url, env) {
   if (!code) return text("Missing code", 400);
   if (env.BINDINGS) await env.BINDINGS.delete("bind:" + code);
   return text("Device binding cleared for " + code, 200);
+}
+
+/**
+ * Admin page: every code in users.json with whether it has been used (bound to a device), when it
+ * was first used and when it was last seen. Codes used before first/seen were recorded show
+ * "used" with no date until the device is next seen. Also lists bindings for codes no longer in users.json.
+ */
+async function codesPage(url, env) {
+  if (!env.ADMIN_KEY || (url.searchParams.get("admin") || "") !== env.ADMIN_KEY) return text("Forbidden", 403);
+  if (!env.BINDINGS) return text("Server not configured (no device store)", 500);
+  const users = await loadJson(env, env.GH_USERS_PATH || "users.json");
+  const binds = new Map();
+  let cursor;
+  do {
+    const page = await env.BINDINGS.list({ prefix: "bind:", cursor });
+    for (const k of page.keys) binds.set(k.name.slice(5), k.metadata || {});
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  const rows = [];
+  for (const u of Array.isArray(users) ? users : []) {
+    if (!u || !u.code) continue;
+    const b = binds.get(u.code);
+    binds.delete(u.code);
+    rows.push({ code: u.code, name: u.name || "", active: u.active !== false, used: !!b,
+      first: (b && b.first) || null, seen: (b && b.seen) || null });
+  }
+  for (const [code, b] of binds) {
+    rows.push({ code, name: "(not in users.json)", active: false, used: true, first: b.first || null, seen: b.seen || null });
+  }
+  const used = rows.filter((r) => r.used).length;
+  const headers = { "Cache-Control": "no-store", "X-Robots-Tag": "noindex" };
+  if (url.searchParams.get("format") === "json") {
+    const iso = (t) => (t ? new Date(t).toISOString() : null);
+    return new Response(JSON.stringify({ total: rows.length, used,
+      codes: rows.map((r) => ({ ...r, first: iso(r.first), seen: iso(r.seen) })) }, null, 2),
+    { headers: { ...headers, "Content-Type": "application/json; charset=utf-8" } });
+  }
+  const tz = env.ADMIN_TZ || "Asia/Kuala_Lumpur";
+  const when = (t) => (t ? new Date(t).toLocaleString("en-GB", { timeZone: tz, dateStyle: "medium", timeStyle: "short" }) : "");
+  const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const body = rows.map((r) => `<tr class="${r.used ? "used" : "free"}${r.active ? "" : " off"}">` +
+    `<td>${esc(r.code)}</td><td>${esc(r.name)}</td>` +
+    `<td>${r.used ? "Used" : "Not used"}${r.active ? "" : " · disabled"}</td>` +
+    `<td>${r.used ? esc(when(r.first) || "before tracking") : ""}</td><td>${esc(when(r.seen))}</td></tr>`).join("");
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>abah2jer codes</title><style>
+body{font:15px system-ui,sans-serif;margin:16px;color:#222}h1{font-size:20px;margin:0 0 4px}p{margin:0 0 12px;color:#555}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #e5e5e5;white-space:nowrap}
+th{background:#f5f5f5;position:sticky;top:0}tr.free td:nth-child(3){color:#1a7f37;font-weight:600}tr.off{color:#999}
+.wrap{overflow-x:auto}</style></head><body>
+<h1>Access codes</h1><p>${used} of ${rows.length} used · times in ${esc(tz)}</p>
+<div class="wrap"><table><thead><tr><th>Code</th><th>Name</th><th>Status</th><th>First used</th><th>Last seen</th></tr></thead>
+<tbody>${body}</tbody></table></div></body></html>`;
+  return new Response(html, { headers: { ...headers, "Content-Type": "text/html; charset=utf-8" } });
 }
 
 async function signStreamUrl(uid, env) {
