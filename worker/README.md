@@ -14,6 +14,7 @@ app ─GET /update, /apk──────────────────�
 - **1 device per code:** the first phone to use a code claims it; any other phone with that code is refused.
 - **Move a user to a new phone:** "Clear device" on the `/codes` page, or `GET /reset?code=THEIR-CODE&admin=YOUR_ADMIN_KEY`, clears the binding.
 - **See which codes are used:** open `/codes` on the Worker and enter the admin key (the `ADMIN_PANEL_KEY` secret). It lists every code in users.json as used or not, with first used and last seen. The key is typed into the page, never put in the address.
+- **Sign-in check:** `GET /signin?code&device` lets the app tell the user straight away when a code is wrong or already used on another device (it claims the code for that device, like `/playlist`). Apps fall back to the old behaviour until this Worker is deployed.
 - **App updates:** `/update` gives the latest version as JSON and `/apk` streams its APK, so the app never contacts GitHub. Set the `APP_GH_TOKEN` secret (read access to the app repo) once that repo is private.
 - **Per-user lists:** `"lists": ["*"]` = everything; or list group ids from `catalog.json`.
 

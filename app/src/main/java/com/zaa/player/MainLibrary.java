@@ -37,7 +37,9 @@ abstract class MainLibrary extends MainBase {
     void showEmpty() {
         channelsBySource.clear();
         rebuildGroups();
-        status.setText("No playlist yet. Open Settings → Playlists to add your M3U link, Xtream login or GitHub repo.");
+        status.setText(Managed.authMode()
+                ? "Not signed in. Open Settings → abah2jer to sign in with your access code, or Settings → Playlists to add your own."
+                : "No playlist yet. Open Settings → Playlists to add your M3U link, Xtream login or GitHub repo.");
     }
 
     void loadSources(final List<Source> which, final boolean refresh, final boolean background) {

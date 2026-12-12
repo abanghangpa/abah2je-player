@@ -23,6 +23,9 @@
  * Channel extras are kept from the source playlists and written back out unchanged:
  *   #KODIPROP lines (manifest type, ClearKey licence keys, stream headers…),
  *   #EXTVLCOPT http-user-agent / http-referrer / http-origin, #EXTHTTP, and |Header=… suffixes.
+ *   GET /signin?code=CODE&device=DEV     -> checks a code at sign-in (and binds it to the device, as
+ *        /playlist would) without building the playlist. Always HTTP 200 with JSON:
+ *        {"ok":true,"name":…} or {"ok":false,"reason":"invalid"|"in_use"|"missing"|"server"}
  *   GET /reset?code=CODE&admin=ADMIN_KEY -> clears a code's device binding
  *   GET /codes                           -> admin page (asks for ADMIN_PANEL_KEY): every code in
  *        users.json, used or not, first used, last seen; can clear a code's device
@@ -67,6 +70,7 @@ export default {
         return new Response(CODES_HTML, { headers: { "Content-Type": "text/html; charset=utf-8",
           "Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer" } });
       }
+      if (url.pathname === "/signin") return signin(url, env);
       if (url.pathname === "/playlist") return playlist(url, env);
       if (url.pathname === "/update") return updateInfo(url, env);
       if (url.pathname === "/apk") return apkDownload(request, env);
@@ -118,6 +122,24 @@ async function authorize(url, env) {
     await env.BINDINGS.put(key, device, { metadata: { first: (metadata && metadata.first) || 0, seen: now } });
   }
   return { user };
+}
+
+/** Sign-in check for the app: same rules as /playlist (and claims the code for this device), no list. */
+async function signin(url, env) {
+  const auth = await authorize(url, env);
+  let body;
+  if (!auth.error) {
+    log("signin", { code: auth.user.code, name: auth.user.name });
+    body = { ok: true, name: auth.user.name || "" };
+  } else {
+    const st = auth.error.status;
+    const msg = await auth.error.text();
+    const reason = st === 401 ? "missing" : st === 403 && /another device/.test(msg) ? "in_use" : st === 403 ? "invalid" : "server";
+    body = { ok: false, reason };
+  }
+  return new Response(JSON.stringify(body), {
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+  });
 }
 
 /**
