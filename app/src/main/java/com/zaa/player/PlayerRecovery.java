@@ -467,6 +467,12 @@ abstract class PlayerRecovery extends PlayerDataMeter {
                     Channel pick = links.get(which);
                     if (Dedupe.urlKey(pick).equals(Dedupe.urlKey(cur))) return;
                     AppLog.i("play", "link " + (which + 1) + " picked: " + AppLog.safe(pick.url));
+                    // A manual choice continues this event's failover round. Keep every link
+                    // already attempted, and count the link the user is leaving as tried too
+                    // (it may have played the wrong event even though playback reached READY).
+                    LinkAttemptHistory.preserveManualSelection(
+                            triedLinks, Dedupe.urlKey(cur), Dedupe.urlKey(pick));
+                    keepTried = true;
                     if (pick != first) originals.put(pick, first);
                     else originals.remove(pick);
                     list.set(index, pick);
