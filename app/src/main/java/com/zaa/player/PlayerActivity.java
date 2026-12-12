@@ -18,7 +18,7 @@ import java.util.ArrayList;
 
 /**
  * Full-screen live player.
- * Phone: swipe up/down = channel, tap = info, double-tap left/right = -10s/+10s, double-tap middle = aspect,
+ * Phone: swipe up/down = channel, left/right = stream link, tap = info, double-tap left/right = -10s/+10s, double-tap middle = aspect,
  *        hold = player menu.
  * Remote: ▲/▼ = channel, OK = info (OK again = pause), ◀/▶ = rewind/forward (or menu/aspect when the
  *         channel can't rewind), MENU = player menu, CC = captions.
@@ -118,7 +118,13 @@ public class PlayerActivity extends PlayerEngine {      // wait for rapid ▲▲
             @Override
             public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
                 if (e1 == null || e2 == null) return false;
+                float dx = e2.getX() - e1.getX();
                 float dy = e2.getY() - e1.getY();
+                // Horizontal swipes change stream links; vertical swipes retain channel navigation.
+                if (Math.abs(dx) > 120 && Math.abs(vx) > Math.abs(vy)) {
+                    switchLink(dx < 0 ? 1 : -1);
+                    return true;
+                }
                 if (Math.abs(dy) > 120 && Math.abs(vy) > Math.abs(vx)) {
                     switchChannel(dy < 0 ? 1 : -1);
                     return true;
