@@ -92,7 +92,7 @@ abstract class PlayerControls extends PlayerYouTube {
         final List<String> rows = new ArrayList<>();
         final android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<>(this,
                 android.R.layout.simple_list_item_1, rows);
-        final AlertDialog dlg = new AlertDialog.Builder(this)
+        final AlertDialog dlg = new TvDialog(this)
                 .setTitle("📺 Cast to TV: searching your Wi-Fi…")
                 .setAdapter(adapter, (d, which) -> {
                     if (which < tvs.size()) castCurrentTo(tvs.get(which));
@@ -132,7 +132,7 @@ abstract class PlayerControls extends PlayerYouTube {
                 return;
             }
             boolean wasCasting = CastController.isCasting();
-            new AlertDialog.Builder(this)
+            new TvDialog(this)
                     .setTitle("Couldn't cast to " + tv.name())
                     .setMessage(err + (wasCasting ? "" : "\n\nPlaying it here instead."))
                     .setPositiveButton("OK", null)
@@ -210,7 +210,7 @@ abstract class PlayerControls extends PlayerYouTube {
                 });
             }
         });
-        final AlertDialog dlg = new AlertDialog.Builder(this)
+        final AlertDialog dlg = new TvDialog(this)
                 .setTitle("⏩ " + (CastController.nowTitle() != null ? CastController.nowTitle() : tv.name()))
                 .setView(box)
                 .setPositiveButton("Done", null)
@@ -330,7 +330,7 @@ abstract class PlayerControls extends PlayerYouTube {
             t.append('\n').append(dataLine());
             String live = liveLine();
             if (!live.isEmpty()) t.append('\n').append(live);
-            t.append("\nHold screen / MENU for options");
+            t.append("\n").append(menuHint()).append(" for options");
         }
         info.setText(t.toString());
     }
@@ -352,6 +352,13 @@ abstract class PlayerControls extends PlayerYouTube {
 
     void showInfo() {
         if (Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode()) return;
+        // already moving around the buttons with the remote (e.g. just pressed Pause): stay there.
+        // Otherwise a banner: the buttons can't take the remote's focus until OK opens them.
+        boolean keepNav = remoteNav && controls.getVisibility() == View.VISIBLE;
+        if (!keepNav) {
+            remoteNav = false;
+            ((android.view.ViewGroup) controls).setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        }
         updateInfoText();
         // phone: the controls say enough; TV: the stream details show with them
         info.setVisibility(isTv() ? View.VISIBLE : View.GONE);
@@ -360,8 +367,34 @@ abstract class PlayerControls extends PlayerYouTube {
         handler.removeCallbacks(controlsTick);
         handler.postDelayed(controlsTick, 1000);
         handler.removeCallbacks(hideInfo);
-        handler.postDelayed(hideInfo, 4000);
+        handler.postDelayed(hideInfo, keepNav ? REMOTE_HIDE_MS : 4000);
     }
+
+    /** Remote: shows the controls and puts the remote on Play/Pause, so the buttons can be reached. */
+    void openControlsForRemote() {
+        if (Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode()) return;
+        showInfo();
+        remoteNav = true;
+        ((android.view.ViewGroup) controls).setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        ctlPause.requestFocus();
+        keepControlsUp();
+    }
+
+    /** The remote is in use on the controls: keep them up a while longer. */
+    void keepControlsUp() {
+        handler.removeCallbacks(hideInfo);
+        handler.postDelayed(hideInfo, REMOTE_HIDE_MS);
+    }
+
+    /** Hides the controls and the stream details. */
+    void hideControls() {
+        handler.removeCallbacks(hideInfo);
+        controls.setVisibility(View.GONE);
+        info.setVisibility(View.GONE);
+        remoteNav = false;
+    }
+
+    static final long REMOTE_HIDE_MS = 8000;
 
     /** Stream details on request (phone menu). */
     void showDetails() {
@@ -397,8 +430,9 @@ abstract class PlayerControls extends PlayerYouTube {
         findViewById(R.id.ctlCaptions).setOnClickListener(v -> showCaptionMenu());
         findViewById(R.id.ctlResize).setOnClickListener(v -> {
             cycleResize();
-            showInfo();
+            if (!remoteNav) showInfo();
         });
+        findViewById(R.id.ctlMore).setOnClickListener(v -> showPlayerMenu());
         ctlRewind.setOnClickListener(v -> seekBy(-30_000));
         ctlPause.setOnClickListener(v -> togglePause());
         ctlLive.setOnClickListener(v -> goLive());
@@ -568,7 +602,7 @@ abstract class PlayerControls extends PlayerYouTube {
                         Toast.LENGTH_LONG).show();
             });
         }
-        labels.add("🎞 Quality: " + qualityLabel() + " (tap to change)");
+        labels.add("🎞 Quality: " + qualityLabel() + (isTv() ? "" : " (tap to change)"));
         actions.add(this::showQualityMenu);
         if (PlaybackQueue.sourceFor(list.get(index)) == null) {
             // a link played on its own (pasted into search): offer to keep it
@@ -577,11 +611,11 @@ abstract class PlayerControls extends PlayerYouTube {
             labels.add("★ Save this link and add to favourites");
             actions.add(() -> saveThisLink(true));
         }
-        labels.add("📺 Picture: " + RESIZE_NAMES[resizeIdx] + " (tap to change)");
+        labels.add("📺 Picture: " + RESIZE_NAMES[resizeIdx] + (isTv() ? "" : " (tap to change)"));
         actions.add(this::cycleResize);
         labels.add("ℹ Stream details");
         actions.add(this::showDetails);
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle(list.get(index).name)
                 .setItems(labels.toArray(new String[0]), (d, which) -> actions.get(which).run())
                 .setNegativeButton("Close", null)

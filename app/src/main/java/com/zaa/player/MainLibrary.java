@@ -158,7 +158,7 @@ abstract class MainLibrary extends MainBase {
             refreshSelected();
             return;
         }
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("Refresh on mobile data?")
                 .setMessage(String.format(Locale.US, "This is a large playlist (about %,d MB). Lists that haven't "
                         + "changed are skipped, but the first refresh can still use a lot of data.", Math.max(1, kb / 1024)))
@@ -177,7 +177,7 @@ abstract class MainLibrary extends MainBase {
         long maxMb = Runtime.getRuntime().maxMemory() / (1024 * 1024);
         AppLog.i("playlist", String.format(Locale.US, "%s: %,d channels added; app memory limit %d MB%s",
                 nameOf(s), count, maxMb, lowRam ? " (low-memory device)" : ""));
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle(String.format(Locale.US, "%s added: %,d channels", nameOf(s), count))
                 .setMessage((lowRam ? "This device has little memory, so a playlist this big will likely be slow."
                         : "On TV boxes with 2 GB of memory or less, a playlist this big can make the app slow.")
@@ -256,7 +256,8 @@ abstract class MainLibrary extends MainBase {
             b.append(String.format(Locale.US, " · %s %,d / %,d links", sweeping.get() ? "checking" : "checked",
                     done, lib.all.size()));
         } else {
-            b.append(" · long-press a channel to favourite");
+            b.append(Tv.is(this) ? " · hold OK on a channel for favourite, hide and more"
+                    : " · long-press a channel to favourite");
         }
         status.setText(b.toString());
     }
@@ -295,9 +296,11 @@ abstract class MainLibrary extends MainBase {
         final Library l = lib;
         final int token = ++filterToken;
         final int keepPos = keepPosition ? channelList.getFirstVisiblePosition() : 0;
+        // remote: the channel the highlight is on stays highlighted when the list is rebuilt
+        final Channel keepFocus = keepPosition ? focusedChannel() : null;
         int size = q.trim().isEmpty() ? l.baseListSizeHint(key) : l.all.size();
         if (size <= SYNC_FILTER_LIMIT) {
-            applyView(l.filter(key, q, az, dup), keepPos);
+            applyView(l.filter(key, q, az, dup), keepPos, keepFocus);
             return;
         }
         progress.setVisibility(View.VISIBLE);
@@ -305,20 +308,50 @@ abstract class MainLibrary extends MainBase {
             final Library.View v = l.filter(key, q, az, dup);
             runOnUiThread(() -> {
                 if (isFinishing() || token != filterToken) return;
-                applyView(v, keepPos);
+                applyView(v, keepPos, keepFocus);
                 updateStatus();
             });
         });
     }
 
-    void applyView(Library.View v, int keepPos) {
+    /** The channel row the remote is on, if the channel list has focus. */
+    Channel focusedChannel() {
+        if (!channelList.hasFocus()) return null;
+        int sel = channelList.getSelectedItemPosition();
+        return sel >= 0 && sel < shown.size() ? shown.get(sel) : null;
+    }
+
+    void applyView(Library.View v, int keepPos, Channel keepFocus) {
         view = v;
         shown = v.shown;
         channelAdapter.notifyDataSetChanged();
         // ListView caches fast-scroll sections; toggling makes it pick up the new letters
         channelList.setFastScrollEnabled(false);
         channelList.setFastScrollEnabled(true);
-        channelList.setSelection(keepPos > 0 && keepPos < shown.size() ? keepPos : 0);
+        int at = keepFocus != null ? indexOfChannel(keepFocus) : -1;
+        if (at >= 0) channelList.setSelection(at); // the remote stays on the same channel
+        else channelList.setSelection(keepPos > 0 && keepPos < shown.size() ? keepPos : 0);
         prioritiseVisible();
+        // remote, first time channels appear: start on the list rather than the Home button in the rail
+        if (!startFocusDone && !shown.isEmpty() && Tv.is(this)) {
+            startFocusDone = true;
+            View f = getCurrentFocus();
+            boolean inRail = false;
+            for (View p = f; p != null; p = p.getParent() instanceof View ? (View) p.getParent() : null) {
+                if (p == rail) inRail = true;
+            }
+            if (f == null || inRail) channelList.requestFocus();
+        }
+    }
+
+    boolean startFocusDone;
+
+    /** Where a channel is in the list shown now (same object, or same key), or -1. */
+    int indexOfChannel(Channel c) {
+        for (int i = 0; i < shown.size(); i++) {
+            Channel s = shown.get(i);
+            if (s == c || (c.key != null && c.key.equals(s.key))) return i;
+        }
+        return -1;
     }
 }

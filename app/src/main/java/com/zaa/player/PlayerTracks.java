@@ -206,7 +206,7 @@ abstract class PlayerTracks extends PlayerRecovery {
         labels.add("About lip-sync & surround sound…");
         actions.add(this::showAudioHelp);
 
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle(labels.size() > 2 ? "Audio" : "Audio (this channel has one track)")
                 .setSingleChoiceItems(labels.toArray(new String[0]), checked, (d, which) -> {
                     d.dismiss();
@@ -217,7 +217,7 @@ abstract class PlayerTracks extends PlayerRecovery {
     }
 
     void showAudioHelp() {
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("Lip-sync & surround")
                 .setMessage("Lip-sync: abah2jer uses the delay that your Bluetooth speaker or headphones report to "
                         + "Android, so sound and picture normally line up by themselves. If they don't, the "
@@ -301,7 +301,7 @@ abstract class PlayerTracks extends PlayerRecovery {
             labels.add("📱 Use phone's Live Caption (any channel)…");
             actions.add(this::openLiveCaptionHelp);
         }
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("Captions")
                 .setSingleChoiceItems(labels.toArray(new String[0]), checked, (d, which) -> {
                     d.dismiss();
@@ -324,7 +324,7 @@ abstract class PlayerTracks extends PlayerRecovery {
     }
 
     void openLiveCaptionHelp() {
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("Phone Live Caption")
                 .setMessage("Android can caption any audio on this phone, including channels with no captions.\n\n"
                         + "Quick way: press a volume button, then tap the CC icon under the volume slider.\n\n"
@@ -385,7 +385,7 @@ abstract class PlayerTracks extends PlayerRecovery {
             items[i + 1] = h + "p" + (h >= 2160 ? " (4K)" : h >= 1080 ? " (Full HD)" : h >= 720 ? " (HD)" : "")
                     + (h == playing ? "  ● playing" : "");
         }
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("Quality")
                 .setItems(items, (d, which) -> {
                     int target = which == 0 ? Integer.MAX_VALUE : hs.get(which - 1);

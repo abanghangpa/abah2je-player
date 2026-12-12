@@ -65,7 +65,7 @@ abstract class MainParental extends MainRowActions {
             return;
         }
         final EditText e = pinField();
-        new AlertDialog.Builder(this)
+        AlertDialog dlg = new TvDialog(this)
                 .setTitle("Enter PIN")
                 .setView(e)
                 .setPositiveButton("Unlock", (d, w) -> {
@@ -79,13 +79,14 @@ abstract class MainParental extends MainRowActions {
                 .setNeutralButton("Forgot PIN?", (d, w) -> forgotPin(onSuccess))
                 .setNegativeButton("Cancel", null)
                 .show();
+        Keys.submitOnDone(e, dlg);
         e.requestFocus();
     }
 
     /** Forgotten PIN: the recovery code lets you choose a new one without losing anything. */
     void forgotPin(final Runnable onSuccess) {
         if (Store.recoveryHash(this) == null) {
-            new AlertDialog.Builder(this)
+            new TvDialog(this)
                     .setTitle("Forgot PIN")
                     .setMessage("This PIN has no recovery code.\n\nThe only way to remove it is Android Settings → "
                             + "Apps → abah2jer → Storage → Clear data. That also deletes your playlists, "
@@ -100,7 +101,7 @@ abstract class MainParental extends MainRowActions {
         code.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
                 | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        new AlertDialog.Builder(this)
+        AlertDialog dlg = new TvDialog(this)
                 .setTitle("Enter your recovery code")
                 .setMessage("The 8-character code shown when the PIN was set.")
                 .setView(code)
@@ -117,6 +118,7 @@ abstract class MainParental extends MainRowActions {
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+        Keys.submitOnDone(code, dlg);
         code.requestFocus();
     }
 
@@ -131,7 +133,7 @@ abstract class MainParental extends MainRowActions {
         v.setGravity(android.view.Gravity.CENTER);
         int pad = (int) (16 * getResources().getDisplayMetrics().density);
         v.setPadding(pad, pad, pad, pad);
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("Your PIN recovery code")
                 .setMessage("Write it down and keep it away from the kids. If you forget the PIN, tap "
                         + "\"Forgot PIN?\" and enter this code to choose a new PIN.\n\n"
@@ -146,7 +148,7 @@ abstract class MainParental extends MainRowActions {
 
     void setNewPin(final Runnable then) {
         final EditText first = pinField();
-        new AlertDialog.Builder(this)
+        AlertDialog dlg = new TvDialog(this)
                 .setTitle("Choose a PIN")
                 .setMessage("You'll need it to open locked groups and to change the screen time limit.")
                 .setView(first)
@@ -157,7 +159,7 @@ abstract class MainParental extends MainRowActions {
                         return;
                     }
                     final EditText again = pinField();
-                    new AlertDialog.Builder(this)
+                    AlertDialog dlg2 = new TvDialog(this)
                             .setTitle("Enter the PIN again")
                             .setView(again)
                             .setPositiveButton("Save", (d2, w2) -> {
@@ -176,9 +178,13 @@ abstract class MainParental extends MainRowActions {
                             })
                             .setNegativeButton("Cancel", null)
                             .show();
+                    Keys.submitOnDone(again, dlg2);
+                    again.requestFocus();
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+        Keys.submitOnDone(first, dlg);
+        first.requestFocus();
     }
 
     /** Parent picks the daily watching limit (already past the PIN). */
@@ -195,7 +201,7 @@ abstract class MainParental extends MainRowActions {
         long left = ScreenTime.remainingMs(this);
         if (current > 0) used += left == Long.MAX_VALUE ? " · no limit for the rest of today"
                 : " · left: " + ScreenTime.formatMs(left);
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("Screen time limit · " + used)
                 .setSingleChoiceItems(items, checked, (d, which) -> {
                     ScreenTime.setLimitMinutes(this, choices[which]);
@@ -216,7 +222,7 @@ abstract class MainParental extends MainRowActions {
                 ? new String[]{"Lock now", "Change PIN", "Locked groups (" + Store.locked(this).size() + ")…",
                         "Make a new recovery code (for a forgotten PIN)"}
                 : new String[]{"Set a PIN (nothing is locked yet)"};
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("PIN lock")
                 .setItems(items, (d, which) -> {
                     if (!hasPin) {
@@ -241,7 +247,8 @@ abstract class MainParental extends MainRowActions {
     void showLockedManager() {
         final List<String> keys = new ArrayList<>(Store.locked(this));
         if (keys.isEmpty()) {
-            Toast.makeText(this, "Nothing is locked. Long-press a playlist, list or group to lock it.",
+            Toast.makeText(this, "Nothing is locked. " + (Tv.is(this) ? "Hold OK on" : "Long-press")
+                            + " a playlist, list or group to lock it.",
                     Toast.LENGTH_LONG).show();
             return;
         }
@@ -251,7 +258,7 @@ abstract class MainParental extends MainRowActions {
             labels[i] = Store.hiddenLabel(this, keys.get(i));
             keep[i] = true;
         }
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("Locked (untick to remove the lock)")
                 .setMultiChoiceItems(labels, keep, (d, which, checked) -> keep[which] = checked)
                 .setPositiveButton("Done", (d, w) -> {

@@ -198,7 +198,7 @@ public final class Updater {
         StringBuilder msg = new StringBuilder("You have ").append(currentVersion(a)).append('.');
         if (r.size > 0) msg.append(" Download: ").append(PlayerActivity.formatBytes(r.size)).append('.');
         if (!notes.isEmpty()) msg.append("\n\nWhat's new:\n").append(notes);
-        AlertDialog.Builder b = new AlertDialog.Builder(a)
+        AlertDialog.Builder b = new TvDialog(a)
                 .setTitle("Update available: " + r.name)
                 .setMessage(msg.toString())
                 .setPositiveButton("Download", (d, w) -> download(a, r))
@@ -229,7 +229,7 @@ public final class Updater {
         box.addView(bar);
         box.addView(label);
         final boolean[] cancelled = {false};
-        final AlertDialog dlg = new AlertDialog.Builder(a)
+        final AlertDialog dlg = new TvDialog(a)
                 .setTitle("Downloading " + r.name)
                 .setView(box)
                 .setCancelable(false)
@@ -262,7 +262,7 @@ public final class Updater {
                 if (got != null) {
                     install(a, got);
                 } else {
-                    new AlertDialog.Builder(a)
+                    new TvDialog(a)
                             .setTitle("Download didn't finish")
                             .setMessage("The update couldn't be downloaded (" + why + ").\n\n"
                                     + "Try again, or open the download in the browser instead.")
@@ -357,7 +357,7 @@ public final class Updater {
     /** Opens Android's installer on the downloaded APK, asking first for "Install unknown apps" if needed. */
     private static void install(final Activity a, final File apk) {
         if (Build.VERSION.SDK_INT >= 26 && !a.getPackageManager().canRequestPackageInstalls()) {
-            new AlertDialog.Builder(a)
+            new TvDialog(a)
                     .setTitle("Allow installing the update")
                     .setMessage("The update is downloaded. To install it, allow abah2jer to install apps:\n\n"
                             + "1. Tap Open settings and turn on \"Allow from this source\".\n"
@@ -385,7 +385,7 @@ public final class Updater {
 
     /** Shown behind Settings, so it's waiting when the viewer comes back. */
     private static void installPrompt(final Activity a, final File apk) {
-        new AlertDialog.Builder(a)
+        new TvDialog(a)
                 .setTitle("Install the update")
                 .setMessage("Tap Install once \"Allow from this source\" is on.")
                 .setCancelable(false)
@@ -408,7 +408,7 @@ public final class Updater {
             a.startActivity(i);
         } catch (Exception e) {
             AppLog.w("update", "installer failed: " + e);
-            new AlertDialog.Builder(a)
+            new TvDialog(a)
                     .setTitle("Couldn't open the installer")
                     .setMessage("The update was downloaded but this device wouldn't open it for installing ("
                             + e.getClass().getSimpleName() + ").")
@@ -435,7 +435,7 @@ public final class Updater {
                 // fall through to the address
             }
         }
-        new AlertDialog.Builder(a)
+        new TvDialog(a)
                 .setTitle("Download " + r.name)
                 .setMessage("This device has no web browser. Open this address in a downloader app, "
                         + "or on another device:\n\n" + url)

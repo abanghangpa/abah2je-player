@@ -42,7 +42,7 @@ abstract class MainRowActions extends MainWatching {
             items.add(isPlaylist ? "🗑 Delete playlist…" : "🗑 Delete this list…");
             actions.add(() -> guardedDelete(key));
         }
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle(name)
                 .setItems(items.toArray(new String[0]), (d, which) -> actions.get(which).run())
                 .setNegativeButton("Close", null)
@@ -75,7 +75,7 @@ abstract class MainRowActions extends MainWatching {
         return null;
     }
 
-    /** After swiping a channel: hide it, favourite it, or (for links you saved) delete it. */
+    /** After swiping a channel (TV: holding OK on it): hide it, favourite it, or (for links you saved) delete it. */
     void channelSwipe(final Channel c) {
         if (c.key == null) return;
         final String sid = lib.sourceIdOf.get(c);
@@ -92,13 +92,13 @@ abstract class MainRowActions extends MainWatching {
             items.add("✎ Rename");
             actions.add(() -> renameLink(s, c));
             items.add("🗑 Delete this link");
-            actions.add(() -> new AlertDialog.Builder(this)
+            actions.add(() -> new TvDialog(this)
                     .setMessage("Delete \"" + c.name + "\" from " + nameOf(s) + "?")
                     .setPositiveButton("Delete", (d, w) -> deleteSavedLink(s, c))
                     .setNegativeButton("Cancel", null)
                     .show());
         }
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle(c.name)
                 .setItems(items.toArray(new String[0]), (d, which) -> actions.get(which).run())
                 .setNegativeButton("Cancel", null)
@@ -111,7 +111,7 @@ abstract class MainRowActions extends MainWatching {
         box.setSingleLine(true);
         box.setText(c.name);
         box.setSelectAllOnFocus(true);
-        new AlertDialog.Builder(this)
+        AlertDialog renameDlg = new TvDialog(this)
                 .setTitle("Rename")
                 .setView(box)
                 .setPositiveButton("Save", (d, w) -> {
@@ -160,6 +160,7 @@ abstract class MainRowActions extends MainWatching {
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+        Keys.submitOnDone(box, renameDlg);
     }
 
     void hideChannel(Channel c) {
@@ -241,7 +242,7 @@ abstract class MainRowActions extends MainWatching {
         boolean playlist = key.startsWith(P_PREFIX);
         String[] items = {"🙈 Hide (bring back any time in Settings)",
                 playlist ? "🗑 Delete playlist" : "🗑 Delete this list"};
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle(name)
                 .setItems(items, (d, which) -> {
                     if (which == 0) offerHide(key);
@@ -280,7 +281,7 @@ abstract class MainRowActions extends MainWatching {
             return;
         }
         String pl = s.name.isEmpty() ? "this playlist" : "\"" + s.name + "\"";
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("Delete \"" + label + "\"?")
                 .setMessage(String.format(Locale.US, "Removes this list and its %,d channels from %s. It won't be "
                         + "downloaded again, even when the playlist refreshes.\n\nTo add it back: Playlists → edit %s "
@@ -339,7 +340,7 @@ abstract class MainRowActions extends MainWatching {
         if (s == null || Managed.isManaged(s)) return;
         final String name = s.name.isEmpty() ? "this playlist" : s.name;
         List<Channel> l = channelsBySource.get(sid);
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("Delete playlist \"" + name + "\"?")
                 .setMessage((l != null ? String.format(Locale.US, "Its %,d channels", l.size()) : "Its channels")
                         + ", and its favourites, hidden and locked rows, are removed from the app.\n\n"
@@ -363,7 +364,7 @@ abstract class MainRowActions extends MainWatching {
         if (label == null) return;
         final String name = label;
         final int count = groupCount(key);
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("Hide \"" + name + "\"?")
                 .setMessage(String.format(Locale.US, "Its %,d channels won't appear anywhere (lists, search, "
                         + "All channels) and won't be checked in the background.\n\n"
@@ -384,7 +385,8 @@ abstract class MainRowActions extends MainWatching {
     void showHiddenManager() {
         final List<String> keys = new ArrayList<>(Store.hidden(this));
         if (keys.isEmpty()) {
-            Toast.makeText(this, "Nothing is hidden. Long-press a playlist, list or group to hide it.",
+            Toast.makeText(this, "Nothing is hidden. " + (Tv.is(this) ? "Hold OK on" : "Long-press")
+                            + " a playlist, list or group to hide it.",
                     Toast.LENGTH_LONG).show();
             return;
         }
@@ -394,7 +396,7 @@ abstract class MainRowActions extends MainWatching {
             labels[i] = Store.hiddenLabel(this, keys.get(i));
             keep[i] = true;
         }
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("Hidden (untick to show again)")
                 .setMultiChoiceItems(labels, keep, (d, which, checked) -> keep[which] = checked)
                 .setPositiveButton("Done", (d, w) -> {
@@ -418,13 +420,17 @@ abstract class MainRowActions extends MainWatching {
         }
         items[list.size()] = "+ Add playlist";
         items[list.size() + 1] = "⚙ Settings";
-        final AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle(list.isEmpty() ? "Playlists" : "Playlists (tap to edit, hold to rename, swipe to hide or delete)")
+        final boolean tv = Tv.is(this);
+        final AlertDialog dlg = new TvDialog(this)
+                .setTitle(list.isEmpty() ? "Playlists"
+                        : tv ? "Playlists (OK: edit, rename, hide or delete)"
+                        : "Playlists (tap to edit, hold for more, swipe to hide or delete)")
                 .setItems(items, (d, which) -> {
                     if (which == list.size()) openSourceEditor(null);
                     else if (which == list.size() + 1) showSettings();
                     else if (Managed.isManaged(list.get(which)))
                         Toast.makeText(this, "This playlist is built in and can't be changed.", Toast.LENGTH_SHORT).show();
+                    else if (tv) playlistActions(list.get(which).id); // remote: no swiping, so every choice is in a menu
                     else openSourceEditor(list.get(which).id);
                 })
                 .setNegativeButton("Close", null)
@@ -438,9 +444,30 @@ abstract class MainRowActions extends MainWatching {
         dlg.getListView().setOnItemLongClickListener((p, v, pos, id) -> {
             if (pos >= list.size() || Managed.isManaged(list.get(pos))) return false;
             dlg.dismiss();
-            renamePlaylist(list.get(pos).id);
+            playlistActions(list.get(pos).id);
             return true;
         });
+    }
+
+    /** Everything you can do to one playlist, in a menu a TV remote can reach. */
+    void playlistActions(final String sid) {
+        final Source s = Store.source(this, sid);
+        if (s == null || Managed.isManaged(s)) return;
+        final String key = P_PREFIX + sid;
+        String[] items = {"✎ Edit link and settings", "Aa Rename", "🙈 Hide (bring back any time in Settings)",
+                "🗑 Delete playlist"};
+        new TvDialog(this)
+                .setTitle(nameOf(s))
+                .setItems(items, (d, which) -> {
+                    switch (which) {
+                        case 0: openSourceEditor(sid); break;
+                        case 1: renamePlaylist(sid); break;
+                        case 2: offerHide(key); break;
+                        default: guardedDelete(key); break;
+                    }
+                })
+                .setNegativeButton("Back", (d, w) -> showPlaylists())
+                .show();
     }
 
     /** Asks for a new name for a playlist and saves it. Channels stay loaded; only labels change. */
@@ -456,7 +483,7 @@ abstract class MainRowActions extends MainWatching {
         android.widget.FrameLayout box = new android.widget.FrameLayout(this);
         box.setPadding(pad, pad / 2, pad, 0);
         box.addView(input);
-        final AlertDialog dlg = new AlertDialog.Builder(this)
+        final AlertDialog dlg = new TvDialog(this)
                 .setTitle("Rename playlist")
                 .setView(box)
                 .setPositiveButton("Save", null)
@@ -480,6 +507,7 @@ abstract class MainRowActions extends MainWatching {
             rebuildGroups();
             Toast.makeText(this, "Renamed to " + newName, Toast.LENGTH_SHORT).show();
         });
+        Keys.submitOnDone(input, dlg);
         input.requestFocus();
         if (dlg.getWindow() != null) {
             dlg.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);

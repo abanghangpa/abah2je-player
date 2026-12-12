@@ -127,7 +127,7 @@
                 android:visibility="gone" />
         </LinearLayout>
 
-        <!-- side: other versions, audio, captions, picture size -->
+        <!-- side: other versions, audio, captions, picture size, more -->
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -169,6 +169,15 @@
                 android:background="@drawable/ctl_side_bg"
                 android:contentDescription="Picture size"
                 android:src="@drawable/ic_resize" />
+
+            <ImageButton
+                android:id="@+id/ctlMore"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/ctl_side_bg"
+                android:contentDescription="More options"
+                android:src="@drawable/ic_more" />
         </LinearLayout>
 
         <!-- bottom: behind-live bar, rewind, pause, go to live -->

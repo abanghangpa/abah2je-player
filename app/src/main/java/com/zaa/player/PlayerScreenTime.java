@@ -39,7 +39,7 @@ abstract class PlayerScreenTime extends PlayerTracks {
         }
         if (screenLockDialog != null && screenLockDialog.isShowing()) return;
         AppLog.i("screentime", "limit reached (" + ScreenTime.label(ScreenTime.limitMinutes(this)) + ")");
-        screenLockDialog = new AlertDialog.Builder(this)
+        screenLockDialog = new TvDialog(this)
                 .setTitle("Screen time is up")
                 .setMessage("Today's watching time (" + ScreenTime.label(ScreenTime.limitMinutes(this))
                         + ") is used up. It starts again tomorrow.\n\nA parent can enter the PIN to allow more time.")
@@ -64,7 +64,7 @@ abstract class PlayerScreenTime extends PlayerTracks {
         e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
         e.setHint("PIN");
         e.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(8)});
-        screenLockDialog = new AlertDialog.Builder(this)
+        screenLockDialog = new TvDialog(this)
                 .setTitle("Parent PIN")
                 .setView(e)
                 .setCancelable(false)
@@ -86,13 +86,14 @@ abstract class PlayerScreenTime extends PlayerTracks {
                     lockForScreenTime();
                 })
                 .show();
+        Keys.submitOnDone(e, screenLockDialog);
         e.requestFocus();
     }
 
     /** Forgotten PIN at the lock: the recovery code also lets a parent allow more time. */
     void askRecoveryCode() {
         if (Store.recoveryHash(this) == null) {
-            screenLockDialog = new AlertDialog.Builder(this)
+            screenLockDialog = new TvDialog(this)
                     .setTitle("Forgot PIN")
                     .setMessage("This PIN has no recovery code. The only way to remove it is Android Settings → "
                             + "Apps → abah2jer → Storage → Clear data, which also deletes your playlists and settings.")
@@ -110,7 +111,7 @@ abstract class PlayerScreenTime extends PlayerTracks {
         code.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
                 | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        screenLockDialog = new AlertDialog.Builder(this)
+        screenLockDialog = new TvDialog(this)
                 .setTitle("Enter your recovery code")
                 .setView(code)
                 .setCancelable(false)
@@ -130,13 +131,14 @@ abstract class PlayerScreenTime extends PlayerTracks {
                     lockForScreenTime();
                 })
                 .show();
+        Keys.submitOnDone(code, screenLockDialog);
         code.requestFocus();
     }
 
     void offerMoreTime() {
         final long[] add = {15 * 60_000L, 30 * 60_000L, 60 * 60_000L, -1};
         String[] items = {"+15 minutes", "+30 minutes", "+1 hour", "No limit for the rest of today"};
-        screenLockDialog = new AlertDialog.Builder(this)
+        screenLockDialog = new TvDialog(this)
                 .setTitle("Allow more time")
                 .setCancelable(false)
                 .setItems(items, (d, which) -> {

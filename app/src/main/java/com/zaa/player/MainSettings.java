@@ -34,13 +34,18 @@ abstract class MainSettings extends MainSetupShare {
         final EditText box = new EditText(this);
         box.setHint("Access code");
         box.setSingleLine(true);
+        // no autocorrect or suggestions changing the code; the keyboard's Done key signs in
+        box.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        box.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         body.addView(box);
         final TextView err = new TextView(this);
         err.setTextColor(0xFFFF6B6B);
         err.setTextSize(14);
         err.setVisibility(View.GONE);
         body.addView(err);
-        final AlertDialog dlg = new AlertDialog.Builder(this)
+        final AlertDialog dlg = new TvDialog(this)
                 .setTitle("Sign in to abah2jer")
                 .setMessage("Enter the access code you were given. It works on this one device only.")
                 .setView(body)
@@ -49,6 +54,14 @@ abstract class MainSettings extends MainSetupShare {
                 .create();
         dlg.setOnShowListener(d -> {
             final android.widget.Button ok = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
+            box.setOnEditorActionListener((v, actionId, ev) -> {
+                boolean done = actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                        || (ev != null && ev.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER
+                            && ev.getAction() == android.view.KeyEvent.ACTION_DOWN);
+                if (!done) return false;
+                if (ok.isEnabled()) ok.performClick();
+                return true;
+            });
             ok.setOnClickListener(v -> {
                 final String code = box.getText().toString().trim();
                 if (code.isEmpty()) {
@@ -235,9 +248,43 @@ abstract class MainSettings extends MainSetupShare {
         settingsDialog.show();
     }
 
+    /** The settings row the remote is on, by its label; null when none is. */
+    String focusedSettingsRow() {
+        View f = settingsDialog != null ? settingsDialog.getCurrentFocus() : null;
+        return f != null && f.isFocusable() && f.getTag() instanceof String ? (String) f.getTag() : null;
+    }
+
+    /** The settings row labelled {@code label} (or the first row, for null). */
+    View findSettingsRow(String label) {
+        java.util.List<View> rows = new java.util.ArrayList<>();
+        collectSettingsRows(settingsBody, rows);
+        if (label == null) return rows.isEmpty() ? null : rows.get(0);
+        for (View r : rows) if (label.equals(r.getTag())) return r;
+        return null;
+    }
+
+    private void collectSettingsRows(View v, java.util.List<View> out) {
+        if (v.isFocusable() && v.getTag() instanceof String && v != settingsBody) out.add(v);
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) collectSettingsRows(g.getChildAt(i), out);
+        }
+    }
+
     void renderSettings() {
         final android.widget.LinearLayout b = settingsBody;
+        // the page is rebuilt when a small menu closes: keep the remote on the same row and the page where it was
+        final String keepFocus = focusedSettingsRow();
+        final View scroller = (View) b.getParent().getParent();
+        final int keepScroll = scroller.getScrollY();
         b.removeAllViews();
+        b.post(() -> {
+            scroller.scrollTo(0, keepScroll);
+            View row = keepFocus != null ? findSettingsRow(keepFocus) : null;
+            // remote: when opening (or the row is gone), start on the first setting rather than the close button
+            if (row == null && Tv.is(this)) row = findSettingsRow(null);
+            if (row != null) row.requestFocus();
+        });
 
         android.widget.LinearLayout head = new android.widget.LinearLayout(this);
         head.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -261,7 +308,7 @@ abstract class MainSettings extends MainSetupShare {
         settingsRow(fam, R.drawable.ic_timer, "Screen time limit",
                 ScreenTime.enabled(this) ? ScreenTime.label(ScreenTime.limitMinutes(this)) + " a day" : "Off", true, () -> {
                     if (Store.pinHash(this) == null) {
-                        new AlertDialog.Builder(this)
+                        new TvDialog(this)
                                 .setTitle("Screen time limit")
                                 .setMessage("First choose a parent PIN, so the limit can't be changed or skipped without you.")
                                 .setPositiveButton("Choose PIN", (d2, w2) -> setNewPin(this::showScreenTimeLimits))
@@ -284,7 +331,7 @@ abstract class MainSettings extends MainSetupShare {
         if (Managed.authMode()) {
             android.widget.LinearLayout acc = settingsSection("ABAH2JER", false);
             if (Managed.isSignedIn(this)) {
-                settingsRow(acc, 0, "abah2jer sign-in", "Signed in", false, () -> new AlertDialog.Builder(this)
+                settingsRow(acc, 0, "abah2jer sign-in", "Signed in", false, () -> new TvDialog(this)
                         .setTitle("Sign out of abah2jer?")
                         .setMessage("The locked playlist is removed from this device until you sign in again with a code.")
                         .setPositiveButton("Sign out", (d, w) -> {
@@ -311,8 +358,10 @@ abstract class MainSettings extends MainSetupShare {
                 on -> Store.setCaptionsOn(this, on));
         settingsSwitch(pb, "Open the last channel at start", null, Store.resumeLast(this),
                 on -> Store.setResumeLast(this, on));
-        settingsSwitch(pb, "Picture-in-picture on phone", "Keep watching in a small window", Store.pipEnabled(this),
-                on -> Store.setPipEnabled(this, on));
+        if (!Tv.is(this)) { // phones only: TVs have no small window
+            settingsSwitch(pb, "Picture-in-picture on phone", "Keep watching in a small window", Store.pipEnabled(this),
+                    on -> Store.setPipEnabled(this, on));
+        }
         settingsSwitch(pb, "Block DRM-protected channels", "Off: no 🔒 DRM marks, always try to play",
                 Store.drmBlock(this), on -> {
                     Store.setDrmBlock(this, on);
@@ -431,6 +480,7 @@ abstract class MainSettings extends MainSetupShare {
     void settingsRow(android.widget.LinearLayout card, int icon, String label, String value,
                              boolean family, final Runnable action) {
         android.widget.LinearLayout row = settingsRowBase(card);
+        row.setTag(label);
         if (family) {
             ImageView iv = new ImageView(this);
             iv.setImageResource(icon != 0 ? icon : R.drawable.ic_star);
@@ -459,6 +509,7 @@ abstract class MainSettings extends MainSetupShare {
     void settingsSwitch(android.widget.LinearLayout card, String label, String sub, boolean checked,
                                 final OnToggle change) {
         android.widget.LinearLayout row = settingsRowBase(card);
+        row.setTag(label);
         row.addView(settingsLabel(label, sub), new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
         final android.widget.Switch sw = new android.widget.Switch(this);
         sw.setChecked(checked);
@@ -486,7 +537,7 @@ abstract class MainSettings extends MainSetupShare {
         java.util.Set<String> current = new java.util.HashSet<>(
                 java.util.Arrays.asList(Store.sponsorCategories(this).split(",")));
         for (int i = 0; i < ids.length; i++) on[i] = current.contains(ids[i]);
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("SponsorBlock: skip these in YouTube videos")
                 .setMultiChoiceItems(YtExtras.CATEGORY_NAMES, on, (d, which, checked) -> on[which] = checked)
                 .setPositiveButton("Save", (d, w) -> {
@@ -510,7 +561,7 @@ abstract class MainSettings extends MainSetupShare {
                 AD_BREAK_NAMES[0] + "\nPlay breaks as normal",
                 AD_BREAK_NAMES[1] + "\nSilence breaks the channel marks",
                 AD_BREAK_NAMES[2] + "\nSilence and darken the picture during breaks"};
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("Ad breaks (live channels that mark them)")
                 .setSingleChoiceItems(labels, Store.adBreakMode(this), (d, which) -> {
                     Store.setAdBreakMode(this, which);
@@ -524,7 +575,7 @@ abstract class MainSettings extends MainSetupShare {
     void showBufferModes() {
         String[] labels = new String[BufferMode.NAMES.length];
         for (int i = 0; i < labels.length; i++) labels[i] = BufferMode.NAMES[i] + "\n" + BufferMode.DESCRIPTIONS[i];
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("Buffer")
                 .setSingleChoiceItems(labels, Store.bufferMode(this), (d, which) -> {
                     Store.setBufferMode(this, which);
@@ -538,7 +589,7 @@ abstract class MainSettings extends MainSetupShare {
     void showQualityCaps() {
         String[] labels = new String[QualityCap.NAMES.length];
         for (int i = 0; i < labels.length; i++) labels[i] = QualityCap.NAMES[i] + "\n" + QualityCap.DESCRIPTIONS[i];
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("Video quality")
                 .setSingleChoiceItems(labels, Store.qualityCap(this), (d, which) -> {
                     Store.setQualityCap(this, which);

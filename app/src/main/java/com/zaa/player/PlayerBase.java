@@ -88,10 +88,21 @@ abstract class PlayerBase extends Activity {
     final java.util.Set<Integer> ytSkipped = new java.util.HashSet<>();
 
     ExoPlayer player;
+    /**
+     * The remote is moving around the on-screen buttons (opened with OK). Otherwise the controls only
+     * show as a banner, e.g. after changing channel, and up/down keep changing channel.
+     */
+    boolean remoteNav;
     final Runnable hideInfo = () -> {
+        // a menu opened from the controls is on top: keep the controls for when it closes
+        if (remoteNav && !hasWindowFocus()) {
+            handler.postDelayed(this.hideInfo, 2000);
+            return;
+        }
         if (info != null && (player == null || player.getPlayWhenReady())) {
             info.setVisibility(View.GONE);
             if (controls != null) controls.setVisibility(View.GONE);
+            remoteNav = false;
         }
     };
     List<Channel> list;
@@ -242,5 +253,10 @@ abstract class PlayerBase extends Activity {
     abstract void resumeAfterNetwork();
     abstract void updateInfoText();
     abstract void showInfo();
+
+    /** How to open the full player menu, in the words of this device: remote on a TV, touch on a phone. */
+    String menuHint() {
+        return isTv() ? "Hold OK (or ⋯ in the controls)" : "Hold the screen (or MENU)";
+    }
     abstract void updateControls();
 }
