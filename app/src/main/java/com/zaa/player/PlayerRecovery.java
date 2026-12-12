@@ -435,11 +435,8 @@ abstract class PlayerRecovery extends PlayerDataMeter {
                 .show();
     }
 
-    /**
-     * The channel's links (Link 1, Link 2, …) to pick from, and whether a failing link switches to the
-     * next one by itself.
-     */
-    void showLinks() {
+    /** Ordered alternatives for the current event/channel, with its original link first. */
+    List<Channel> linksForCurrent() {
         final Channel cur = list.get(index);
         final Channel first = originalOf(cur);
         final List<Channel> links = new ArrayList<>();
@@ -447,11 +444,58 @@ abstract class PlayerRecovery extends PlayerDataMeter {
         for (Channel x : Dedupe.copiesOf(first, PlaybackQueue.copiesIndex, PlaybackQueue.allChannels)) {
             if (!Dedupe.urlKey(x).equals(Dedupe.urlKey(first))) links.add(x);
         }
-        if (!links.contains(cur)) {
-            boolean listed = false;
-            for (Channel x : links) if (Dedupe.urlKey(x).equals(Dedupe.urlKey(cur))) listed = true;
-            if (!listed) links.add(cur);
+        boolean listed = false;
+        for (Channel x : links) if (Dedupe.urlKey(x).equals(Dedupe.urlKey(cur))) listed = true;
+        if (!listed) links.add(cur);
+        return links;
+    }
+
+    /** Manual selection preserves this event's failover history. */
+    void selectLink(Channel pick, int number, int total) {
+        Channel cur = list.get(index);
+        Channel first = originalOf(cur);
+        if (Dedupe.urlKey(pick).equals(Dedupe.urlKey(cur))) return;
+        AppLog.i("play", "link " + number + " picked: " + AppLog.safe(pick.url));
+        LinkAttemptHistory.preserveManualSelection(triedLinks, Dedupe.urlKey(cur), Dedupe.urlKey(pick));
+        keepTried = true;
+        if (pick != first) originals.put(pick, first);
+        else originals.remove(pick);
+        list.set(index, pick);
+        Toast.makeText(this, "Trying link " + number + " of " + total, Toast.LENGTH_SHORT).show();
+        playNow(index);
+    }
+
+    /** Swipe left for next link, right for previous. Stops at either end; never wraps. */
+    void switchLink(int direction) {
+        if (list == null || list.isEmpty() || index < 0 || index >= list.size()) return;
+        List<Channel> links = linksForCurrent();
+        if (links.size() < 2) {
+            Toast.makeText(this, "No other links for this channel", Toast.LENGTH_SHORT).show();
+            return;
         }
+        String currentKey = Dedupe.urlKey(list.get(index));
+        int current = -1;
+        for (int i = 0; i < links.size(); i++) {
+            if (Dedupe.urlKey(links.get(i)).equals(currentKey)) { current = i; break; }
+        }
+        if (current < 0) return;
+        int next = current + (direction >= 0 ? 1 : -1);
+        if (next < 0 || next >= links.size()) {
+            Toast.makeText(this, next < 0 ? "Already at the first link" : "Already at the last link",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        selectLink(links.get(next), next + 1, links.size());
+    }
+
+    /**
+     * The channel's links (Link 1, Link 2, …) to pick from, and whether a failing link switches to the
+     * next one by itself.
+     */
+    void showLinks() {
+        final Channel cur = list.get(index);
+        final Channel first = originalOf(cur);
+        final List<Channel> links = linksForCurrent();
         StatusStore status = StatusStore.get(this);
         String[] labels = new String[links.size()];
         for (int i = 0; i < links.size(); i++) {
@@ -466,17 +510,7 @@ abstract class PlayerRecovery extends PlayerDataMeter {
                 .setItems(labels, (d, which) -> {
                     Channel pick = links.get(which);
                     if (Dedupe.urlKey(pick).equals(Dedupe.urlKey(cur))) return;
-                    AppLog.i("play", "link " + (which + 1) + " picked: " + AppLog.safe(pick.url));
-                    // A manual choice continues this event's failover round. Keep every link
-                    // already attempted, and count the link the user is leaving as tried too
-                    // (it may have played the wrong event even though playback reached READY).
-                    LinkAttemptHistory.preserveManualSelection(
-                            triedLinks, Dedupe.urlKey(cur), Dedupe.urlKey(pick));
-                    keepTried = true;
-                    if (pick != first) originals.put(pick, first);
-                    else originals.remove(pick);
-                    list.set(index, pick);
-                    playNow(index);
+                    selectLink(pick, which + 1, links.size());
                 })
                 .setPositiveButton(auto[0] ? "Auto-switch: on" : "Auto-switch: off", (d, w) -> {
                     Store.setAutoSwitchLinks(this, !auto[0]);
