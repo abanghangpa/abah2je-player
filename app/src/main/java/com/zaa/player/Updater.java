@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -173,7 +174,9 @@ public final class Updater {
         if (body == null) return "";
         for (String line : body.split("\\r?\\n")) {
             String trimmed = line.trim();
-            if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.contains("Full Changelog")) continue;
+            // "> " lines: the notice for versions that can't update in the app (see build.yml)
+            if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith(">")
+                    || trimmed.contains("Full Changelog")) continue;
             Matcher m = NOTE_ITEM.matcher(line);
             boolean item = m.matches();
             String t = item ? m.group(1) : trimmed;
@@ -414,20 +417,46 @@ public final class Updater {
         }
     }
 
-    /** Opens the APK link in the browser; on devices without one (many TV boxes), shows the address. */
+    /**
+     * Opens the APK link in a browser. Many TV boxes have none, only a system stand-in that accepts
+     * every link and says "no app can open this" (so startActivity doesn't fail): there, and when
+     * nothing at all takes the link, show the address instead.
+     */
     private static void openRelease(final Activity a, final Release r) {
         final String url = r.apkUrl;
-        try {
-            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            a.startActivity(i);
-        } catch (Exception e) {
-            new AlertDialog.Builder(a)
-                    .setTitle("Download " + r.name)
-                    .setMessage("This device has no web browser. Open this address in a downloader app, "
-                            + "or on another device:\n\n" + url)
-                    .setPositiveButton("OK", null)
-                    .show();
+        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+        i.addCategory(Intent.CATEGORY_BROWSABLE);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (hasBrowser(a, i)) {
+            try {
+                a.startActivity(i);
+                return;
+            } catch (Exception ignored) {
+                // fall through to the address
+            }
         }
+        new AlertDialog.Builder(a)
+                .setTitle("Download " + r.name)
+                .setMessage("This device has no web browser. Open this address in a downloader app, "
+                        + "or on another device:\n\n" + url)
+                .setPositiveButton("OK", null)
+                .show();
+    }
+
+    /** True when a real app (not Android TV's "no app" stand-in) would open this link. */
+    static boolean hasBrowser(Context c, Intent i) {
+        try {
+            for (ResolveInfo ri : c.getPackageManager().queryIntentActivities(i, 0)) {
+                if (ri.activityInfo != null && isRealHandler(ri.activityInfo.packageName)) return true;
+            }
+        } catch (Exception ignored) {
+            // can't tell: show the address
+        }
+        return false;
+    }
+
+    /** Handlers that only say "no app can do this": the TV framework stubs and the system chooser. */
+    static boolean isRealHandler(String pkg) {
+        return pkg != null && !pkg.isEmpty() && !pkg.equals("android") && !pkg.contains("frameworkpackagestubs");
     }
 }

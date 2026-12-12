@@ -725,7 +725,9 @@ async function latestRelease(env) {
     if (r.ok) {
       const o = await r.json();
       if (o.draft || o.prerelease) return null;
-      const a = (o.assets || []).find((x) => /\.apk$/i.test(x.name || ""));
+      const apks = (o.assets || []).filter((x) => /\.apk$/i.test(x.name || ""));
+      // prefer the versioned file; abah2jer.apk is the same APK under a fixed name
+      const a = apks.find((x) => x.name !== "abah2jer.apk") || apks[0];
       if (!a) return null;
       const digest = String(a.digest || "");
       return {
@@ -812,7 +814,8 @@ function cleanNotes(body) {
   const out = [];
   for (const line of String(body || "").split(/\r?\n/)) {
     const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#") || trimmed.includes("Full Changelog")) continue;
+    // "> " lines: the notice for versions that can't update in the app (see build.yml)
+    if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith(">") || trimmed.includes("Full Changelog")) continue;
     const m = line.match(/^\s*[*-]\s+(.*?)(?:\s+by\s+@\S+)?(?:\s+in\s+https?:\/\/\S+)?\s*$/);
     let t = m ? m[1] : trimmed;
     if (t.includes("made their first contribution")) continue;

@@ -65,8 +65,13 @@ jobs:
         if: always()
         run: rm -f app/release.keystore
 
+      # abah2jer.apk is the same file under a fixed name, so
+      # https://github.com/<repo>/releases/latest/download/abah2jer.apk always gets the newest version
+      # (for a Downloader code, a file manager or a browser on devices that can't update in the app).
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk abah2jer-1.0.${{ github.run_number }}.apk
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk abah2jer-1.0.${{ github.run_number }}.apk
+          cp app/build/outputs/apk/release/app-release.apk abah2jer.apk
 
       - uses: actions/upload-artifact@v6
         with:
@@ -81,6 +86,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
+          DOWNLOADER_CODE: ${{ vars.DOWNLOADER_CODE }}
         run: |
           set -euo pipefail
           gh api "repos/${{ github.repository }}/releases/generate-notes" \
@@ -101,6 +107,23 @@ jobs:
                   out.append("- " + t)
           print("\n".join(out) or "- Fixes and improvements")
           PY
+          # Versions before 1.0.242 can't install updates themselves and only open the release page in
+          # a browser, which TV boxes often don't have. They show these notes unedited (first 900
+          # characters), so the notice goes first. Its lines start with "> ": the Worker drops them, so
+          # newer versions never show it. DOWNLOADER_CODE (repo variable) is the Downloader app's code
+          # for the fixed address above; without it the notice gives the address itself.
+          url="https://github.com/${{ github.repository }}/releases/latest/download/abah2jer.apk"
+          if [ -n "${DOWNLOADER_CODE}" ]; then
+            how="open the Downloader app and enter code ${DOWNLOADER_CODE}"
+          else
+            how="open the Downloader app (or a file manager or browser) and go to ${url}"
+          fi
+          {
+            echo "> TV box says no app can open the link? Install \"Downloader\" from the Play Store, then ${how}. Install over this version: your lists and settings stay. After that, updates install inside the app."
+            echo
+            cat release-notes.md
+          } > notes-with-notice.md
+          mv notes-with-notice.md release-notes.md
           cat release-notes.md
 
       - uses: softprops/action-gh-release@v3
@@ -108,5 +131,7 @@ jobs:
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: abah2jer 1.0.${{ github.run_number }}
-          files: abah2jer-*.apk
+          files: |
+            abah2jer-*.apk
+            abah2jer.apk
           body_path: release-notes.md
