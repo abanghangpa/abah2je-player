@@ -54,7 +54,7 @@ final class KodiImporter {
     }
 
     void start() {
-        new AlertDialog.Builder(act)
+        new TvDialog(act)
                 .setTitle("Import from a Kodi add-on")
                 .setItems(new String[]{
                         "Choose an add-on or repository .zip on this device",
@@ -69,7 +69,7 @@ final class KodiImporter {
     }
 
     private void explain() {
-        new AlertDialog.Builder(act)
+        new TvDialog(act)
                 .setTitle("Kodi add-ons in abah2jer")
                 .setMessage("Kodi add-ons are programs that only run inside Kodi, so abah2jer can't install them.\n\n"
                         + "But many TV add-ons just wrap an M3U playlist, an Xtream login or a few direct streams. "
@@ -128,7 +128,7 @@ final class KodiImporter {
         android.widget.FrameLayout wrap = new android.widget.FrameLayout(act);
         wrap.setPadding(pad, pad / 2, pad, 0);
         wrap.addView(box);
-        new AlertDialog.Builder(act)
+        AlertDialog dlg = new TvDialog(act)
                 .setTitle("Kodi add-on or repo link")
                 .setView(wrap)
                 .setPositiveButton("Open", (d, w) -> {
@@ -140,6 +140,7 @@ final class KodiImporter {
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+        Keys.submitOnDone(box, dlg);
     }
 
     // ---------- the walk ----------
@@ -203,7 +204,7 @@ final class KodiImporter {
             labels[i] = file.toLowerCase(java.util.Locale.ROOT).startsWith("addons.xml")
                     ? "Repository index: " + path : file;
         }
-        new AlertDialog.Builder(act)
+        new TvDialog(act)
                 .setTitle(repo + ": pick one")
                 .setItems(labels, (d, which) -> open(picks.get(which)[1], "Opening " + labels[which] + "…"))
                 .setNegativeButton("Cancel", null)
@@ -282,7 +283,7 @@ final class KodiImporter {
 
     private void pickAddon(String repoName, final List<KodiImport.Addon> list, final String dataDir) {
         if (list.isEmpty()) {
-            new AlertDialog.Builder(act).setTitle(repoName)
+            new TvDialog(act).setTitle(repoName)
                     .setMessage("This repository has no video add-ons to look into.")
                     .setPositiveButton("OK", null).show();
             return;
@@ -292,7 +293,7 @@ final class KodiImporter {
             KodiImport.Addon a = list.get(i);
             labels[i] = a.display() + (a.version.isEmpty() ? "" : "  ·  " + a.version);
         }
-        new AlertDialog.Builder(act)
+        new TvDialog(act)
                 .setTitle(repoName + ": pick an add-on")
                 .setItems(labels, (d, which) ->
                         open(KodiImport.zipUrl(dataDir, list.get(which)), "Downloading " + list.get(which).display() + "…"))
@@ -306,7 +307,7 @@ final class KodiImporter {
             String z = zips.get(i);
             labels[i] = Uri.decode(z.substring(z.lastIndexOf('/') + 1));
         }
-        new AlertDialog.Builder(act)
+        new TvDialog(act)
                 .setTitle("Pick a zip (repository.… opens its add-ons)")
                 .setItems(labels, (d, which) -> open(zips.get(which), "Downloading " + labels[which] + "…"))
                 .setNegativeButton("Cancel", null)
@@ -315,7 +316,7 @@ final class KodiImporter {
 
     private void showFound(final String name, final List<KodiImport.Found> found) {
         if (found.isEmpty()) {
-            new AlertDialog.Builder(act)
+            new TvDialog(act)
                     .setTitle(name)
                     .setMessage("Nothing abah2jer can use was found in this add-on.\n\n"
                             + "It most likely works out its streams inside Kodi when you press play, "
@@ -343,7 +344,7 @@ final class KodiImporter {
             labels.add(streams.size() == 1 ? "Stream: " + streams.get(0).label
                     : streams.size() + " direct streams (added as one playlist)");
         }
-        new AlertDialog.Builder(act)
+        new TvDialog(act)
                 .setTitle(name + ": found " + found.size())
                 .setItems(labels.toArray(new String[0]), (d, which) -> {
                     KodiImport.Found f = rows.get(which);
@@ -361,7 +362,7 @@ final class KodiImporter {
     private void showBusy(String what) {
         cancelled = false;
         dismissBusy();
-        busy = new AlertDialog.Builder(act)
+        busy = new TvDialog(act)
                 .setMessage(what)
                 .setCancelable(false)
                 .setNegativeButton("Cancel", (d, w) -> cancelled = true)
@@ -388,7 +389,7 @@ final class KodiImporter {
     }
 
     private void fail(final String msg) {
-        ui(() -> new AlertDialog.Builder(act).setMessage(msg).setPositiveButton("OK", null).show());
+        ui(() -> new TvDialog(act).setMessage(msg).setPositiveButton("OK", null).show());
     }
 
     private void toast(String msg) {

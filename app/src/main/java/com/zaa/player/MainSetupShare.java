@@ -25,7 +25,7 @@ abstract class MainSetupShare extends MainParental {
                 "📥 Receive from a phone (shows a code)",
                 "💾 Save / share as a file (backup)",
                 "📂 Restore from a file"};
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("Share setup")
                 .setItems(items, (d, which) -> {
                     if (which == 0) showSendSetup();
@@ -52,7 +52,7 @@ abstract class MainSetupShare extends MainParental {
                 | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         box.addView(address);
         box.addView(code);
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("Send setup to TV box")
                 .setMessage("On the TV box open Settings → Share setup → Receive, then type what it shows. "
                         + "Your playlist links and logins are included.")
@@ -102,7 +102,7 @@ abstract class MainSetupShare extends MainParental {
                         if (receiveDialog != null && receiveDialog.isShowing()) receiveDialog.dismiss();
                         receiveDialog = null;
                         AppLog.w("setup", "receiving stopped after " + SetupTransfer.MAX_WRONG + " wrong codes");
-                        new AlertDialog.Builder(MainSetupShare.this)
+                        new TvDialog(MainSetupShare.this)
                                 .setTitle("Stopped receiving")
                                 .setMessage(SetupTransfer.MAX_WRONG + " tries used a wrong code, so this TV stopped "
                                         + "listening to be safe. Start Receive again for a new code. If it keeps "
@@ -116,7 +116,7 @@ abstract class MainSetupShare extends MainParental {
             Toast.makeText(this, "Couldn't start receiving: " + e.getMessage(), Toast.LENGTH_LONG).show();
             return;
         }
-        receiveDialog = new AlertDialog.Builder(this)
+        receiveDialog = new TvDialog(this)
                 .setTitle("Waiting for your phone…")
                 .setMessage("On your phone: Settings → Share setup → Send, and enter\n\n"
                         + "Address:  " + ip + "\nCode:  " + code + "\n\nKeep this screen open until it's received.")
@@ -149,7 +149,7 @@ abstract class MainSetupShare extends MainParental {
             if (f != null) favourites = f.length();
         } catch (Exception ignored) {
         }
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("Use this setup?")
                 .setMessage("Received from " + from + ":\n\n" + playlists + (playlists == 1 ? " playlist" : " playlists")
                         + ", " + favourites + " favourites and settings.\n\nIt's added to what's on this device.")
@@ -169,7 +169,7 @@ abstract class MainSetupShare extends MainParental {
             sortAz = Store.sortAz(this);
             updateSortButton();
             reloadEverything();
-            new AlertDialog.Builder(this).setTitle("Setup received ✓").setMessage(summary)
+            new TvDialog(this).setTitle("Setup received ✓").setMessage(summary)
                     .setPositiveButton("OK", null).show();
         } catch (Exception e) {
             Toast.makeText(this, "Couldn't use that setup: " + e.getMessage(), Toast.LENGTH_LONG).show();
@@ -225,12 +225,12 @@ abstract class MainSetupShare extends MainParental {
                 : android.text.TextUtils.join("\n", lines));
         android.widget.ScrollView sv = new android.widget.ScrollView(this);
         sv.addView(tv);
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle(problemsOnly ? "Logs: problems only (newest first)" : "Logs (newest first)")
                 .setView(sv)
                 .setPositiveButton("Share", (d, w) -> shareLogs())
                 .setNeutralButton(problemsOnly ? "Show all" : "Problems only", (d, w) -> showLogs(!problemsOnly))
-                .setNegativeButton("Clear", (d, w) -> new AlertDialog.Builder(this)
+                .setNegativeButton("Clear", (d, w) -> new TvDialog(this)
                         .setMessage("Clear the log?")
                         .setPositiveButton("Clear", (d2, w2) -> AppLog.clear())
                         .setNegativeButton("Cancel", null).show())
@@ -274,7 +274,7 @@ abstract class MainSetupShare extends MainParental {
             return;
         }
         final String text = report;
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("abah2jer closed unexpectedly last time")
                 .setMessage("A crash report was saved. Sharing it helps get the problem fixed.")
                 .setPositiveButton("Share report", (d, w) -> {
@@ -289,7 +289,7 @@ abstract class MainSetupShare extends MainParental {
                     f.delete();
                 })
                 .setNeutralButton("Show", (d, w) -> {
-                    new AlertDialog.Builder(this).setTitle("Crash report").setMessage(text)
+                    new TvDialog(this).setTitle("Crash report").setMessage(text)
                             .setPositiveButton("Close", null).show();
                     f.delete();
                 })

@@ -63,6 +63,7 @@ public class SourceActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_source);
+        if (isTvDevice()) addFocusRings(findViewById(android.R.id.content));
 
         name = findViewById(R.id.name);
         url = findViewById(R.id.url);
@@ -111,7 +112,10 @@ public class SourceActivity extends Activity {
 
         if (editing) {
             ((TextView) findViewById(R.id.title)).setText("Edit playlist");
-            delete.setVisibility(View.VISIBLE);
+            // remote: Delete at the top, next to the title; touch: at the bottom by Save
+            (isTvDevice() ? findViewById(R.id.deleteTop) : delete).setVisibility(View.VISIBLE);
+            // remote: start on the name, not on Delete, which now sits first in the top row
+            if (isTvDevice()) name.requestFocus();
             name.setText(source.name);
             userAgent.setText(source.userAgent);
             switch (source.type) {
@@ -184,7 +188,7 @@ public class SourceActivity extends Activity {
         findViewById(R.id.pickFile).setOnClickListener(v -> pickFile());
         findViewById(R.id.save).setOnClickListener(v -> save());
         findViewById(R.id.cancel).setOnClickListener(v -> finish());
-        delete.setOnClickListener(v -> new AlertDialog.Builder(this)
+        final Runnable confirmDelete = () -> new TvDialog(this)
                 .setMessage("Delete this playlist?")
                 .setPositiveButton("Delete", (d, w) -> {
                     Store.deleteSource(this, source.id);
@@ -192,7 +196,17 @@ public class SourceActivity extends Activity {
                     finish();
                 })
                 .setNegativeButton("Cancel", null)
-                .show());
+                .show();
+        // a playlist a parent locked needs the PIN to delete, as it does from the main screen
+        View.OnClickListener askDelete = v -> {
+            if (Store.pinHash(this) != null && Store.locked(this).contains(Library.P_PREFIX + source.id)) {
+                askPinThen(confirmDelete);
+            } else {
+                confirmDelete.run();
+            }
+        };
+        delete.setOnClickListener(askDelete);
+        findViewById(R.id.deleteTop).setOnClickListener(askDelete);
     }
 
     private void updateVisibility() {
@@ -543,7 +557,7 @@ public class SourceActivity extends Activity {
                 "One playlist  ·  all " + n + " files together",
                 n <= MAX_SEPARATE ? n + " separate playlists  ·  one per file"
                         : n + " separate playlists  ·  too many (" + MAX_SEPARATE + " at most)"};
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("Add " + n + " files as")
                 .setItems(choices, (d, which) -> {
                     if (which == 1 && n > MAX_SEPARATE) {
@@ -647,7 +661,7 @@ public class SourceActivity extends Activity {
                     streamFolders.addAll(streams);
                     updateRepoStatus();
                     if (cut) {
-                        new AlertDialog.Builder(this)
+                        new TvDialog(this)
                                 .setTitle("Part of this repo is missing")
                                 .setMessage("This repo has so many files that GitHub only listed some of them, "
                                         + "so some lists may not appear.\n\nTo see everything in one section, "
@@ -689,7 +703,7 @@ public class SourceActivity extends Activity {
                         String[] r = repos.get(i);
                         names[i] = r[1].isEmpty() ? r[0] : r[0] + "\n" + (r[1].length() > 80 ? r[1].substring(0, 79) + "…" : r[1]);
                     }
-                    new AlertDialog.Builder(this)
+                    new TvDialog(this)
                             .setTitle(owner + "'s repos")
                             .setItems(names, (d, w) -> openAccountRepo(owner, repos.get(w)[0]))
                             .setNegativeButton("Cancel", null)
@@ -960,7 +974,7 @@ public class SourceActivity extends Activity {
         });
         refill.run();
 
-        final AlertDialog dlg = new AlertDialog.Builder(this)
+        final AlertDialog dlg = new TvDialog(this)
                 .setTitle(String.format(java.util.Locale.US, "Pick lists (%,d files found)", n))
                 .setView(box)
                 .setPositiveButton("Done", (d, w) -> {
@@ -999,13 +1013,44 @@ public class SourceActivity extends Activity {
         dlg.show();
     }
 
+    /** Asks for the parent PIN, then runs {@code then} if it's right. */
+    private void askPinThen(final Runnable then) {
+        final EditText pin = new EditText(this);
+        pin.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        pin.setHint("4-digit PIN");
+        int pad = (int) (20 * getResources().getDisplayMetrics().density);
+        android.widget.FrameLayout box = new android.widget.FrameLayout(this);
+        box.setPadding(pad, pad / 2, pad, 0);
+        box.addView(pin);
+        AlertDialog dlg = new TvDialog(this)
+                .setTitle("This playlist is locked")
+                .setMessage("Enter the parent PIN to delete it.")
+                .setView(box)
+                .setPositiveButton("OK", (d, w) -> {
+                    if (Store.checkPin(this, pin.getText().toString())) then.run();
+                    else Toast.makeText(this, "Wrong PIN", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+        Keys.submitOnDone(pin, dlg);
+        pin.requestFocus();
+    }
+
+    /** TV: a clear blue outline on the remote's position over buttons, choices and drop-downs (Android 6+). */
+    private void addFocusRings(View v) {
+        if (android.os.Build.VERSION.SDK_INT >= 23
+                && (v instanceof Button || v instanceof Spinner)) { // Button covers RadioButton and CheckBox too
+            v.setForeground(getDrawable(R.drawable.focus_ring));
+        }
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) addFocusRings(g.getChildAt(i));
+        }
+    }
+
     /** A TV box or Android TV: driven by a remote, often with no touchscreen. */
     private boolean isTvDevice() {
-        android.content.pm.PackageManager pm = getPackageManager();
-        if (pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)) return true;
-        android.app.UiModeManager ui = (android.app.UiModeManager) getSystemService(UI_MODE_SERVICE);
-        if (ui != null && ui.getCurrentModeType() == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION) return true;
-        return !pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN);
+        return Tv.is(this);
     }
 
     /** The files of one stream folder, to pick some of them. */
@@ -1017,7 +1062,7 @@ public class SourceActivity extends Activity {
             labels[j] = f.length > 2 ? RepoLists.streamName(f[2]) : f[0];
             on[j] = checked[row.items.get(j)];
         }
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle(row.text)
                 .setMultiChoiceItems(labels, on, (d, which, isChecked) -> on[which] = isChecked)
                 .setPositiveButton("Done", (d, w) -> {
@@ -1049,7 +1094,7 @@ public class SourceActivity extends Activity {
             labels[k] = display.get(folderKeys.get(k)) + "  (" + picked + " / " + idx.size() + ")";
             all[k] = was[k] = picked == idx.size();
         }
-        final AlertDialog dlg = new AlertDialog.Builder(this)
+        final AlertDialog dlg = new TvDialog(this)
                 .setTitle("Choose folders: each one you tick adds all its files")
                 .setMultiChoiceItems(labels, all, (d, which, isChecked) -> all[which] = isChecked)
                 .setPositiveButton("Done", (d, w) -> {

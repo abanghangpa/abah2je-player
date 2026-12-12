@@ -136,7 +136,12 @@ public class MainActivity extends MainSettings {
         });
         channelList.setOnItemClickListener((p, v, pos, id) -> play(pos));
         channelList.setOnItemLongClickListener((p, v, pos, id) -> {
-            toggleFavourite(pos);
+            // remote: no swiping, so holding OK opens the channel's menu (favourite, hide, rename, delete)
+            if (Tv.is(this)) {
+                if (pos >= 0 && pos < shown.size()) channelSwipe(shown.get(pos));
+            } else {
+                toggleFavourite(pos);
+            }
             return true;
         });
         // swipe a channel left/right: hide it, or delete a link you saved yourself
@@ -267,7 +272,7 @@ public class MainActivity extends MainSettings {
 
     void applyLayoutMode() {
         android.content.res.Configuration cfg = getResources().getConfiguration();
-        boolean tv = getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
+        boolean tv = Tv.is(this);
         compact = !tv && cfg.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
                 && cfg.smallestScreenWidthDp < 600;
         android.view.ViewGroup parent = (android.view.ViewGroup) groupList.getParent();
@@ -429,11 +434,28 @@ public class MainActivity extends MainSettings {
                 .withEndAction(() -> drawerSlot.setVisibility(View.GONE)).start();
     }
 
+    long backPressedAt;
+
     @Override
     public void onBackPressed() {
         if (compact && drawerSlot.getVisibility() == View.VISIBLE) {
             closeDrawer();
             return;
+        }
+        if (Tv.is(this)) {
+            // remote: Back first clears a search, and one stray press doesn't close the app
+            if (search.getText().length() > 0) {
+                search.setText("");
+                hideKeyboard();
+                channelList.requestFocus();
+                return;
+            }
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (now - backPressedAt > 2500) {
+                backPressedAt = now;
+                Toast.makeText(this, "Press Back again to exit", Toast.LENGTH_SHORT).show();
+                return;
+            }
         }
         super.onBackPressed();
     }
@@ -455,7 +477,12 @@ public class MainActivity extends MainSettings {
             return true;
         }
         if (keyCode == KeyEvent.KEYCODE_MENU && channelList.hasFocus()) {
-            toggleFavourite(channelList.getSelectedItemPosition());
+            int pos = channelList.getSelectedItemPosition();
+            if (Tv.is(this)) {
+                if (pos >= 0 && pos < shown.size()) channelSwipe(shown.get(pos));
+            } else {
+                toggleFavourite(pos);
+            }
             return true;
         }
         return super.onKeyDown(keyCode, event);

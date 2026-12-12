@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_pressed="true"><shape android:shape="oval"><solid android:color="#C9D1DA" /></shape></item>
+    <!-- remote: a thick blue ring shows the button is selected -->
+    <item android:state_focused="true"><shape android:shape="oval"><solid android:color="#F2F5F8" /><stroke android:width="4dp" android:color="@color/accent" /></shape></item>
     <item><shape android:shape="oval"><solid android:color="#F2F5F8" /></shape></item>
 </selector>

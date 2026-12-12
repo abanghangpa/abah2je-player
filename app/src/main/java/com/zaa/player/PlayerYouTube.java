@@ -119,7 +119,7 @@ abstract class PlayerYouTube extends PlayerScreenTime {
     /** A button to hand the video to another app, instead of only telling you how. */
     void offerOtherApp(final String url, boolean widespread) {
         if (isFinishing()) return;
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle(widespread ? "YouTube isn't working here right now" : "Couldn't play this YouTube video")
                 .setMessage("Open it in another app, such as NewPipe, SmartTube or YouTube?")
                 .setPositiveButton("Open in another app", (d, w) -> openInOtherApp(url))
@@ -144,7 +144,7 @@ abstract class PlayerYouTube extends PlayerScreenTime {
         else if (what.contains("ContentNotAvailable")) why = "This video isn't available.";
         else why = "YouTube may have changed something; if every video fails, the app needs an update.\n(" + what + ")";
         return "▶ Couldn't play this YouTube video\n\n" + why
-                + "\n\nHold the screen (or MENU) → Open in another YouTube app, e.g. NewPipe or SmartTube"
+                + "\n\nHold OK on the remote (or hold the screen) → Open in another YouTube app, e.g. NewPipe or SmartTube"
                 + "\nPress ▲/▼ or swipe to change channel";
     }
 

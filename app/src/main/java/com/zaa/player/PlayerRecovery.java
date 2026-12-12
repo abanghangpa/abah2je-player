@@ -430,7 +430,7 @@ abstract class PlayerRecovery extends PlayerDataMeter {
             String tier = Quality.fromName(a.name);
             labels[i] = a.name + (tier != null ? "  ·  " + tier : "") + "  ·  " + a.group;
         }
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle(fromMenu ? "Other versions of " + cur.name : cur.name + " " + reason + ". Try another version?")
                 .setItems(labels, (d, which) -> playAlternative(alts.get(which)))
                 .setNegativeButton(fromMenu ? "Close" : "Keep watching", null)
@@ -472,7 +472,7 @@ abstract class PlayerRecovery extends PlayerDataMeter {
         Channel current = list.get(index);
         String eventKey = linkEventKey(current);
         String urlKey = Dedupe.urlKey(link);
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("Hide this link?")
                 .setMessage("It will be removed from this event's link list and skipped during automatic failover. You can restore it later.")
                 .setNegativeButton("Cancel", null)
@@ -502,7 +502,7 @@ abstract class PlayerRecovery extends PlayerDataMeter {
             Channel c = hidden.get(i);
             labels[i] = "Restore Link " + (i + 1) + "  ·  " + c.name;
         }
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle("Hidden links · " + hidden.size())
                 .setItems(labels, (d, which) -> {
                     Channel c = hidden.get(which);
@@ -576,7 +576,7 @@ abstract class PlayerRecovery extends PlayerDataMeter {
         final boolean[] auto = {Store.autoSwitchLinks(this)};
         ListView listView = new ListView(this);
         listView.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, labels));
-        AlertDialog dialog = new AlertDialog.Builder(this)
+        AlertDialog dialog = new TvDialog(this)
                 .setTitle(cur.name + " · " + links.size() + " links")
                 .setView(listView)
                 .setNeutralButton("Hidden (" + hidden.size() + ")", (d, w) -> showHiddenLinks(eventKey, hidden))

@@ -57,7 +57,7 @@ abstract class PlayerDataMeter extends PlayerBase {
         Channel c = list.get(index);
         if (metered && perHour > HEAVY_BYTES_PER_HOUR && warnedChannels.add(c.url)) {
             Toast.makeText(this, "⚠ On mobile data: \"" + c.name + "\" uses about " + formatBytes(perHour)
-                    + " per hour.\nHold the screen (or MENU) → Other versions for a lighter copy.", Toast.LENGTH_LONG).show();
+                    + " per hour.\n" + menuHint() + " → Other versions for a lighter copy.", Toast.LENGTH_LONG).show();
         }
     }
 

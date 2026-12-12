@@ -28,6 +28,10 @@ abstract class MainWatching extends MainOffline {
 
     /** "Continue watching": the last channels you watched, as big tiles. */
     void rebuildContinue() {
+        // remote on a tile: stay on the same place in the row after it's rebuilt
+        int keepFocus = -1;
+        View f = getCurrentFocus();
+        if (f != null && f.getParent() == continueRow) keepFocus = continueRow.indexOfChild(f);
         continueRow.removeAllViews();
         final List<Channel> recent = new ArrayList<>(lib.recentList);
         int n = Math.min(12, recent.size());
@@ -120,6 +124,9 @@ abstract class MainWatching extends MainOffline {
             continueRow.addView(card, lp);
         }
         updateContinueVisibility();
+        if (keepFocus >= 0 && continueRow.getChildCount() > 0) {
+            continueRow.getChildAt(Math.min(keepFocus, continueRow.getChildCount() - 1)).requestFocus();
+        }
     }
 
     /** Long-press a Continue watching tile: favourite it, or take it (or everything) off the row. */
@@ -128,7 +135,7 @@ abstract class MainWatching extends MainOffline {
         final boolean fav = favs.contains(c.key);
         String[] items = {fav ? "☆ Remove from favourites" : "★ Add to favourites",
                 "✕ Remove from Continue watching", "Clear Continue watching"};
-        new AlertDialog.Builder(this)
+        new TvDialog(this)
                 .setTitle(c.name)
                 .setItems(items, (d, which) -> {
                     if (which == 0) {
@@ -138,7 +145,7 @@ abstract class MainWatching extends MainOffline {
                         rebuildGroups();
                         Toast.makeText(this, "Removed from Continue watching: " + c.name, Toast.LENGTH_SHORT).show();
                     } else {
-                        new AlertDialog.Builder(this)
+                        new TvDialog(this)
                                 .setMessage("Clear every channel from Continue watching?")
                                 .setPositiveButton("Clear", (d2, w2) -> {
                                     Store.clearRecent(this);
@@ -188,7 +195,7 @@ abstract class MainWatching extends MainOffline {
         nameBox.setSelectAllOnFocus(true);
         nameBox.setSingleLine(true);
         nameBox.setHint("Name for this channel");
-        AlertDialog.Builder b = new AlertDialog.Builder(this)
+        AlertDialog.Builder b = new TvDialog(this)
                 .setTitle("Save this link")
                 .setMessage(yt ? "It goes into your YouTube playlist, named after its channel."
                         : "It goes into your Saved links playlist.")
@@ -202,7 +209,8 @@ abstract class MainWatching extends MainOffline {
             box.addView(nameBox);
             b.setView(box);
         }
-        b.show();
+        AlertDialog dlg = b.show();
+        if (!yt) Keys.submitOnDone(nameBox, dlg);
     }
 
     void doSaveLink(String link, String name, boolean favourite) {

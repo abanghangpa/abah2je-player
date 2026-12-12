@@ -92,9 +92,7 @@ public class PlayerActivity extends PlayerEngine {      // wait for rapid ▲▲
             @Override
             public boolean onSingleTapConfirmed(MotionEvent e) {
                 if (controls.getVisibility() == View.VISIBLE) {
-                    handler.removeCallbacks(hideInfo);
-                    controls.setVisibility(View.GONE);
-                    info.setVisibility(View.GONE);
+                    hideControls();
                 } else {
                     showInfo();
                 }
@@ -149,7 +147,7 @@ public class PlayerActivity extends PlayerEngine {      // wait for rapid ▲▲
     // ---------- picture-in-picture (phones) ----------
 
     boolean isTv() {
-        return getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
+        return Tv.is(this);
     }
 
     @Override
@@ -283,8 +281,78 @@ public class PlayerActivity extends PlayerEngine {      // wait for rapid ▲▲
     // Remote / keyboard
     // =====================================================================================
 
+    /** OK was held down long enough to open the menu: its release does nothing more. */
+    boolean okHeld;
+
+    static boolean isOk(int code) {
+        return code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+                || code == KeyEvent.KEYCODE_NUMPAD_ENTER || code == KeyEvent.KEYCODE_BUTTON_A;
+    }
+
+    static boolean isArrow(int code) {
+        return code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN
+                || code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT;
+    }
+
+    boolean focusInControls() {
+        View f = getCurrentFocus();
+        while (f != null) {
+            if (f == controls) return true;
+            f = f.getParent() instanceof View ? (View) f.getParent() : null;
+        }
+        return false;
+    }
+
+    @Override
+    public void onBackPressed() {
+        // remote on the buttons: Back closes them first, the next Back leaves the player
+        if (remoteNav && controls.getVisibility() == View.VISIBLE) {
+            hideControls();
+            return;
+        }
+        super.onBackPressed();
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (list != null) {
+            int code = event.getKeyCode();
+            boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+
+            // controls opened with OK: arrows move between the buttons and OK presses the one selected
+            if (remoteNav && controls.getVisibility() == View.VISIBLE && (isArrow(code) || isOk(code))) {
+                if (down) keepControlsUp();
+                if (!focusInControls()) {
+                    if (down) ctlPause.requestFocus();
+                    return true;
+                }
+                return super.dispatchKeyEvent(event);
+            }
+
+            // OK: a press opens the controls; holding it opens the full menu (many remotes have no Menu key)
+            if (isOk(code)) {
+                if (down) {
+                    if (event.getRepeatCount() == 0) okHeld = false;
+                    else if (!okHeld && (event.isLongPress() || event.getRepeatCount() >= 3)) {
+                        okHeld = true;
+                        showPlayerMenu();
+                    }
+                    return true;
+                }
+                if (event.getAction() == KeyEvent.ACTION_UP) {
+                    if (okHeld || event.isCanceled()) {
+                        okHeld = false;
+                        return true;
+                    }
+                    if (skipButton.getVisibility() == View.VISIBLE && !remoteNav) {
+                        doSkip(); // "Skip intro" / "Skip credits" is on screen: OK presses it
+                    } else {
+                        openControlsForRemote();
+                    }
+                    return true;
+                }
+            }
+        }
         if (event.getAction() == KeyEvent.ACTION_DOWN && list != null) {
             int code = event.getKeyCode();
             if (code >= KeyEvent.KEYCODE_0 && code <= KeyEvent.KEYCODE_9) {
@@ -305,16 +373,6 @@ public class PlayerActivity extends PlayerEngine {      // wait for rapid ▲▲
                 case KeyEvent.KEYCODE_CHANNEL_DOWN:
                 case KeyEvent.KEYCODE_PAGE_DOWN:
                     switchChannel(-1);
-                    return true;
-                case KeyEvent.KEYCODE_DPAD_CENTER:
-                case KeyEvent.KEYCODE_ENTER:
-                    if (event.getRepeatCount() > 0) return true;
-                    if (skipButton.getVisibility() == View.VISIBLE && controls.getVisibility() != View.VISIBLE) {
-                        doSkip(); // "Skip intro" / "Skip credits" is on screen: OK presses it
-                        return true;
-                    }
-                    if (controls.getVisibility() == View.VISIBLE) togglePause();
-                    else showInfo();
                     return true;
                 case KeyEvent.KEYCODE_INFO:
                     showInfo();
