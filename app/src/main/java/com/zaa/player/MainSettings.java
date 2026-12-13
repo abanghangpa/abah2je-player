@@ -93,6 +93,7 @@ abstract class MainSettings extends MainSetupShare {
                             default: // OK, or an older Worker that can't check: sign in as before
                                 dlg.dismiss();
                                 Managed.signIn(this, code);
+                                accessProblemShown = false; // a new code gets its own explanation if refused
                                 if (onSignedIn != null) onSignedIn.run();
                                 reloadEverything();
                                 if (settingsDialog != null && settingsDialog.isShowing()) renderSettings();
@@ -103,6 +104,24 @@ abstract class MainSettings extends MainSetupShare {
             });
         });
         dlg.show();
+    }
+
+    @Override
+    void showAccessProblem(Managed.Check reason) {
+        if (isFinishing()) return;
+        boolean inUse = reason == Managed.Check.IN_USE;
+        new TvDialog(this)
+                .setTitle(inUse ? "Code in use on another device" : "Access code not valid")
+                .setMessage(inUse
+                        ? "Your abah2jer access code is already being used on another phone or TV box, and each "
+                          + "code works on one device only.\n\nAsk whoever gave you the code to move it to this "
+                          + "device, then reopen the app. Or sign in here with a different code."
+                        : "Your abah2jer access code wasn't accepted. It may have been typed wrongly or switched off."
+                          + "\n\nSign in again with the exact code you were given (capital letters matter).")
+                .setPositiveButton(inUse ? "Use another code" : "Sign in again", (d, w) -> promptSignIn())
+                .setNegativeButton("OK", null)
+                .show();
+        if (settingsDialog != null && settingsDialog.isShowing()) renderSettings();
     }
 
     private void showSignInError(TextView err, String msg) {
@@ -330,7 +349,12 @@ abstract class MainSettings extends MainSetupShare {
         // ABAH2JER (access-code sign-in), only when the Worker is configured
         if (Managed.authMode()) {
             android.widget.LinearLayout acc = settingsSection("ABAH2JER", false);
-            if (Managed.isSignedIn(this)) {
+            Managed.Check problem = Managed.lastProblem;
+            if (Managed.isSignedIn(this) && problem != null) {
+                settingsRow(acc, 0, "abah2jer sign-in",
+                        problem == Managed.Check.IN_USE ? "Code in use on another device" : "Code not valid",
+                        false, () -> showAccessProblem(problem));
+            } else if (Managed.isSignedIn(this)) {
                 settingsRow(acc, 0, "abah2jer sign-in", "Signed in", false, () -> new TvDialog(this)
                         .setTitle("Sign out of abah2jer?")
                         .setMessage("The locked playlist is removed from this device until you sign in again with a code.")

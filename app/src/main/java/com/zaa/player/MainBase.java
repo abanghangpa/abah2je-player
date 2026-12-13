@@ -346,6 +346,8 @@ abstract class MainBase extends Activity {
     abstract boolean showSubtitles();
     abstract String subtitleOf(Channel c);
     abstract void rebuildGroups();
+    /** The Worker turned the saved access code down: explain and offer to sign in again. */
+    abstract void showAccessProblem(Managed.Check reason);
     abstract void requestFilter(boolean keepPosition);
     abstract void buildGroupKeys();
     abstract String sourceIdOfKey(String key);

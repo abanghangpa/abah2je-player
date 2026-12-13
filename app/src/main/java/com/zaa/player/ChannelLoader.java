@@ -188,12 +188,18 @@ public final class ChannelLoader {
                     if (m != mirror) AppLog.w("managed", "Worker unreachable (" + first + "); using mirror " + m);
                     mirror = m;
                 } catch (Http.HttpError e) {
+                    // the code was turned down: say why (in use elsewhere / not valid), not just "HTTP 403"
+                    Managed.AccessDenied denied = Managed.explainRefusal(ctx, e);
+                    if (denied != null) throw denied;
                     throw e; // the Worker answered: a mirror would say the same
                 } catch (IOException e) {
                     if (first == null) first = e;
                 }
             }
-            if (i == 0) count = Math.min(MAX_MANAGED_PARTS, partCount(text));
+            if (i == 0) {
+                count = Math.min(MAX_MANAGED_PARTS, partCount(text));
+                Managed.lastProblem = null; // the code was accepted (e.g. moved to this device since)
+            }
             all.addAll(M3uParser.parse(new java.io.StringReader(text)));
             if (listener != null && count > 1) {
                 listener.progress(String.format(java.util.Locale.US, "%d / %d parts · %,d channels",
