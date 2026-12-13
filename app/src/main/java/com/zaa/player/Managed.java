@@ -144,9 +144,40 @@ public final class Managed {
         return Check.UNKNOWN;
     }
 
+    /**
+     * The Worker turned the saved code down while loading the built-in playlist (HTTP 401/403), and
+     * /signin says why. Shown instead of a bare "HTTP 403" and an empty playlist.
+     */
+    public static final class AccessDenied extends java.io.IOException {
+        public final Check reason;
+
+        public AccessDenied(Check reason) {
+            super(reason == Check.IN_USE ? "your code is in use on another device" : "your code isn't valid");
+            this.reason = reason;
+        }
+    }
+
+    /** The last access problem seen this launch (null = none), for the Settings row. */
+    public static volatile Check lastProblem;
+
+    /**
+     * The Worker refused the playlist with {@code e}: if /signin confirms the code is in use elsewhere
+     * or not valid, an {@link AccessDenied} saying so; otherwise null (keep the original error).
+     * Blocking: call off the main thread.
+     */
+    static AccessDenied explainRefusal(Context c, Http.HttpError e) {
+        if (!authMode() || (e.code != 401 && e.code != 403) || e.limited) return null;
+        String code = code(c);
+        Check r = code == null ? Check.INVALID : checkCode(c, code);
+        if (r != Check.IN_USE && r != Check.INVALID) return null;
+        lastProblem = r;
+        return new AccessDenied(r);
+    }
+
     /** Save the code and (re)create the built-in playlist pointing at the Worker with code + device. */
     public static void signIn(Context c, String code) {
         auth(c).edit().putString(KEY_CODE, code == null ? "" : code.trim()).apply();
+        lastProblem = null;
         seedIfNeeded(c);
         Store.cacheFile(c, ID).delete();
     }
@@ -154,6 +185,7 @@ public final class Managed {
     /** Forget the code and remove the built-in playlist. */
     public static void signOut(Context c) {
         auth(c).edit().remove(KEY_CODE).apply();
+        lastProblem = null;
         Store.deleteSource(c, ID);
     }
 

@@ -27,4 +27,12 @@ public class ManagedCheckTest {
         assertEquals(Managed.Check.UNKNOWN, Managed.parseCheck("Not found"));
         assertEquals(Managed.Check.UNKNOWN, Managed.parseCheck("{\"ok\":false,\"reason\":\"server\"}"));
     }
+
+    @Test
+    public void refusedCodeSaysWhyInTheStatusLine() {
+        assertEquals("your code is in use on another device",
+                new Managed.AccessDenied(Managed.Check.IN_USE).getMessage());
+        assertEquals("your code isn't valid", new Managed.AccessDenied(Managed.Check.INVALID).getMessage());
+        assertEquals(Managed.Check.IN_USE, new Managed.AccessDenied(Managed.Check.IN_USE).reason);
+    }
 }

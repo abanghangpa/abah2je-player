@@ -23,6 +23,8 @@ abstract class MainLibrary extends MainBase {
     static final Set<String> REFRESHED_THIS_LAUNCH = new HashSet<>();
     final Map<String, String> loadErrors = new HashMap<>();
     boolean firstLoadDone;
+    /** The access-code problem dialog has been shown this launch (don't repeat it on every refresh). */
+    boolean accessProblemShown;
 
     void setSources(List<Source> list) {
         sources = list;
@@ -103,6 +105,10 @@ abstract class MainLibrary extends MainBase {
                     } else {
                         String msg = error.getMessage() != null ? error.getMessage() : error.getClass().getSimpleName();
                         loadErrors.put(s.id, msg);
+                        if (error instanceof Managed.AccessDenied && !accessProblemShown) {
+                            accessProblemShown = true;
+                            showAccessProblem(((Managed.AccessDenied) error).reason);
+                        }
                         if (!background && !channelsBySource.containsKey(s.id)) {
                             channelsBySource.put(s.id, new ArrayList<>());
                         }
