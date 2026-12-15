@@ -22,6 +22,8 @@ abstract class MainLibrary extends MainBase {
 
     static final Set<String> REFRESHED_THIS_LAUNCH = new HashSet<>();
     final Map<String, String> loadErrors = new HashMap<>();
+    /** Failed downloads tried again so far, per playlist (see LoadRetry). */
+    final Map<String, Integer> loadRetries = new HashMap<>();
     boolean firstLoadDone;
     /** The access-code problem dialog has been shown this launch (don't repeat it on every refresh). */
     boolean accessProblemShown;
@@ -101,6 +103,7 @@ abstract class MainLibrary extends MainBase {
                     if (result != null) {
                         if (refresh || !hadCache) REFRESHED_THIS_LAUNCH.add(s.id);
                         loadErrors.remove(s.id);
+                        loadRetries.remove(s.id);
                         channelsBySource.put(s.id, result);
                     } else {
                         String msg = error.getMessage() != null ? error.getMessage() : error.getClass().getSimpleName();
@@ -112,6 +115,7 @@ abstract class MainLibrary extends MainBase {
                         if (!background && !channelsBySource.containsKey(s.id)) {
                             channelsBySource.put(s.id, new ArrayList<>());
                         }
+                        scheduleRetry(s, refresh, error);
                     }
                     if (notice != null) {
                         Toast.makeText(MainLibrary.this, nameOf(s) + ": " + notice, Toast.LENGTH_LONG).show();
@@ -132,6 +136,28 @@ abstract class MainLibrary extends MainBase {
         }
     }
 
+    /** A download that failed for network reasons is tried again after 3 s, 10 s, then 30 s. */
+    void scheduleRetry(final Source s, final boolean refresh, Throwable error) {
+        int tries = loadRetries.containsKey(s.id) ? loadRetries.get(s.id) + 1 : 1;
+        long delay = LoadRetry.worthRetrying(error) ? LoadRetry.delayBefore(tries) : -1;
+        if (delay < 0) {
+            loadRetries.remove(s.id);
+            return;
+        }
+        loadRetries.put(s.id, tries);
+        AppLog.w("playlist", nameOf(s) + ": trying again in " + delay / 1000 + " s (" + (tries + 1)
+                + "/" + (LoadRetry.DELAYS_MS.length + 1) + ")");
+        status.setText("Couldn't load " + nameOf(s) + ", trying again in " + delay / 1000 + " s…");
+        final int token = loadToken;
+        handler.postDelayed(() -> {
+            if (isFinishing() || token != loadToken) return;
+            java.util.List<Source> one = new ArrayList<>();
+            one.add(s);
+            loadSources(one, refresh, channelsBySource.containsKey(s.id)
+                    && !channelsBySource.get(s.id).isEmpty());
+        }, delay);
+    }
+
     void reloadEverything() {
         final android.content.Context app = getApplicationContext();
         modelExec.execute(() -> Store.cleanupOrphans(app)); // e.g. a deleted playlist's hidden entry
@@ -140,6 +166,7 @@ abstract class MainLibrary extends MainBase {
         setSources(Store.sources(this));
         channelsBySource.clear();
         loadErrors.clear();
+        loadRetries.clear();
         if (sources.isEmpty()) {
             showEmpty();
             return;
