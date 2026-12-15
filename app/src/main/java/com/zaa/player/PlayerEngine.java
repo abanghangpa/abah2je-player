@@ -58,6 +58,15 @@ abstract class PlayerEngine extends PlayerControls {
     boolean hasBeenReady;
     long startRequestedAt;
     boolean hasBeenReadyLogged;
+    // Live drops and frozen pictures (see LiveWatch)
+    final LiveWatch liveWatch = new LiveWatch();
+    /** Whether this attempt looked live at its first "ready" (a live .ts gets a length once it ends). */
+    boolean liveLike;
+    boolean liveLikeKnown;
+    /** elapsedRealtime of the last video frame shown (written on the playback thread). */
+    volatile long lastFrameAt;
+    /** elapsedRealtime when playback last started moving, 0 while paused or buffering. */
+    long playingSince;
     /** The channel whose picture is on screen now (set at its first frame), for Continue watching. */
     String frameKey;
     boolean frameProtected;
@@ -72,11 +81,16 @@ abstract class PlayerEngine extends PlayerControls {
     // =====================================================================================
 
     void createPlayer() {
+        // Keep the buffer inside this device's memory: a long HD buffer fills a 1 GB stick and freezes it
+        int heapMb = ((android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE)).getLargeMemoryClass();
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
                 .setBufferDurationsMs(BufferMode.minBufferMs(bufferMode), BufferMode.maxBufferMs(bufferMode),
                         BufferMode.playbackMs(bufferMode), BufferMode.rebufferMs(bufferMode))
-                .setPrioritizeTimeOverSizeThresholds(true)
+                .setTargetBufferBytes(LiveWatch.targetBufferBytes(heapMb))
+                .setPrioritizeTimeOverSizeThresholds(LiveWatch.timeOverSize(heapMb))
                 .build();
+        AppLog.i("play", "buffer memory limit " + LiveWatch.targetBufferBytes(heapMb) / (1024 * 1024)
+                + " MB (app memory " + heapMb + " MB)");
         AdaptiveTrackSelection.Factory adaptive = new AdaptiveTrackSelection.Factory(
                 BufferMode.minBeforeUpgradeMs(bufferMode),
                 AdaptiveTrackSelection.DEFAULT_MAX_DURATION_FOR_QUALITY_DECREASE_MS,
@@ -117,6 +131,7 @@ abstract class PlayerEngine extends PlayerControls {
         player.addListener(playerListener);
         player.addAnalyticsListener(analytics);
         player.setVideoFrameMetadataListener((presentationTimeUs, releaseTimeNs, format, mediaFormat) -> {
+            lastFrameAt = android.os.SystemClock.elapsedRealtime(); // frozen-picture check
             // #1 measure the real frame rate from the first frames (playback thread)
             FrameRate.Estimator est = fpsEstimator;
             if (est != null && est.add(presentationTimeUs)) {
@@ -153,6 +168,10 @@ abstract class PlayerEngine extends PlayerControls {
         @Override
         public void onPlaybackStateChanged(int state) {
             if (state == Player.STATE_READY) {
+                if (!liveLikeKnown && player != null) {
+                    liveLikeKnown = true;
+                    liveLike = player.isCurrentMediaItemLive() || player.getDuration() == C.TIME_UNSET;
+                }
                 retries = 0;
                 hasBeenReady = true;
                 error.setVisibility(View.GONE);
@@ -180,6 +199,9 @@ abstract class PlayerEngine extends PlayerControls {
                 }
             } else if (state == Player.STATE_ENDED) {
                 AppLog.i("play", "stream ended");
+                // a live stream has no end: the server dropped the connection, so reconnect
+                // instead of sitting on the last frame
+                if (hasBeenReady && liveLike) recoverLiveStream("stream dropped");
             } else if (state == Player.STATE_IDLE) {
                 AppLog.i("play", "player idle");
             }
@@ -188,6 +210,7 @@ abstract class PlayerEngine extends PlayerControls {
         @Override
         public void onIsPlayingChanged(boolean isPlaying) {
             AppLog.i("play", isPlaying ? "playing" : "not playing (paused or held back)");
+            playingSince = isPlaying ? android.os.SystemClock.elapsedRealtime() : 0;
             if (info.getVisibility() == View.VISIBLE) updateInfoText();
         }
 
@@ -367,6 +390,9 @@ abstract class PlayerEngine extends PlayerControls {
             }
         }
         usingHls = asHls;
+        liveLikeKnown = false;
+        liveLike = false;
+        playingSince = 0;
         resetBreaksAndSkip(c);
         startRequestedAt = System.currentTimeMillis();
         Source src = PlaybackQueue.sourceFor(c);
@@ -471,6 +497,55 @@ abstract class PlayerEngine extends PlayerControls {
         scheduleNoVideoWatchdog(); // if nothing ever shows up, say what the player was doing
     }
 
+    // =====================================================================================
+    // Live drops and frozen pictures
+    // =====================================================================================
+
+    /** Runs every 2 s while the player screen is open: catches a picture that stopped moving. */
+    final Runnable freezeTick = new Runnable() {
+        @Override
+        public void run() {
+            checkFrozenPicture();
+            handler.postDelayed(this, LiveWatch.CHECK_EVERY_MS);
+        }
+    };
+
+    void checkFrozenPicture() {
+        if (player == null || !firstFrameSeen || !liveLike || !player.isPlaying()
+                || player.getVideoFormat() == null || list.isEmpty()) return;
+        if (YouTube.isPlayable(list.get(index).url)) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (!LiveWatch.isFrozen(now, lastFrameAt, playingSince)) return;
+        AppLog.w("play", "picture frozen for " + (now - Math.max(lastFrameAt, playingSince)) / 1000
+                + " s while playing (" + Math.round(player.getTotalBufferedDuration() / 1000f) + "s in buffer)");
+        playingSince = 0; // don't fire again before the reconnect
+        recoverLiveStream("picture froze");
+    }
+
+    /**
+     * Reconnects a live channel that dropped or froze: quickly at first, then backing off.
+     * After {@link LiveWatch#DROPS_BEFORE_SWITCH} drops in a minute, moves to another link of
+     * the same channel; when every link has been tried, keeps reconnecting this one.
+     */
+    void recoverLiveStream(String reason) {
+        if (player == null || list.isEmpty() || CastController.isCasting()) return;
+        Channel c = list.get(index);
+        if (YouTube.isPlayable(c.url)) return;
+        int drops = liveWatch.addDrop(android.os.SystemClock.elapsedRealtime());
+        if (drops >= LiveWatch.DROPS_BEFORE_SWITCH) {
+            AppLog.w("play", c.name + ": " + reason + " " + drops + " times in a minute, trying another link");
+            if (tryAnotherCopy()) return;
+        }
+        long delay = LiveWatch.reconnectDelayMs(drops);
+        AppLog.w("play", c.name + ": " + reason + ", reconnecting in " + delay + " ms ("
+                + drops + " in the last minute)");
+        final boolean hls = usingHls;
+        final int forIndex = index;
+        handler.postDelayed(() -> {
+            if (player != null && forIndex == index) startChannel(hls);
+        }, delay);
+    }
+
     String currentKey() {
         return keyOf(list.get(index));
     }
@@ -519,6 +594,7 @@ abstract class PlayerEngine extends PlayerControls {
         hasBeenReady = false;
         backupOffered = false;
         rebufferTimes.clear();
+        liveWatch.clear();
         if (!keepTried) triedLinks.clear();
         keepTried = false;
         netCheckToken++;
