@@ -304,11 +304,20 @@ abstract class PlayerControls extends PlayerYouTube {
             }
             if (canSeek()) s += " · ⏪/⏩ rewind";
         }
-        if (isTv() && !arrowsSeek()) {
-            int[] at = linkPosition();
-            if (at[1] > 1) s += (s.isEmpty() ? "" : " · ") + "◀/▶ link " + at[0] + "/" + at[1];
-        }
         return s;
+    }
+
+    /** "Link 2 of 6 · caonima.898757.xyz · ◀/▶ change link": which link of the channel is playing. */
+    String linkLine() {
+        if (list == null || list.isEmpty()) return "";
+        int[] at = linkPosition();
+        String url = list.get(index).url;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^[a-zA-Z]+://([^/:?#|]+)").matcher(url);
+        String host = m.find() ? m.group(1) : "";
+        StringBuilder b = new StringBuilder("Link ").append(at[0]).append(" of ").append(at[1]);
+        if (!host.isEmpty()) b.append(" · ").append(host);
+        if (at[1] > 1 && isTv() && !arrowsSeek()) b.append(" · ◀/▶ change link");
+        return b.toString();
     }
 
     /** ◀/▶ rewind only in something with a beginning and an end: a movie or a catch-up programme. */
@@ -356,6 +365,8 @@ abstract class PlayerControls extends PlayerYouTube {
                 String q = Quality.describe(f.width, f.height, fps, f.bitrate);
                 if (!q.isEmpty()) t.append('\n').append(q);
             }
+            String links = linkLine();
+            if (!links.isEmpty()) t.append('\n').append(links);
             t.append('\n').append(qualityLine(f));
             t.append('\n').append(captionLine());
             t.append("\nBuffer ").append(Math.round(player.getTotalBufferedDuration() / 1000f)).append("s · ")

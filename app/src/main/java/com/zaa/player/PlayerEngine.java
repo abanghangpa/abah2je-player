@@ -104,7 +104,24 @@ abstract class PlayerEngine extends PlayerControls {
 
         // #3 Backup decoder: if the preferred video decoder can't start, try the next one;
         // after a decoder error we rebuild with software decoders first.
-        DefaultRenderersFactory renderers = new DefaultRenderersFactory(this)
+        // Sound: unless "send Dolby to a soundbar" is on, Dolby/DTS is decoded here (by the box or
+        // abah2jer's own decoder) and the TV gets plain stereo. TVs that claim Dolby over HDMI but
+        // can't play it would otherwise stay silent.
+        final boolean passthrough = Store.dolbyPassthrough(this);
+        DefaultRenderersFactory renderers = new DefaultRenderersFactory(this) {
+            @Override
+            protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(
+                    android.content.Context context, boolean enableFloatOutput, boolean enableAudioTrackPlaybackParams) {
+                androidx.media3.exoplayer.audio.DefaultAudioSink.Builder b =
+                        new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                                .setEnableFloatOutput(enableFloatOutput)
+                                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams);
+                if (!passthrough) {
+                    b.setAudioCapabilities(androidx.media3.exoplayer.audio.AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES);
+                }
+                return b.build();
+            }
+        }
                 .setEnableDecoderFallback(true)
                 // FFmpeg audio (Dolby AC3/E-AC3, DTS…) is used only when the box can't play it itself
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
@@ -116,9 +133,14 @@ abstract class PlayerEngine extends PlayerControls {
                 .setBandwidthMeter(meter)
                 .build();
 
-        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
-                .setMaxVideoSize(Integer.MAX_VALUE, effectiveMaxHeight())
-                .build());
+        androidx.media3.common.TrackSelectionParameters.Builder params = player.getTrackSelectionParameters()
+                .buildUpon().setMaxVideoSize(Integer.MAX_VALUE, effectiveMaxHeight());
+        // a channel with both stereo and Dolby tracks plays the stereo one, unless sending Dolby on
+        if (!passthrough) params.setPreferredAudioMimeTypes(MimeTypes.AUDIO_AAC, MimeTypes.AUDIO_MPEG,
+                MimeTypes.AUDIO_OPUS, MimeTypes.AUDIO_MPEG_L2);
+        player.setTrackSelectionParameters(params.build());
+        AppLog.i("play", passthrough ? "sound: Dolby/DTS sent to the TV or soundbar untouched"
+                : "sound: stereo preferred, Dolby/DTS decoded here");
         String audioLang = Store.audioLanguage(this);
         if (audioLang != null) {
             player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
@@ -228,6 +250,7 @@ abstract class PlayerEngine extends PlayerControls {
         public void onRenderedFirstFrame() {
             if (firstFrameSeen) return;
             firstFrameSeen = true;
+            playerView.setKeepContentOnPlayerReset(false); // reconnected: normal again
             Channel shownNow = list.get(index);
             frameKey = keyOf(originalOf(shownNow));
             frameProtected = shownNow.drm || shownNow.licenseServer() != null;
@@ -525,7 +548,7 @@ abstract class PlayerEngine extends PlayerControls {
 
     /**
      * Reconnects a live channel that dropped or froze: quickly at first, then backing off.
-     * After {@link LiveWatch#DROPS_BEFORE_SWITCH} drops in a minute, moves to another link of
+     * After {@link LiveWatch#DROPS_BEFORE_SWITCH} drops in 10 minutes, moves to another link of
      * the same channel; when every link has been tried, keeps reconnecting this one.
      */
     void recoverLiveStream(String reason) {
@@ -534,14 +557,16 @@ abstract class PlayerEngine extends PlayerControls {
         if (YouTube.isPlayable(c.url)) return;
         int drops = liveWatch.addDrop(android.os.SystemClock.elapsedRealtime());
         if (drops >= LiveWatch.DROPS_BEFORE_SWITCH) {
-            AppLog.w("play", c.name + ": " + reason + " " + drops + " times in a minute, trying another link");
+            AppLog.w("play", c.name + ": " + reason + " " + drops + " times in 10 minutes, trying another link");
             if (tryAnotherCopy()) return;
         }
         long delay = LiveWatch.reconnectDelayMs(drops);
         AppLog.w("play", c.name + ": " + reason + ", reconnecting in " + delay + " ms ("
-                + drops + " in the last minute)");
+                + drops + " in the last 10 minutes)");
         final boolean hls = usingHls;
         final int forIndex = index;
+        // keep the last picture on screen while reconnecting, instead of a black flash
+        playerView.setKeepContentOnPlayerReset(true);
         handler.postDelayed(() -> {
             if (player != null && forIndex == index) startChannel(hls);
         }, delay);
@@ -596,6 +621,7 @@ abstract class PlayerEngine extends PlayerControls {
         backupOffered = false;
         rebufferTimes.clear();
         liveWatch.clear();
+        playerView.setKeepContentOnPlayerReset(false); // another channel: don't show this one's picture
         if (!keepTried) triedLinks.clear();
         keepTried = false;
         netCheckToken++;

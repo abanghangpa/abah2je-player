@@ -9,15 +9,16 @@ import org.junit.Test;
 public class LiveWatchTest {
 
     @Test
-    public void dropsAreCountedOverOneMinute() {
+    public void dropsAreCountedOverTenMinutes() {
         LiveWatch w = new LiveWatch();
         assertEquals(1, w.addDrop(0));
-        assertEquals(2, w.addDrop(30_000));
-        assertEquals(3, w.addDrop(59_000));
-        // the first drop is now more than a minute old
-        assertEquals(3, w.addDrop(61_000));
+        assertEquals(2, w.addDrop(4 * 60_000));     // a cut every few minutes: second drop, switch link
+        assertEquals(3, w.addDrop(9 * 60_000));
+        // the first drop is now more than 10 minutes old
+        assertEquals(3, w.addDrop(11 * 60_000));
         w.clear();
-        assertEquals(1, w.addDrop(62_000));
+        assertEquals(1, w.addDrop(12 * 60_000));
+        assertEquals(2, LiveWatch.DROPS_BEFORE_SWITCH);
     }
 
     @Test
