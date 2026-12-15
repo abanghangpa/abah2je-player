@@ -204,6 +204,14 @@ abstract class PlayerTracks extends PlayerRecovery {
             Toast.makeText(this, "Volume levelling " + (!level ? "on" : "off") + " (from next channel)",
                     Toast.LENGTH_SHORT).show();
         });
+        boolean dolby = Store.dolbyPassthrough(this);
+        labels.add((dolby ? "✓ " : "") + "Send Dolby to a soundbar / receiver");
+        actions.add(() -> {
+            Store.setDolbyPassthrough(this, !dolby);
+            Toast.makeText(this, !dolby ? "Dolby goes to your soundbar or receiver untouched"
+                    : "Dolby is turned into stereo for the TV", Toast.LENGTH_LONG).show();
+            restartPlayerForAudio();
+        });
         labels.add("About lip-sync & surround sound…");
         actions.add(this::showAudioHelp);
 
@@ -217,6 +225,15 @@ abstract class PlayerTracks extends PlayerRecovery {
                 .show();
     }
 
+    /** The sound output is chosen when the player is made: make it again and carry on. */
+    void restartPlayerForAudio() {
+        if (player == null) return;
+        boolean hls = usingHls;
+        releasePlayer();
+        createPlayer();
+        startChannel(hls);
+    }
+
     void showAudioHelp() {
         new TvDialog(this)
                 .setTitle("Lip-sync & surround")
@@ -224,9 +241,10 @@ abstract class PlayerTracks extends PlayerRecovery {
                         + "Android, so sound and picture normally line up by themselves. If they don't, the "
                         + "headset is reporting the wrong delay. Try reconnecting it, or the developer option "
                         + "'Disable Bluetooth A2DP hardware offload'.\n\n"
-                        + "Surround: when the box is connected over HDMI to a soundbar or receiver that supports "
-                        + "Dolby, abah2jer sends Dolby Digital / Digital Plus to it untouched. Check the TV box's "
-                        + "sound settings: set the audio output to 'Auto' or 'Passthrough'.")
+                        + "Surround: abah2jer plays the stereo track when a channel has one, and turns Dolby "
+                        + "into stereo itself, so every TV has sound. With a soundbar or receiver that "
+                        + "supports Dolby, turn on 'Send Dolby to a soundbar / receiver' in this menu and set "
+                        + "the TV box's audio output to 'Auto' or 'Passthrough'.")
                 .setPositiveButton("OK", null)
                 .show();
     }

@@ -104,7 +104,24 @@ abstract class PlayerEngine extends PlayerControls {
 
         // #3 Backup decoder: if the preferred video decoder can't start, try the next one;
         // after a decoder error we rebuild with software decoders first.
-        DefaultRenderersFactory renderers = new DefaultRenderersFactory(this)
+        // Sound: unless "send Dolby to a soundbar" is on, Dolby/DTS is decoded here (by the box or
+        // abah2jer's own decoder) and the TV gets plain stereo. TVs that claim Dolby over HDMI but
+        // can't play it would otherwise stay silent.
+        final boolean passthrough = Store.dolbyPassthrough(this);
+        DefaultRenderersFactory renderers = new DefaultRenderersFactory(this) {
+            @Override
+            protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(
+                    android.content.Context context, boolean enableFloatOutput, boolean enableAudioTrackPlaybackParams) {
+                androidx.media3.exoplayer.audio.DefaultAudioSink.Builder b =
+                        new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                                .setEnableFloatOutput(enableFloatOutput)
+                                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams);
+                if (!passthrough) {
+                    b.setAudioCapabilities(androidx.media3.exoplayer.audio.AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES);
+                }
+                return b.build();
+            }
+        }
                 .setEnableDecoderFallback(true)
                 // FFmpeg audio (Dolby AC3/E-AC3, DTS…) is used only when the box can't play it itself
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
@@ -116,9 +133,14 @@ abstract class PlayerEngine extends PlayerControls {
                 .setBandwidthMeter(meter)
                 .build();
 
-        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
-                .setMaxVideoSize(Integer.MAX_VALUE, effectiveMaxHeight())
-                .build());
+        androidx.media3.common.TrackSelectionParameters.Builder params = player.getTrackSelectionParameters()
+                .buildUpon().setMaxVideoSize(Integer.MAX_VALUE, effectiveMaxHeight());
+        // a channel with both stereo and Dolby tracks plays the stereo one, unless sending Dolby on
+        if (!passthrough) params.setPreferredAudioMimeTypes(MimeTypes.AUDIO_AAC, MimeTypes.AUDIO_MPEG,
+                MimeTypes.AUDIO_OPUS, MimeTypes.AUDIO_MPEG_L2);
+        player.setTrackSelectionParameters(params.build());
+        AppLog.i("play", passthrough ? "sound: Dolby/DTS sent to the TV or soundbar untouched"
+                : "sound: stereo preferred, Dolby/DTS decoded here");
         String audioLang = Store.audioLanguage(this);
         if (audioLang != null) {
             player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()

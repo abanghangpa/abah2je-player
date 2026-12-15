@@ -329,6 +329,18 @@ public final class Store {
         prefs(c).edit().putBoolean("levelVolume", on).apply();
     }
 
+    /**
+     * Send Dolby / DTS sound to the TV untouched (for a soundbar or receiver). Off by default:
+     * many TVs report Dolby support over HDMI but stay silent, so abah2jer decodes it to stereo.
+     */
+    public static boolean dolbyPassthrough(Context c) {
+        return prefs(c).getBoolean("dolbyPassthrough", false);
+    }
+
+    public static void setDolbyPassthrough(Context c, boolean on) {
+        prefs(c).edit().putBoolean("dolbyPassthrough", on).apply();
+    }
+
     /** Last audio language picked by the user (ISO code), or null. */
     public static String audioLanguage(Context c) {
         return prefs(c).getString("audioLanguage", null);
