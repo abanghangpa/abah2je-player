@@ -199,6 +199,8 @@ public class PlayerActivity extends PlayerEngine {      // wait for rapid ▲▲
         showInfo();
         handler.removeCallbacks(meterTick);
         handler.postDelayed(meterTick, 5000);
+        handler.removeCallbacks(freezeTick);
+        handler.postDelayed(freezeTick, LiveWatch.CHECK_EVERY_MS);
         lastScreenTick = android.os.SystemClock.elapsedRealtime();
         handler.removeCallbacks(screenTick);
         if (ScreenTime.enabled(this)) handler.post(screenTick);
