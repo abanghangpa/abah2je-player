@@ -250,6 +250,7 @@ abstract class PlayerEngine extends PlayerControls {
         public void onRenderedFirstFrame() {
             if (firstFrameSeen) return;
             firstFrameSeen = true;
+            playerView.setKeepContentOnPlayerReset(false); // reconnected: normal again
             Channel shownNow = list.get(index);
             frameKey = keyOf(originalOf(shownNow));
             frameProtected = shownNow.drm || shownNow.licenseServer() != null;
@@ -547,7 +548,7 @@ abstract class PlayerEngine extends PlayerControls {
 
     /**
      * Reconnects a live channel that dropped or froze: quickly at first, then backing off.
-     * After {@link LiveWatch#DROPS_BEFORE_SWITCH} drops in a minute, moves to another link of
+     * After {@link LiveWatch#DROPS_BEFORE_SWITCH} drops in 10 minutes, moves to another link of
      * the same channel; when every link has been tried, keeps reconnecting this one.
      */
     void recoverLiveStream(String reason) {
@@ -556,14 +557,16 @@ abstract class PlayerEngine extends PlayerControls {
         if (YouTube.isPlayable(c.url)) return;
         int drops = liveWatch.addDrop(android.os.SystemClock.elapsedRealtime());
         if (drops >= LiveWatch.DROPS_BEFORE_SWITCH) {
-            AppLog.w("play", c.name + ": " + reason + " " + drops + " times in a minute, trying another link");
+            AppLog.w("play", c.name + ": " + reason + " " + drops + " times in 10 minutes, trying another link");
             if (tryAnotherCopy()) return;
         }
         long delay = LiveWatch.reconnectDelayMs(drops);
         AppLog.w("play", c.name + ": " + reason + ", reconnecting in " + delay + " ms ("
-                + drops + " in the last minute)");
+                + drops + " in the last 10 minutes)");
         final boolean hls = usingHls;
         final int forIndex = index;
+        // keep the last picture on screen while reconnecting, instead of a black flash
+        playerView.setKeepContentOnPlayerReset(true);
         handler.postDelayed(() -> {
             if (player != null && forIndex == index) startChannel(hls);
         }, delay);
@@ -618,6 +621,7 @@ abstract class PlayerEngine extends PlayerControls {
         backupOffered = false;
         rebufferTimes.clear();
         liveWatch.clear();
+        playerView.setKeepContentOnPlayerReset(false); // another channel: don't show this one's picture
         if (!keepTried) triedLinks.clear();
         keepTried = false;
         netCheckToken++;
