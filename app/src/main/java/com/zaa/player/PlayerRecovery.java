@@ -23,8 +23,9 @@ import java.util.Map;
  * Full-screen live player.
  * Phone: swipe up/down = channel, tap = info, double-tap left/right = -10s/+10s, double-tap middle = aspect,
  *        hold = player menu.
- * Remote: ▲/▼ = channel, OK = info (OK again = pause), ◀/▶ = rewind/forward (or menu/aspect when the
- *         channel can't rewind), MENU = player menu, CC = captions.
+ * Remote: ▲/▼ = channel above/below in the list (CH+/CH− = next/previous), OK = info (OK again = pause),
+ *         ◀/▶ = the channel's other links (in a movie or catch-up: -10s/+10s), ⏪/⏩ = rewind/forward,
+ *         hold OK or MENU = player menu, CC = captions.
  */
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 

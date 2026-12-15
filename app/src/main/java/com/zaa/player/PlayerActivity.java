@@ -20,8 +20,9 @@ import java.util.ArrayList;
  * Full-screen live player.
  * Phone: swipe up/down = channel, left/right = stream link, tap = info, double-tap left/right = -10s/+10s, double-tap middle = aspect,
  *        hold = player menu.
- * Remote: ▲/▼ = channel, OK = info (OK again = pause), ◀/▶ = rewind/forward (or menu/aspect when the
- *         channel can't rewind), MENU = player menu, CC = captions.
+ * Remote: ▲/▼ = channel above/below in the list (CH+/CH− = next/previous), OK = info (OK again = pause),
+ *         ◀/▶ = the channel's other links (in a movie or catch-up: -10s/+10s), ⏪/⏩ = rewind/forward,
+ *         hold OK or MENU = player menu, CC = captions.
  */
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class) // uses Media3 APIs marked unstable on purpose
 public class PlayerActivity extends PlayerEngine {      // wait for rapid ▲▲▲ presses to settle
@@ -366,12 +367,18 @@ public class PlayerActivity extends PlayerEngine {      // wait for rapid ▲▲
                 return true;
             }
             switch (code) {
+                // ▲/▼ follow the list as it looks on screen: ▲ = the channel above, ▼ = below
                 case KeyEvent.KEYCODE_DPAD_UP:
+                    switchChannel(-1);
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_DOWN:
+                    switchChannel(1);
+                    return true;
+                // CH+/CH− work like a TV: CH+ = the next (higher-numbered) channel
                 case KeyEvent.KEYCODE_CHANNEL_UP:
                 case KeyEvent.KEYCODE_PAGE_UP:
                     switchChannel(1);
                     return true;
-                case KeyEvent.KEYCODE_DPAD_DOWN:
                 case KeyEvent.KEYCODE_CHANNEL_DOWN:
                 case KeyEvent.KEYCODE_PAGE_DOWN:
                     switchChannel(-1);
@@ -395,13 +402,15 @@ public class PlayerActivity extends PlayerEngine {      // wait for rapid ▲▲
                 case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
                     seekBy(SEEK_STEP_MS);
                     return true;
+                // ◀/▶: the channel's other links; in a movie or catch-up programme, -10 s / +10 s
+                // (live TV rewinds with ⏪/⏩ or the seek bar under OK)
                 case KeyEvent.KEYCODE_DPAD_LEFT:
-                    if (canSeek()) seekBy(-SEEK_STEP_MS);
-                    else showPlayerMenu();
+                    if (arrowsSeek()) seekBy(-SEEK_STEP_MS);
+                    else stepLink(-1);
                     return true;
                 case KeyEvent.KEYCODE_DPAD_RIGHT:
-                    if (canSeek()) seekBy(SEEK_STEP_MS);
-                    else cycleResize();
+                    if (arrowsSeek()) seekBy(SEEK_STEP_MS);
+                    else stepLink(1);
                     return true;
                 case KeyEvent.KEYCODE_CAPTIONS:
                     showCaptionMenu();
