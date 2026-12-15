@@ -20,8 +20,9 @@ import com.zaa.player.CastController.TvTarget;
  * Full-screen live player.
  * Phone: swipe up/down = channel, tap = info, double-tap left/right = -10s/+10s, double-tap middle = aspect,
  *        hold = player menu.
- * Remote: ▲/▼ = channel, OK = info (OK again = pause), ◀/▶ = rewind/forward (or menu/aspect when the
- *         channel can't rewind), MENU = player menu, CC = captions.
+ * Remote: ▲/▼ = channel above/below in the list (CH+/CH− = next/previous), OK = info (OK again = pause),
+ *         ◀/▶ = the channel's other links (in a movie or catch-up: -10s/+10s), ⏪/⏩ = rewind/forward,
+ *         hold OK or MENU = player menu, CC = captions.
  */
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 
@@ -301,9 +302,42 @@ abstract class PlayerControls extends PlayerYouTube {
             } else {
                 s += "🔴 Live";
             }
-            if (canSeek()) s += " · ◀/▶ rewind";
+            if (canSeek()) s += " · ⏪/⏩ rewind";
+        }
+        if (isTv() && !arrowsSeek()) {
+            int[] at = linkPosition();
+            if (at[1] > 1) s += (s.isEmpty() ? "" : " · ") + "◀/▶ link " + at[0] + "/" + at[1];
         }
         return s;
+    }
+
+    /** ◀/▶ rewind only in something with a beginning and an end: a movie or a catch-up programme. */
+    boolean arrowsSeek() {
+        return canSeek() && player != null && !player.isCurrentMediaItemLive();
+    }
+
+    /** {this link's number (1-based), number of links} for the channel on screen. */
+    int[] linkPosition() {
+        if (list == null || list.isEmpty()) return new int[]{1, 1};
+        List<Channel> links = linksForCurrent();
+        String cur = Dedupe.urlKey(list.get(index));
+        for (int i = 0; i < links.size(); i++) {
+            if (Dedupe.urlKey(links.get(i)).equals(cur)) return new int[]{i + 1, links.size()};
+        }
+        return new int[]{1, Math.max(1, links.size())};
+    }
+
+    /** ◀/▶ on the remote: the previous / next link of this channel, round in a circle. */
+    void stepLink(int delta) {
+        if (list == null || list.isEmpty()) return;
+        List<Channel> links = linksForCurrent();
+        if (links.size() < 2) {
+            Toast.makeText(this, "Only one link for this channel", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int at = linkPosition()[0] - 1;
+        int next = ((at + delta) % links.size() + links.size()) % links.size();
+        selectLink(links.get(next), next + 1, links.size());
     }
 
     // =====================================================================================
