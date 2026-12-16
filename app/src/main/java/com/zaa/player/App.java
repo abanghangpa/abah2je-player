@@ -48,6 +48,8 @@ public class App extends Application {
             }
             if (original != null) original.uncaughtException(thread, error);
         });
+        // anonymous crash reports (after the handler above, so both see a crash); off without a DSN or when turned off
+        CrashReports.start(this);
     }
 
     private String versionName() {

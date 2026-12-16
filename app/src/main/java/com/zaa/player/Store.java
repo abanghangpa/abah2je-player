@@ -242,6 +242,15 @@ public final class Store {
         prefs(c).edit().putBoolean("autoUpdateCheck", on).apply();
     }
 
+    /** Send anonymous crash reports (on unless turned off in Settings). */
+    public static boolean crashReports(Context c) {
+        return prefs(c).getBoolean("crashReports", true);
+    }
+
+    public static void setCrashReports(Context c, boolean on) {
+        prefs(c).edit().putBoolean("crashReports", on).apply();
+    }
+
     public static long lastUpdateCheck(Context c) {
         return prefs(c).getLong("lastUpdateCheck", 0);
     }
