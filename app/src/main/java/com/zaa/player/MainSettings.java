@@ -442,6 +442,12 @@ abstract class MainSettings extends MainSetupShare {
         android.widget.LinearLayout su = settingsSection("SETUP", false);
         settingsRow(su, 0, "Share setup (phone ↔ TV, backup)", "Send / Receive", false, this::showShareSetup);
         settingsRow(su, 0, "Logs", "See / share what happened", false, () -> showLogs(false));
+        if (CrashReports.available()) {
+            settingsSwitch(su, "Send crash reports", "Anonymous, no links or logins", Store.crashReports(this), on -> {
+                Store.setCrashReports(this, on);
+                CrashReports.apply(getApplication(), on);
+            });
+        }
         settingsRow(su, 0, "Check for updates", "Version " + Updater.currentVersion(this), false,
                 () -> Updater.check(this, true));
         settingsSwitch(su, "Check for updates automatically", "Once a day, when the app opens",
