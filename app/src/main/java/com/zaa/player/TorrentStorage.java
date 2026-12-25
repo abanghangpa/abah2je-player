@@ -132,13 +132,71 @@ final class TorrentStorage {
         return ok;
     }
 
-    /** For the Torrents menu. */
+    /** For the Torrents menu: the device, what films can go on, and what it has but keeps from the app. */
     static String describe(Context c) {
-        StringBuilder s = new StringBuilder();
-        for (Place p : places(c)) {
-            s.append(s.length() == 0 ? "▶ " : "\n     ").append(p.name)
-                    .append(String.format(Locale.US, ": %.1f GB free", p.free / 1e9));
+        StringBuilder s = new StringBuilder(Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + "\n");
+        List<Place> all = places(c);
+        for (int i = 0; i < all.size(); i++) {
+            Place p = all.get(i);
+            s.append(i == 0 ? "\n▶ " : "\n     ").append(p.name).append(": ").append(gb(p.free)).append(" free of ")
+                    .append(gb(p.dir.getTotalSpace()));
         }
-        return s.length() == 0 ? "No storage can be used right now." : s.toString();
+        if (all.isEmpty()) s.append("\nNo storage can be used right now.");
+        for (File f : added(c)) {
+            s.append("\n\n⚠ Added as device storage: ").append(f.getTotalSpace() > 0
+                    ? gb(f.getUsableSpace()) + " free of " + gb(f.getTotalSpace()) : "size unknown")
+                    .append("\nThis app isn't on it. Move the app there and films go there too.");
+        }
+        for (String hidden : hidden(c, all)) s.append("\n\n⚠ ").append(hidden).append("\nAndroid keeps this one from apps.");
+        return s.toString();
+    }
+
+    private static String gb(long bytes) {
+        return String.format(Locale.US, "%.1f GB", bytes / 1e9);
+    }
+
+    /** Is there added device storage that the app could be moved to? */
+    static boolean canMove(Context c) {
+        return !added(c).isEmpty();
+    }
+
+    /** Drives made part of the device's own storage, other than the one the app is on. */
+    private static List<File> added(Context c) {
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader("/proc/self/mounts"))) {
+            return addedIn(r, c.getApplicationInfo().dataDir);
+        } catch (IOException | RuntimeException e) {
+            return new ArrayList<>();
+        }
+    }
+
+    static List<File> addedIn(java.io.BufferedReader mounts, String appDir) throws IOException {
+        List<File> out = new ArrayList<>();
+        for (String line; (line = mounts.readLine()) != null; ) {
+            String[] part = line.split(" ");
+            if (part.length < 2 || !part[1].matches("/mnt/expand/[^/]+")) continue;
+            File f = new File(part[1]);
+            if (!appDir.startsWith(part[1] + "/") && !out.contains(f)) out.add(f);
+        }
+        return out;
+    }
+
+    /** Plugged-in drives that Android lists but doesn't let apps use directly. */
+    private static List<String> hidden(Context c, List<Place> usable) {
+        List<String> out = new ArrayList<>();
+        if (Build.VERSION.SDK_INT < 24) return out;
+        try {
+            StorageManager sm = (StorageManager) c.getSystemService(Context.STORAGE_SERVICE);
+            List<StorageVolume> seen = new ArrayList<>();
+            for (Place p : usable) {
+                StorageVolume v = sm.getStorageVolume(p.dir);
+                if (v != null) seen.add(v);
+            }
+            for (StorageVolume v : sm.getStorageVolumes()) {
+                if (!v.isPrimary() && !seen.contains(v)) out.add(v.getDescription(c) + " (" + v.getState() + ")");
+            }
+        } catch (RuntimeException e) {
+            AppLog.w("torrent", "couldn't list hidden drives: " + e.getMessage());
+        }
+        return out;
     }
 }
