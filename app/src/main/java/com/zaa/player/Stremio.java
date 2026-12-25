@@ -18,7 +18,7 @@ import java.util.Set;
 /**
  * Client for Stremio add-ons (AIOStreams and others), used by Home Theatre. An add-on is a set of JSON
  * pages next to its manifest.json: catalogs of films and shows, a show's episodes, and the links for a
- * film or an episode. Only direct links are played: torrents need a debrid service set up in the add-on.
+ * film or an episode. Torrents are left out unless the viewer has turned them on ({@link Torrents}).
  *
  * <p>A film or episode in the player's list is a "stremio+https://…/stream/…" address (see
  * {@link #streamRef}): the add-on is asked for its links when it's about to play, as they expire.
@@ -75,6 +75,7 @@ final class Stremio {
     /** What the add-on answered for one film or episode. */
     static final class Links {
         final List<Channel> playable = new ArrayList<>();
+        /** Torrents left out because they're off. */
         int torrents;
         /** The add-on's own explanation when it has nothing to play (AIOStreams sends errors as rows). */
         String message = "";
@@ -208,8 +209,8 @@ final class Stremio {
     }
 
     /** Asks the add-on for the links of a {@link #streamRef}, best first (the add-on's own order). */
-    static Links links(Channel item) throws IOException {
-        return parseLinks(get(item.url.substring(REF.length())), item);
+    static Links links(Channel item, boolean torrents) throws IOException {
+        return parseLinks(get(item.url.substring(REF.length())), item, torrents);
     }
 
     // ---------------------------------------------------------------- parsing
@@ -310,8 +311,10 @@ final class Stremio {
         return out;
     }
 
-    static Links parseLinks(JSONObject o, Channel item) {
+    /** Direct links first, as they start faster and share nothing; then torrents, when they're wanted. */
+    static Links parseLinks(JSONObject o, Channel item, boolean torrents) {
         Links out = new Links();
+        List<Channel> after = new ArrayList<>();
         JSONArray streams = o.optJSONArray("streams");
         Set<String> seen = new LinkedHashSet<>();
         for (int i = 0; streams != null && i < streams.length(); i++) {
@@ -324,8 +327,15 @@ final class Stremio {
                 url = str(s, "ytId").isEmpty() ? "" : "https://www.youtube.com/watch?v=" + str(s, "ytId");
             }
             if (url.isEmpty()) {
-                if (!str(s, "infoHash").isEmpty() || l.startsWith("magnet:")) out.torrents++;
-                else if (out.message.isEmpty()) out.message = label;
+                TorrentLink t = torrent(s, item.name);
+                if (t == null) {
+                    if (out.message.isEmpty()) out.message = label;
+                } else if (!torrents) {
+                    out.torrents++;
+                } else if (seen.add(t.hash.toLowerCase(Locale.ROOT) + "/" + t.file)) {
+                    after.add(new Channel(item.name, t.url(), "Torrent · " + label, item.logo, null,
+                            Collections.<String, String>emptyMap()));
+                }
                 continue;
             }
             if (!seen.add(url)) continue;
@@ -333,7 +343,27 @@ final class Stremio {
             out.playable.add(new Channel(item.name, url, label.isEmpty() ? "Link " + (out.playable.size() + 1) : label,
                     item.logo, null, headers(s)));
         }
+        out.playable.addAll(after);
         return out;
+    }
+
+    /** The torrent a stream stands for, or null when it isn't one. */
+    private static TorrentLink torrent(JSONObject s, String title) {
+        TorrentLink t = TorrentLink.parse(str(s, "url"));
+        if (t == null) {
+            if (!TorrentLink.isHash(str(s, "infoHash"))) return null;
+            t = new TorrentLink();
+            t.hash = str(s, "infoHash");
+        }
+        if (!s.isNull("fileIdx")) t.file = s.optInt("fileIdx", -1);
+        t.title = title;
+        JSONObject hints = s.optJSONObject("behaviorHints");
+        if (hints != null) {
+            t.fileName = str(hints, "filename");
+            t.size = Math.max(0, hints.optLong("videoSize"));
+        }
+        for (String source : strings(s.optJSONArray("sources"))) t.addTracker(source);
+        return t;
     }
 
     /** Request headers the link needs ("behaviorHints.proxyHeaders.request"). */

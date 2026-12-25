@@ -45,12 +45,13 @@ abstract class PlayerTheatre extends PlayerDataMeter {
         theatreDurMs = 0;
         showError("Finding links for " + item.name + "…");
         AppLog.i("theatre", "asking for links: " + item.name);
+        final boolean torrents = Torrents.on(this);
         // its own thread: an add-on can take half a minute, and netExec has other work
         new Thread(() -> {
             Stremio.Links got = null;
             String why = null;
             try {
-                got = Stremio.links(item);
+                got = Stremio.links(item, torrents);
             } catch (Exception e) {
                 why = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
             }
@@ -68,8 +69,14 @@ abstract class PlayerTheatre extends PlayerDataMeter {
                 if (links.playable.isEmpty()) {
                     showError("No playable links for " + item.name
                             + (links.message.isEmpty() ? "" : "\n" + links.message)
-                            + (links.torrents > 0 ? "\n\nThe add-on only gave torrents, which abah2jer doesn't play. "
-                            + "Set up a debrid or Usenet service in the add-on to get direct links." : ""));
+                            + (links.torrents > 0 ? "\n\nThe add-on only gave torrents, and they're off. "
+                            + "Turn them on in Home Theatre → ⚙ → Torrents, or set up a debrid or Usenet service "
+                            + "in the add-on to get direct links." : ""));
+                    if (links.torrents > 0 && Torrents.supported() && !isFinishing()) {
+                        Torrents.askTurnOn(this, () -> {
+                            if (player != null && forIndex == index) startTheatre(item);
+                        });
+                    }
                     return;
                 }
                 error.setVisibility(View.GONE);
@@ -84,6 +91,7 @@ abstract class PlayerTheatre extends PlayerDataMeter {
 
     /** Every 2 s: remembers the place, and saves it now and then in case the app is closed abruptly. */
     void trackTheatre() {
+        trackTorrent();
         if (player == null || theatrePlaying == null) return;
         if (player.getPlaybackState() != Player.STATE_READY) return;
         long dur = player.getDuration();
@@ -91,6 +99,22 @@ abstract class PlayerTheatre extends PlayerDataMeter {
         theatrePosMs = player.getCurrentPosition();
         theatreDurMs = dur;
         if (++theatreTicks % 10 == 0) saveTheatre();
+    }
+
+    /** Says how a torrent is coming along while it's waited for, and stops it when Wi-Fi is lost. */
+    private void trackTorrent() {
+        if (player == null || list == null || index >= list.size() || !TorrentLink.is(list.get(index).url)) return;
+        String going = TorrentEngine.progress(this);
+        if (going == null) return;
+        String no = Torrents.refusal(this);
+        if (no != null) {
+            saveTheatre();
+            player.stop();
+            TorrentEngine.release(this);
+            showError(no);
+        } else if (player.getPlaybackState() == Player.STATE_BUFFERING) {
+            showError((hasBeenReady() ? "Waiting for more of the film" : "Starting the torrent") + "\n" + going);
+        }
     }
 
     void saveTheatre() {

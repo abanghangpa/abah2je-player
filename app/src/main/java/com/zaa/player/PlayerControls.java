@@ -122,6 +122,12 @@ abstract class PlayerControls extends PlayerYouTube {
         if (tv == null || list.isEmpty()) return;
         final Channel c = list.get(index);
         final int forIndex = index;
+        if (TorrentLink.is(c.url)) {
+            if (player != null) player.stop();
+            TorrentEngine.release(this);
+            showError("Torrents can't be cast: they only play on this device.\n\nPick a direct link, or stop casting.");
+            return;
+        }
         if (player != null) player.stop();
         if (noVideoWatchdog != null) handler.removeCallbacks(noVideoWatchdog); // nothing plays here now
         noVideoWatchdog = null;

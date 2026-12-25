@@ -402,8 +402,17 @@ abstract class PlayerEngine extends PlayerControls {
         if (player == null) return;
         // (set even when nothing plays: a film's saved place must never go to another film)
         theatrePlaying = null;
+        final boolean torrent = TorrentLink.is(list.get(index).url);
+        if (!torrent) TorrentEngine.release(this);
         if (Stremio.isRef(list.get(index).url)) {
             startTheatre(list.get(index)); // Home Theatre: ask the add-on for links, then come back here
+            return;
+        }
+        String no = torrent ? Torrents.refusal(this) : null;
+        if (no != null) {
+            player.stop();
+            TorrentEngine.release(this);
+            showError(no);
             return;
         }
         if (CastController.isCasting()) { // a TV is playing: the channel goes there instead
@@ -487,7 +496,9 @@ abstract class PlayerEngine extends PlayerControls {
         firstSniffType = null;
         firstSniffBytes = null;
         final int attempt = ++sniffAttempt;
-        DataSource.Factory dataSource = StreamKeys.wrap(
+        DataSource.Factory dataSource = torrent
+                ? TorrentSource.factory(Torrents.dir(this), this, () -> Torrents.refusal(getApplicationContext()), this.meter)
+                : StreamKeys.wrap(
                 HlsHeaderFix.wrap(new DefaultDataSource.Factory(this, http), (uri, kind, type, bytes) -> {
                     if (attempt != sniffAttempt || firstSniff != StreamSniff.NOT_SEEN) return;
                     firstSniffType = type;

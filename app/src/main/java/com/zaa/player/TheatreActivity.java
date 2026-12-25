@@ -278,16 +278,19 @@ public class TheatreActivity extends Activity {
 
     private void showAddonMenu() {
         boolean own = TheatreStore.link(this) != null;
+        String torrents = !Torrents.on(this) ? "off" : Torrents.onMobileData(this) ? "on, mobile data too" : "on, Wi-Fi only";
         String[] items = own
-                ? new String[]{"Change the add-on link", "Open the add-on's setup page", "Remove the add-on"}
-                : new String[]{"Use my own add-on"};
+                ? new String[]{"Torrents: " + torrents, "Change the add-on link", "Open the add-on's setup page", "Remove the add-on"}
+                : new String[]{"Torrents: " + torrents, "Use my own add-on"};
         new TvDialog(this)
                 .setTitle(own ? (addon != null ? addon.name : "Add-on") : "Preloaded add-on")
                 .setItems(items, (d, which) -> {
                     if (which == 0) {
+                        Torrents.showMenu(this);
+                    } else if (which == 1) {
                         setupStatus.setText("");
                         showSetup(true);
-                    } else if (which == 1) {
+                    } else if (which == 2) {
                         setupStatus.setText("");
                         openSetupPage();
                         if (setupStatus.length() > 0) toast(setupStatus.getText().toString());

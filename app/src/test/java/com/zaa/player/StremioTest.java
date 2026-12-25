@@ -109,10 +109,10 @@ public class StremioTest {
         Stremio.Links l = Stremio.parseLinks(new JSONObject("{\"streams\":["
                 + "{\"name\":\"[TB] 4K\",\"description\":\"Dune.mkv\\n24 GB\",\"url\":\"https://h/1.mkv\","
                 + "\"behaviorHints\":{\"proxyHeaders\":{\"request\":{\"user-agent\":\"X\",\"Referer\":\"https://r/\"}}}},"
-                + "{\"name\":\"torrent\",\"infoHash\":\"abc\"},"
+                + "{\"name\":\"torrent\",\"infoHash\":\"0123456789abcdef0123456789abcdef01234567\"},"
                 + "{\"name\":\"same\",\"url\":\"https://h/1.mkv\"},"
                 + "{\"name\":\"yt\",\"ytId\":\"dQw4w9WgXcQ\"},"
-                + "{\"url\":\"https://h/2.mp4\"}]}"), item());
+                + "{\"url\":\"https://h/2.mp4\"}]}"), item(), false);
         assertEquals(3, l.playable.size());
         assertEquals(1, l.torrents);
         Channel first = l.playable.get(0);
@@ -125,12 +125,35 @@ public class StremioTest {
     }
 
     @Test
+    public void torrentsComeAfterDirectLinks() throws Exception {
+        String hash = "0123456789abcdef0123456789abcdef01234567";
+        Stremio.Links l = Stremio.parseLinks(new JSONObject("{\"streams\":["
+                + "{\"name\":\"4K\",\"infoHash\":\"" + hash + "\",\"fileIdx\":2,\"sources\":[\"tracker:udp://t:1/a\","
+                + "\"dht:" + hash + "\"],\"behaviorHints\":{\"filename\":\"A & B.mkv\",\"videoSize\":5000000000}},"
+                + "{\"name\":\"bad\",\"infoHash\":\"abc\"},"
+                + "{\"name\":\"again\",\"infoHash\":\"" + hash.toUpperCase() + "\",\"fileIdx\":2},"
+                + "{\"url\":\"https://h/2.mp4\"}]}"), item(), true);
+        assertEquals(2, l.playable.size());
+        assertEquals(0, l.torrents);
+        assertEquals("https://h/2.mp4", l.playable.get(0).url);
+        assertEquals("Torrent · 4K", l.playable.get(1).group);
+        TorrentLink t = TorrentLink.parse(l.playable.get(1).url);
+        assertEquals(hash, t.hash);
+        assertEquals(2, t.file);
+        assertEquals(5000000000L, t.size);
+        assertEquals("A & B.mkv", t.fileName);
+        assertEquals("Dune (2021)", t.title);
+        assertEquals(Collections.singletonList("udp://t:1/a"), t.trackers);
+        assertEquals("magnet:?…", AppLog.safe(l.playable.get(1).url)); // what's watched stays out of the log
+    }
+
+    @Test
     public void addonErrorsAreShown() throws Exception {
         Stremio.Links l = Stremio.parseLinks(new JSONObject("{\"streams\":[{\"name\":\"[X] AIOStreams\","
-                + "\"description\":\"Invalid API key\",\"externalUrl\":\"https://x/\"}]}"), item());
+                + "\"description\":\"Invalid API key\",\"externalUrl\":\"https://x/\"}]}"), item(), true);
         assertTrue(l.playable.isEmpty());
         assertEquals("[X] AIOStreams · Invalid API key", l.message);
-        assertTrue(Stremio.parseLinks(new JSONObject("{}"), item()).playable.isEmpty());
+        assertTrue(Stremio.parseLinks(new JSONObject("{}"), item(), true).playable.isEmpty());
     }
 
     @Test

@@ -258,6 +258,8 @@ public class PlayerActivity extends PlayerEngine {      // wait for rapid ▲▲
         waitingForNetwork = false;
         netCheckToken++;
         releasePlayer();
+        if (isFinishing()) TorrentEngine.release(this);
+        else TorrentEngine.pause(this);
         restoreDisplayMode();
         saveMobileBytes();
         if (bytesTotal.get() > 0) AppLog.i("data", "player closed: " + formatBytes(bytesTotal.get()) + " used this session");
@@ -268,6 +270,7 @@ public class PlayerActivity extends PlayerEngine {      // wait for rapid ▲▲
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        TorrentEngine.release(this);
         handler.removeCallbacks(playbackTick);
         netExec.shutdownNow();
     }

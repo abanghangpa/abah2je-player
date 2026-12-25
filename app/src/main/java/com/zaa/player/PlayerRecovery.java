@@ -232,7 +232,7 @@ abstract class PlayerRecovery extends PlayerTheatre {
             startChannel(false);
             return;
         }
-        if (!triedHls && !usingHls && !looksHls(c.url) && !YouTube.isPlayable(c.url)
+        if (!triedHls && !usingHls && !TorrentLink.is(c.url) && !looksHls(c.url) && !YouTube.isPlayable(c.url)
                 && e.errorCode != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
                 && e.errorCode != PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE
                 // only when the answer could be HLS: not for a web page, a DASH manifest or real video
@@ -314,6 +314,7 @@ abstract class PlayerRecovery extends PlayerTheatre {
                 if (inTheatre()) {
                     AppLog.e("play", failing.name + ": this link failed (" + codeName + ")");
                     if (Store.autoSwitchLinks(this) && tryAnotherCopy()) return;
+                    TorrentEngine.release(this);
                     showError("Can't play this link\n" + codeName + "\n\n" + (linksForCurrent().size() > 1
                             ? "Try another: " + (isTv() ? "◀/▶" : "swipe left or right") + ", or Links in the menu."
                             : "The add-on gave no other link for it."));
@@ -392,6 +393,9 @@ abstract class PlayerRecovery extends PlayerTheatre {
 
     /** Why it failed, in plain words, when we can tell. */
     static String failureHint(Channel c, PlaybackException e) {
+        for (Throwable t = e.getCause(); t != null; t = t.getCause()) {
+            if (t instanceof TorrentEngine.Failed) return "\n" + t.getMessage();
+        }
         int http = httpStatus(e);
         if (c.isGeoBlocked() || http == 451) {
             return "\n🌐 Geo-blocked: this channel only plays in its home country.";
