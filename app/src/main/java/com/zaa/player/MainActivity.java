@@ -70,18 +70,13 @@ public class MainActivity extends MainSettings {
         playLink = findViewById(R.id.playLink);
         playLinkRow = findViewById(R.id.playLinkRow);
         playLink.setOnClickListener(v -> {
-            String t = search.getText().toString().trim();
-            if (RepoLists.isGithubM3u8(withScheme(t))) openPastedM3u8(t);
-            else if (isPlaylistPaste(t)) addPastedPlaylist(t);
-            else playPastedLink(t);
+            openPasted(search.getText().toString().trim());
         });
         findViewById(R.id.saveLink).setOnClickListener(v -> saveLinkDialog(search.getText().toString().trim()));
         search.setOnEditorActionListener((v, actionId, ev) -> {
             String t = search.getText().toString().trim();
             if (!looksLikeLink(t)) return false;
-            if (RepoLists.isGithubM3u8(withScheme(t))) openPastedM3u8(t);
-            else if (isPlaylistPaste(t)) addPastedPlaylist(t);
-            else playPastedLink(t);
+            openPasted(t);
             return true;
         });
         buildBars();
@@ -308,6 +303,7 @@ public class MainActivity extends MainSettings {
         bottomNav.removeAllViews();
         addNavItem("home", R.drawable.ic_home, "Home", () -> selectKey(KEY_ALL));
         addNavItem("fav", R.drawable.ic_star, "Favourites", () -> selectKey(KEY_FAV));
+        addNavItem("theatre", R.drawable.ic_theatre, "Theatre", () -> openTheatre(null));
         addNavItem("groups", R.drawable.ic_playlists, "Playlists", this::openDrawer);
         addNavItem("settings", R.drawable.ic_settings, "Settings", this::showSettings);
 
@@ -328,10 +324,17 @@ public class MainActivity extends MainSettings {
             if (imm != null) imm.showSoftInput(search, 0);
         });
         addRailItem("r_fav", R.drawable.ic_star, "Favourites", () -> selectKey(KEY_FAV));
+        addRailItem("r_theatre", R.drawable.ic_theatre, "Home Theatre", () -> openTheatre(null));
         addRailItem("r_playlists", R.drawable.ic_playlists, "Playlists", this::showPlaylists);
         View spacer = new View(this);
         rail.addView(spacer, new android.widget.LinearLayout.LayoutParams(1, 0, 1f));
         addRailItem("r_settings", R.drawable.ic_settings, "Settings", this::showSettings);
+        for (String id : new String[]{"theatre", "r_theatre"}) {
+            navItems.get(id)[2].setOnLongClickListener(v -> {
+                askLockTheatre();
+                return true;
+            });
+        }
     }
 
     void addNavItem(String id, int icon, String label, final Runnable action) {

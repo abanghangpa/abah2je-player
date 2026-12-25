@@ -130,6 +130,37 @@ public final class Managed {
         return reached ? Check.UNKNOWN : Check.UNREACHABLE;
     }
 
+    /**
+     * Home Theatre's preloaded add-on for the signed-in code, or null when there is none (or the code
+     * isn't accepted). Blocking: call off the main thread. Throws when the Worker can't be reached.
+     */
+    static String theatreManifest(Context c) throws java.io.IOException {
+        if (!isSignedIn(c)) return null;
+        String path = WORKER_BASE.trim() + "/theatre?code=" + Uri.encode(code(c)) + "&device=" + Uri.encode(deviceId(c));
+        java.io.IOException failed = null;
+        for (int n = 0; ; n++) {
+            String url = onMirror(path, n);
+            if (url == null) throw failed;
+            try {
+                return parseTheatre(Http.getString(c, url, Http.DEFAULT_UA));
+            } catch (Http.HttpError e) {
+                if (e.code == 401 || e.code == 403 || e.code == 404) return null; // refused, or an older Worker
+                failed = e;
+            } catch (java.io.IOException e) {
+                failed = e;
+            }
+        }
+    }
+
+    /** {"manifest":"https://…/manifest.json"} from /theatre; null when empty. */
+    static String parseTheatre(String json) {
+        try {
+            return Stremio.manifestLink(new org.json.JSONObject(json).optString("manifest", ""));
+        } catch (org.json.JSONException e) {
+            return null;
+        }
+    }
+
     /** {"ok":true,…} or {"ok":false,"reason":"invalid"|"in_use"|…} from /signin. */
     static Check parseCheck(String json) {
         try {
@@ -185,6 +216,7 @@ public final class Managed {
     /** Forget the code and remove the built-in playlist. */
     public static void signOut(Context c) {
         auth(c).edit().remove(KEY_CODE).apply();
+        TheatreStore.setPreloaded(c, null);
         lastProblem = null;
         Store.deleteSource(c, ID);
     }

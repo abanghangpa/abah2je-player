@@ -34,7 +34,7 @@ import java.util.concurrent.Executors;
 
 /**
  * Player screen: shared state (fields, constants, player listeners) and small helpers.
- * Part of {@link PlayerActivity}, split into layers to keep each file small: PlayerBase -> PlayerDataMeter -> PlayerRecovery -> PlayerTracks -> PlayerScreenTime -> PlayerYouTube -> PlayerControls -> PlayerEngine -> PlayerActivity.
+ * Part of {@link PlayerActivity}, split into layers to keep each file small: PlayerBase -> PlayerDataMeter -> PlayerTheatre -> PlayerRecovery -> PlayerTracks -> PlayerScreenTime -> PlayerYouTube -> PlayerControls -> PlayerEngine -> PlayerActivity.
  */
 abstract class PlayerBase extends Activity {
     static final int[] RESIZE_MODES = {
@@ -260,4 +260,5 @@ abstract class PlayerBase extends Activity {
         return isTv() ? "Hold OK (or ⋯ in the controls)" : "Hold the screen (or MENU)";
     }
     abstract void updateControls();
+    abstract int nextEpisodeIndex();
 }

@@ -31,9 +31,9 @@ import java.util.Map;
 
 /**
  * Player screen: playback errors and recovery: DRM, retries, backup copies, other user agents, expired links.
- * Part of {@link PlayerActivity}, split into layers to keep each file small: PlayerBase -> PlayerDataMeter -> PlayerRecovery -> PlayerTracks -> PlayerScreenTime -> PlayerYouTube -> PlayerControls -> PlayerEngine -> PlayerActivity.
+ * Part of {@link PlayerActivity}, split into layers to keep each file small: PlayerBase -> PlayerDataMeter -> PlayerTheatre -> PlayerRecovery -> PlayerTracks -> PlayerScreenTime -> PlayerYouTube -> PlayerControls -> PlayerEngine -> PlayerActivity.
  */
-abstract class PlayerRecovery extends PlayerDataMeter {
+abstract class PlayerRecovery extends PlayerTheatre {
 
     static final int MAX_RETRIES = 3;
     final java.util.Set<String> refreshTried = new java.util.HashSet<>();
@@ -232,7 +232,7 @@ abstract class PlayerRecovery extends PlayerDataMeter {
             startChannel(false);
             return;
         }
-        if (!triedHls && !usingHls && !looksHls(c.url) && !YouTube.isPlayable(c.url)
+        if (!triedHls && !usingHls && !TorrentLink.is(c.url) && !looksHls(c.url) && !YouTube.isPlayable(c.url)
                 && e.errorCode != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
                 && e.errorCode != PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE
                 // only when the answer could be HLS: not for a web page, a DASH manifest or real video
@@ -273,6 +273,9 @@ abstract class PlayerRecovery extends PlayerDataMeter {
                     + (httpStatus(e) > 0 ? ", HTTP " + httpStatus(e) : "") + (c.isGeoBlocked() ? ", geo-blocked" : "") + ")");
             retries = MAX_RETRIES;
         }
+        if (inTheatre() && !hasBeenReady() && Store.autoSwitchLinks(this) && linksForCurrent().size() > 1) {
+            retries = MAX_RETRIES; // this link never started and there are others: don't wait for it
+        }
         if (retries < MAX_RETRIES) {
             retries++;
             AppLog.w("play", "reconnecting " + retries + "/" + MAX_RETRIES);
@@ -306,6 +309,15 @@ abstract class PlayerRecovery extends PlayerDataMeter {
                 if (player == null || token != netCheckToken || forIndex != index) return;
                 if (!online && !local) {
                     waitForNetwork();
+                    return;
+                }
+                if (inTheatre()) {
+                    AppLog.e("play", failing.name + ": this link failed (" + codeName + ")");
+                    if (Store.autoSwitchLinks(this) && tryAnotherCopy()) return;
+                    TorrentEngine.release(this);
+                    showError("Can't play this link\n" + codeName + "\n\n" + (linksForCurrent().size() > 1
+                            ? "Try another: " + (isTv() ? "◀/▶" : "swipe left or right") + ", or Links in the menu."
+                            : "The add-on gave no other link for it."));
                     return;
                 }
                 if (probe == StreamProbe.PROTECTED) {
@@ -381,6 +393,9 @@ abstract class PlayerRecovery extends PlayerDataMeter {
 
     /** Why it failed, in plain words, when we can tell. */
     static String failureHint(Channel c, PlaybackException e) {
+        for (Throwable t = e.getCause(); t != null; t = t.getCause()) {
+            if (t instanceof TorrentEngine.Failed) return "\n" + t.getMessage();
+        }
         int http = httpStatus(e);
         if (c.isGeoBlocked() || http == 451) {
             return "\n🌐 Geo-blocked: this channel only plays in its home country.";
@@ -416,6 +431,12 @@ abstract class PlayerRecovery extends PlayerDataMeter {
     void offerBackup(String reason, boolean fromMenu) {
         if (!fromMenu && backupOffered) return;
         backupOffered = true;
+        if (inTheatre()) {
+            if (fromMenu) showLinks();
+            else Toast.makeText(this, "This link " + reason + ". Pick a smaller one: " + menuHint() + " → Links",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
         final Channel cur = list.get(index);
         List<Channel> pool = PlaybackQueue.versionsIndex != null
                 ? PlaybackQueue.versionsIndex.get(cur.baseName())
@@ -449,6 +470,8 @@ abstract class PlayerRecovery extends PlayerDataMeter {
     List<Channel> allLinksForCurrent() {
         final Channel cur = list.get(index);
         final Channel first = originalOf(cur);
+        List<Channel> theatre = theatreLinks.get(first);
+        if (theatre != null) return new ArrayList<>(theatre);
         final List<Channel> links = new ArrayList<>();
         links.add(first);
         for (Channel x : Dedupe.copiesOf(first, PlaybackQueue.copiesIndex, PlaybackQueue.allChannels)) {
@@ -572,7 +595,7 @@ abstract class PlayerRecovery extends PlayerDataMeter {
             String state = Dedupe.urlKey(x).equals(Dedupe.urlKey(cur)) ? "Playing"
                     : status.isOffline(x) ? "Offline" : status.isOnline(x) ? "Online" : "";
             labels[i] = "Link " + (i + 1) + (state.isEmpty() ? "" : "  ·  " + state)
-                    + "  ·  " + x.name;
+                    + "  ·  " + (inTheatre() ? x.group : x.name);
         }
         final boolean[] auto = {Store.autoSwitchLinks(this)};
         ListView listView = new ListView(this);
@@ -609,7 +632,8 @@ abstract class PlayerRecovery extends PlayerDataMeter {
         Channel cur = list.get(index);
         triedLinks.add(Dedupe.urlKey(cur));
         String eventKey = linkEventKey(cur);
-        for (Channel copy : Dedupe.copiesOf(cur, PlaybackQueue.copiesIndex,
+        List<Channel> theatre = theatreLinks.get(originalOf(cur));
+        for (Channel copy : theatre != null ? theatre : Dedupe.copiesOf(cur, PlaybackQueue.copiesIndex,
                 PlaybackQueue.allChannels != null ? PlaybackQueue.allChannels : list)) {
             if (Store.isLinkHidden(this, eventKey, Dedupe.urlKey(copy))) continue;
             if (triedLinks.contains(Dedupe.urlKey(copy))) continue;

@@ -30,6 +30,8 @@ public final class AppLog {
     private static final long MAX_FILE = 1024 * 1024;
     private static final Pattern XTREAM = Pattern.compile("/(live|movie|series|timeshift)/[^/]+/[^/]+/");
     private static final Pattern USERINFO = Pattern.compile("://[^/@\\s]+@");
+    /** Long parts of a path are ids, logins or signed tokens (add-on links, debrid links), not names. */
+    private static final Pattern LONG_PART = Pattern.compile("(?<=[^/:]/)[^/?#\\s]{32,}");
     private static final Pattern GET_PHP = Pattern.compile("(?i)(username|password|token|key|auth|sig|signature)=[^&\\s]*");
 
     private static File dir;
@@ -67,6 +69,7 @@ public final class AppLog {
         if (url == null) return "";
         String u = USERINFO.matcher(url).replaceAll("://***@");
         u = XTREAM.matcher(u).replaceAll("/$1/***/***/");
+        u = LONG_PART.matcher(u).replaceAll("***");
         u = GET_PHP.matcher(u).replaceAll("$1=***");
         int q = u.indexOf('?');
         if (q > 0) u = u.substring(0, q) + "?…";

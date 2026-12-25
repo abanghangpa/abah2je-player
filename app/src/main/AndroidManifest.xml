@@ -81,6 +81,12 @@
         </provider>
 
         <activity
+            android:name=".TheatreActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard"
+            android:exported="false"
+            android:windowSoftInputMode="stateHidden|adjustResize" />
+
+        <activity
             android:name=".SourceActivity"
             android:exported="false"
             android:windowSoftInputMode="stateHidden|adjustResize" />

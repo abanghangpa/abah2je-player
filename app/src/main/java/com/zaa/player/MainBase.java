@@ -179,7 +179,7 @@ abstract class MainBase extends Activity {
         if (t.isEmpty() || t.contains(" ")) return false;
         String l = t.toLowerCase(Locale.ROOT);
         return l.startsWith("http://") || l.startsWith("https://") || l.startsWith("rtmp://") || l.startsWith("rtsp://")
-                || l.startsWith("udp://") || l.startsWith("youtu.be/") || l.startsWith("youtube.com/")
+                || l.startsWith("udp://") || l.startsWith("stremio://") || l.startsWith("youtu.be/") || l.startsWith("youtube.com/")
                 || l.startsWith("www.youtube.com/") || l.startsWith("m.youtube.com/");
     }
 
@@ -359,6 +359,7 @@ abstract class MainBase extends Activity {
     abstract boolean isFav(Channel c);
     abstract void openChannel(List<Channel> list, int pos);
     abstract void toggleFavourite(int pos);
+    abstract void openTheatre(String link);
     abstract void lockRow(String key, String name);
     abstract void setLock(String key, String name, boolean lock);
     abstract void askPin(Runnable onSuccess);

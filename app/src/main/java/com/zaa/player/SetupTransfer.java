@@ -78,6 +78,7 @@ public final class SetupTransfer {
         String lang = Store.audioLanguage(c);
         if (lang != null) settings.put("audioLanguage", lang);
         o.put("settings", settings);
+        if (TheatreStore.link(c) != null) o.put("theatre", TheatreStore.link(c));
         return o.toString();
     }
 
@@ -128,6 +129,11 @@ public final class SetupTransfer {
         Set<String> nm = Store.neverMerge(c);
         addAll(nm, o.optJSONArray("neverMerge"));
         for (String n : nm) Store.addNeverMerge(c, n);
+
+        if (TheatreStore.link(c) == null) {
+            String theatre = Stremio.manifestLink(o.optString("theatre"));
+            if (theatre != null) TheatreStore.setLink(c, theatre);
+        }
 
         JSONObject st = o.optJSONObject("settings");
         if (st != null) {

@@ -98,9 +98,14 @@ dependencies {
     implementation("io.reactivex.rxjava3:rxjava:3.1.12")
     // Casting to Chromecast / Google TV (Android 6+ with Google Play services); DLNA TVs need nothing extra
     implementation("com.google.android.gms:play-services-cast-framework:22.1.0")
+    // Torrents in Home Theatre (Android 7+, ARM). 2.1.0-39 and later need Android 9, which many TV boxes lack.
+    implementation("org.libtorrent4j:libtorrent4j:2.1.0-38")
+    implementation("org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-38")
+    implementation("org.libtorrent4j:libtorrent4j-android-arm:2.1.0-38")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 
     // unit tests for the parsing layer (plain JVM; the real org.json replaces Android's stub)
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    testImplementation("org.libtorrent4j:libtorrent4j-linux:2.1.0-38") // plays a real torrent, shared from this machine
 }
