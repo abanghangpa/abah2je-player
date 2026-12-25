@@ -46,6 +46,19 @@ public class TorrentPickTest {
     }
 
     @Test
+    public void tenBitNeedsADecoderForIt() {
+        TorrentPick.Fit fit = new TorrentPick.Fit();
+        fit.hevc10 = false;
+        assertEquals(2, pick("1080p x265 10bit 👤 9", 0).tier(fit));
+        assertEquals(2, pick("1080p HEVC 10-bit 👤 9", 0).tier(fit));
+        assertEquals(2, pick("1080p HDR10 👤 9", 0).tier(fit));
+        assertEquals(2, pick("1080p DV 👤 9", 0).tier(fit));
+        assertEquals(0, pick("1080p x265 👤 9", 0).tier(fit));
+        assertEquals(0, pick("1080p x264 DVDRip HDRip 👤 9", 0).tier(fit));
+        assertEquals(0, pick("1080p x265 10bit 👤 9", 0).tier(new TorrentPick.Fit()));
+    }
+
+    @Test
     public void sharersAreWeighedAgainstTheSize() {
         List<TorrentPick> all = new ArrayList<>();
         for (String s : new String[]{"720p 👤 900 💾 1 GB", "1080p A 👤 100 💾 4.5 GB", "1080p B 👤 90 💾 2 GB",

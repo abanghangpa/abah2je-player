@@ -54,8 +54,9 @@ final class Torrents {
     static TorrentPick.Fit fit(Context c, int cap) {
         TorrentPick.Fit f = new TorrentPick.Fit();
         f.maxHeight = Math.min(1080, cap); // 4K needs more than most connections give; it's still in the list
-        f.hevc = decodes("video/hevc");
-        f.av1 = decodes("video/av01");
+        f.hevc = decodes("video/hevc", 0);
+        f.hevc10 = decodes("video/hevc", android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10);
+        f.av1 = decodes("video/av01", 0);
         for (TorrentStorage.Place p : TorrentStorage.places(c)) f.freeBytes = f.freeBytes == Long.MAX_VALUE ? p.free : Math.max(f.freeBytes, p.free);
         java.io.File sections = TorrentStorage.bestForSections(c);
         f.sections = sections != null
@@ -63,7 +64,8 @@ final class Torrents {
         return f;
     }
 
-    private static boolean decodes(String type) {
+    /** @param profile one it must have, or 0 */
+    private static boolean decodes(String type, int profile) {
         try {
             for (android.media.MediaCodecInfo i : new android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
                 if (i.isEncoder()) continue;
@@ -71,7 +73,10 @@ final class Torrents {
                 if (name.startsWith("omx.google.") || name.startsWith("c2.android.") || name.startsWith("c2.google.")) continue;
                 for (String t : i.getSupportedTypes()) {
                     if (t.equalsIgnoreCase(type) && i.getCapabilitiesForType(t).getVideoCapabilities().isSizeSupported(1920, 1080)) {
-                        return true;
+                        if (profile == 0) return true;
+                        for (android.media.MediaCodecInfo.CodecProfileLevel l : i.getCapabilitiesForType(t).profileLevels) {
+                            if (l.profile == profile) return true;
+                        }
                     }
                 }
             }
