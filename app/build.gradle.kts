@@ -95,7 +95,7 @@ dependencies {
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1")
     // YouTube playback without Google libraries or an API key (GPL-3.0). When YouTube changes and
     // videos stop playing, bumping this version is usually the fix.
-    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.2")
     // The YouTube engine from MeeTube / SmartTube (Android 7+): keeps working when YouTube changes,
     // including SABR, YouTube's newer streaming protocol. NewPipe Extractor stays as the backup.
     implementation(project(":youtubeapi"))
