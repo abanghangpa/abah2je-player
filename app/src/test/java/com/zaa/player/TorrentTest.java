@@ -264,4 +264,37 @@ public class TorrentTest {
             assertTrue(e.getMessage(), e.getMessage().contains("Pick a smaller one"));
         }
     }
+
+    /** The film before is only deleted a moment later, and the roomiest storage may change with it. */
+    @Test(timeout = 60_000)
+    public void waitsForRoomThenUsesTheRoomiest() throws Exception {
+        assumeTrue(engine);
+        byte[] film = random(5_000_000, 6);
+        String url = share(film) + "&xl=" + film.length;
+        final File small = tmp.newFolder("small"), big = tmp.newFolder("big");
+        final long since = System.currentTimeMillis();
+        TorrentEngine.Play p = TorrentEngine.open(null, owner, url, new TorrentEngine.Rule() {
+            @Override
+            public String refusal() {
+                return null;
+            }
+
+            private boolean freed() {
+                return System.currentTimeMillis() - since > 1500;
+            }
+
+            @Override
+            public File root() {
+                return freed() ? big : small;
+            }
+
+            @Override
+            public long free(File dir) {
+                return dir.equals(big) ? 1L << 40 : 0;
+            }
+        });
+        assertArrayEquals(film, read(p, 0, film.length));
+        assertEquals(0, small.list().length);
+        assertEquals(1, big.list().length);
+    }
 }
