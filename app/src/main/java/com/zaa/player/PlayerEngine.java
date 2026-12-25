@@ -403,7 +403,8 @@ abstract class PlayerEngine extends PlayerControls {
 
         @Override
         public boolean patient() {
-            return pickedByHand || torrentSwitches >= 2 || !Store.autoSwitchLinks(getApplicationContext());
+            TheatreLinks links = theatreLinks;
+            return links == null || links.patient(TheatreStore.autoSwitch(getApplicationContext()), hasBeenReady);
         }
     };
 
@@ -591,7 +592,7 @@ abstract class PlayerEngine extends PlayerControls {
         Channel c = list.get(index);
         if (YouTube.isPlayable(c.url)) return;
         int drops = liveWatch.addDrop(android.os.SystemClock.elapsedRealtime());
-        if (drops >= LiveWatch.DROPS_BEFORE_SWITCH) {
+        if (drops >= LiveWatch.DROPS_BEFORE_SWITCH && !inTheatre()) {
             AppLog.w("play", c.name + ": " + reason + " " + drops + " times in 10 minutes, trying another link");
             if (tryAnotherCopy()) return;
         }
@@ -659,11 +660,7 @@ abstract class PlayerEngine extends PlayerControls {
         rebufferTimes.clear();
         liveWatch.clear();
         playerView.setKeepContentOnPlayerReset(false); // another channel: don't show this one's picture
-        if (!keepTried) {
-            triedLinks.clear();
-            pickedByHand = false;
-            torrentSwitches = 0;
-        }
+        if (!keepTried) triedLinks.clear();
         keepTried = false;
         netCheckToken++;
         error.setVisibility(View.GONE);

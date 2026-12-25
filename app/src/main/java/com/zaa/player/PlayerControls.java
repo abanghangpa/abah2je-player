@@ -334,6 +334,10 @@ abstract class PlayerControls extends PlayerYouTube {
     /** {this link's number (1-based), number of links} for the channel on screen. */
     int[] linkPosition() {
         if (list == null || list.isEmpty()) return new int[]{1, 1};
+        if (inTheatre()) {
+            TheatreLinks theatre = theatreLinks;
+            return theatre == null ? new int[]{1, 1} : new int[]{theatre.position() + 1, theatre.all.size()};
+        }
         List<Channel> links = linksForCurrent();
         String cur = Dedupe.urlKey(list.get(index));
         for (int i = 0; i < links.size(); i++) {
@@ -345,6 +349,10 @@ abstract class PlayerControls extends PlayerYouTube {
     /** ◀/▶ on the remote: the previous / next link of this channel, round in a circle. */
     void stepLink(int delta) {
         if (list == null || list.isEmpty()) return;
+        if (inTheatre()) {
+            stepTheatreLink(delta, true);
+            return;
+        }
         List<Channel> links = linksForCurrent();
         if (links.size() < 2) {
             Toast.makeText(this, "Only one link for this channel", Toast.LENGTH_SHORT).show();
@@ -648,8 +656,8 @@ abstract class PlayerControls extends PlayerYouTube {
         labels.add("🔊 Audio & volume…");
         actions.add(this::showAudioMenu);
         if (inTheatre()) {
-            labels.add("🔗 Links (" + linksForCurrent().size() + ")");
-            actions.add(this::showLinks);
+            labels.add("🔗 Links (" + linkPosition()[1] + ")");
+            actions.add(this::showTheatreLinks);
         } else {
             labels.add("🔁 Other versions of this channel…");
             actions.add(() -> offerBackup("", true));

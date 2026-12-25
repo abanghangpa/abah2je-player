@@ -171,6 +171,10 @@ abstract class PlayerRecovery extends PlayerTheatre {
             return;
         }
         if (waitingForNetwork) return;
+        if (isDrmError(e) && inTheatre()) {
+            theatreLinkFailed(e, false);
+            return;
+        }
         if (isDrmError(e)) {
             Channel c = list.get(index);
             if (MainActivity.hasLicence(c, PlaybackQueue.sourceFor(c))) {
@@ -215,7 +219,8 @@ abstract class PlayerRecovery extends PlayerTheatre {
         }
         // a web page / JSON instead of the stream: usually an expired or signed link that ran out.
         // A fresh copy of the playlist may carry a new one.
-        if (e.errorCode == PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE && refreshExpiredLink(c, e)) {
+        if (e.errorCode == PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE && !inTheatre()
+                && refreshExpiredLink(c, e)) {
             return;
         }
         // still a web page or nothing: many IPTV panels only serve the players they know
@@ -267,16 +272,15 @@ abstract class PlayerRecovery extends PlayerTheatre {
             });
             return;
         }
+        if (inTheatre()) { // films have their own rules
+            theatreLinkFailed(e, !retryWontHelp(e) && !torrentFailed(e));
+            return;
+        }
         if (retries < MAX_RETRIES && (retryWontHelp(e) || c.isGeoBlocked())) {
             // reconnecting can't fix this: go straight to the answer
             AppLog.w("play", c.name + ": not retrying (" + e.getErrorCodeName()
                     + (httpStatus(e) > 0 ? ", HTTP " + httpStatus(e) : "") + (c.isGeoBlocked() ? ", geo-blocked" : "") + ")");
             retries = MAX_RETRIES;
-        }
-        if (TorrentLink.is(c.url)) {
-            if (torrentFailed(e)) retries = MAX_RETRIES; // it says why itself
-        } else if (inTheatre() && !hasBeenReady() && Store.autoSwitchLinks(this) && linksForCurrent().size() > 1) {
-            retries = MAX_RETRIES; // this link never started and there are others: don't wait for it
         }
         if (retries < MAX_RETRIES) {
             retries++;
@@ -311,16 +315,6 @@ abstract class PlayerRecovery extends PlayerTheatre {
                 if (player == null || token != netCheckToken || forIndex != index) return;
                 if (!online && !local) {
                     waitForNetwork();
-                    return;
-                }
-                if (inTheatre()) {
-                    AppLog.e("play", failing.name + ": this link failed (" + codeName + ")");
-                    boolean keep = TorrentLink.is(failing.url) && pickedByHand;
-                    if (!keep && Store.autoSwitchLinks(this) && tryAnotherCopy()) return;
-                    TorrentEngine.release(this);
-                    showError("Can't play this link\n" + codeName + "\n\n" + (linksForCurrent().size() > 1
-                            ? "Try another: " + (isTv() ? "◀/▶" : "swipe left or right") + ", or Links in the menu."
-                            : "The add-on gave no other link for it."));
                     return;
                 }
                 if (probe == StreamProbe.PROTECTED) {
@@ -441,7 +435,7 @@ abstract class PlayerRecovery extends PlayerTheatre {
         if (!fromMenu && backupOffered) return;
         backupOffered = true;
         if (inTheatre()) {
-            if (fromMenu) showLinks();
+            if (fromMenu) showTheatreLinks();
             else Toast.makeText(this, "This link " + reason + ". Pick a smaller one: " + menuHint() + " → Links",
                     Toast.LENGTH_LONG).show();
             return;
@@ -479,8 +473,6 @@ abstract class PlayerRecovery extends PlayerTheatre {
     List<Channel> allLinksForCurrent() {
         final Channel cur = list.get(index);
         final Channel first = originalOf(cur);
-        List<Channel> theatre = theatreLinks.get(first);
-        if (theatre != null) return new ArrayList<>(theatre);
         final List<Channel> links = new ArrayList<>();
         links.add(first);
         for (Channel x : Dedupe.copiesOf(first, PlaybackQueue.copiesIndex, PlaybackQueue.allChannels)) {
@@ -555,7 +547,6 @@ abstract class PlayerRecovery extends PlayerTheatre {
         AppLog.i("play", "link " + number + " picked: " + AppLog.safe(pick.url));
         LinkAttemptHistory.preserveManualSelection(triedLinks, Dedupe.urlKey(cur), Dedupe.urlKey(pick));
         keepTried = true;
-        pickedByHand = true;
         if (pick != first) originals.put(pick, first);
         else originals.remove(pick);
         list.set(index, pick);
@@ -566,6 +557,10 @@ abstract class PlayerRecovery extends PlayerTheatre {
     /** Swipe left for next link, right for previous. Stops at either end; never wraps. */
     void switchLink(int direction) {
         if (list == null || list.isEmpty() || index < 0 || index >= list.size()) return;
+        if (inTheatre()) {
+            stepTheatreLink(direction, false);
+            return;
+        }
         List<Channel> links = linksForCurrent();
         if (links.size() < 2) {
             Toast.makeText(this, "No other visible links for this channel", Toast.LENGTH_SHORT).show();
@@ -605,7 +600,7 @@ abstract class PlayerRecovery extends PlayerTheatre {
             String state = Dedupe.urlKey(x).equals(Dedupe.urlKey(cur)) ? "Playing"
                     : status.isOffline(x) ? "Offline" : status.isOnline(x) ? "Online" : "";
             labels[i] = "Link " + (i + 1) + (state.isEmpty() ? "" : "  ·  " + state)
-                    + "  ·  " + (inTheatre() ? x.group : x.name);
+                    + "  ·  " + x.name;
         }
         final boolean[] auto = {Store.autoSwitchLinks(this)};
         ListView listView = new ListView(this);
@@ -642,8 +637,7 @@ abstract class PlayerRecovery extends PlayerTheatre {
         Channel cur = list.get(index);
         triedLinks.add(Dedupe.urlKey(cur));
         String eventKey = linkEventKey(cur);
-        List<Channel> theatre = theatreLinks.get(originalOf(cur));
-        for (Channel copy : theatre != null ? theatre : Dedupe.copiesOf(cur, PlaybackQueue.copiesIndex,
+        for (Channel copy : Dedupe.copiesOf(cur, PlaybackQueue.copiesIndex,
                 PlaybackQueue.allChannels != null ? PlaybackQueue.allChannels : list)) {
             if (Store.isLinkHidden(this, eventKey, Dedupe.urlKey(copy))) continue;
             if (triedLinks.contains(Dedupe.urlKey(copy))) continue;
@@ -654,7 +648,6 @@ abstract class PlayerRecovery extends PlayerTheatre {
                     + (s != null && !s.name.isEmpty() ? " from " + s.name : "") + "…", Toast.LENGTH_SHORT).show();
             originals.put(copy, originalOf(cur));
             list.set(index, copy);
-            if (TorrentLink.is(cur.url)) torrentSwitches++;
             keepTried = true;
             playNow(index);
             return true;
