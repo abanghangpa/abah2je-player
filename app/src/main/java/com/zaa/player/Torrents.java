@@ -57,6 +57,9 @@ final class Torrents {
         f.hevc = decodes("video/hevc");
         f.av1 = decodes("video/av01");
         for (TorrentStorage.Place p : TorrentStorage.places(c)) f.freeBytes = f.freeBytes == Long.MAX_VALUE ? p.free : Math.max(f.freeBytes, p.free);
+        java.io.File sections = TorrentStorage.bestForSections(c);
+        f.sections = sections != null
+                && TorrentStorage.free(c, sections) - TorrentEngine.SPARE_BYTES >= TorrentRoll.leastRoom();
         return f;
     }
 
@@ -133,14 +136,26 @@ final class Torrents {
                 if (a.isFinishing()) return;
                 android.app.AlertDialog.Builder box = new TvDialog(a)
                         .setTitle("Storage")
-                        .setMessage(now + "\n\nA film is kept on the one with the most room while you watch, then deleted."
+                        .setMessage(now + "\n\nA film is kept on the one with the most room while you watch, then deleted. "
+                                + "If it doesn't fit, it's kept in sections, and each is deleted once you've seen it."
                                 + (canMove ? "\n\nTo move the app: Move app → Storage used → Change. The names differ a little "
                                 + "between devices." : ""))
                         .setPositiveButton("OK", null);
+                box.setNegativeButton("Test the space", (d, w) -> testSpace(a));
                 if (canMove) box.setNeutralButton("Move app", (d, w) -> openAppSettings(a));
                 box.show();
             });
         }, "torrent-storage").start();
+    }
+
+    private static void testSpace(final Activity a) {
+        android.widget.Toast.makeText(a, "Testing…", android.widget.Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            final String found = TorrentStorage.test(a.getApplicationContext());
+            a.runOnUiThread(() -> {
+                if (!a.isFinishing()) new TvDialog(a).setTitle("Space test").setMessage(found).setPositiveButton("OK", null).show();
+            });
+        }, "space-test").start();
     }
 
     private static void openAppSettings(Activity a) {

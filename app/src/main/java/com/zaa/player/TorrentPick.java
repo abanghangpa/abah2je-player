@@ -17,6 +17,8 @@ final class TorrentPick {
         int maxHeight = 1080;
         boolean hevc = true, av1 = true;
         long freeBytes = Long.MAX_VALUE;
+        /** Can a film that's bigger than that be played in sections? */
+        boolean sections;
     }
 
     /** Bigger files need a faster connection than many homes, and many sharers, have. */
@@ -72,7 +74,7 @@ final class TorrentPick {
 
     /** 0 suits the device, 1 may stop or look poor, 2 can't play here. */
     int tier(Fit fit) {
-        if (hevc && !fit.hevc || av1 && !fit.av1 || size > 0 && size + SPARE_BYTES > fit.freeBytes) return 2;
+        if (hevc && !fit.hevc || av1 && !fit.av1 || !fit.sections && size > 0 && size + SPARE_BYTES > fit.freeBytes) return 2;
         return poor || height > fit.maxHeight || size > EASY_BYTES ? 1 : 0;
     }
 
