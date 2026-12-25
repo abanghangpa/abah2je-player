@@ -126,7 +126,8 @@ abstract class PlayerEngine extends PlayerControls {
                 .setEnableDecoderFallback(true)
                 // FFmpeg audio (Dolby AC3/E-AC3, DTS…) is used only when the box can't play it itself
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
-        if (softwareDecoders) renderers.setMediaCodecSelector(SOFTWARE_FIRST);
+        MediaCodecSelector decoders = softwareDecoders ? SOFTWARE_FIRST : MediaCodecSelector.DEFAULT;
+        renderers.setMediaCodecSelector(inTheatre() && !passthrough ? ownDolby(decoders) : decoders);
 
         player = new ExoPlayer.Builder(this, renderers)
                 .setLoadControl(loadControl)
@@ -187,6 +188,20 @@ abstract class PlayerEngine extends PlayerControls {
         Collections.sort(infos, (a, b) -> Boolean.compare(b.softwareOnly, a.softwareOnly));
         return infos;
     };
+
+    /**
+     * For films, where Dolby and DTS are common: always decoded by abah2jer. Some boxes list a decoder for them
+     * that gives no sound, and the picture waits for the sound.
+     */
+    static MediaCodecSelector ownDolby(MediaCodecSelector others) {
+        return (mimeType, secure, tunneling) -> {
+            boolean own = MimeTypes.AUDIO_AC3.equals(mimeType) || MimeTypes.AUDIO_E_AC3.equals(mimeType)
+                    || MimeTypes.AUDIO_E_AC3_JOC.equals(mimeType) || MimeTypes.AUDIO_TRUEHD.equals(mimeType)
+                    || MimeTypes.AUDIO_DTS.equals(mimeType) || MimeTypes.AUDIO_DTS_HD.equals(mimeType);
+            return own && androidx.media3.decoder.ffmpeg.FfmpegLibrary.supportsFormat(mimeType)
+                    ? Collections.emptyList() : others.getDecoderInfos(mimeType, secure, tunneling);
+        };
+    }
 
     final Player.Listener playerListener = new Player.Listener() {
         @Override
@@ -295,7 +310,20 @@ abstract class PlayerEngine extends PlayerControls {
     };
 
     // #2 The device itself can't keep up (dropped frames): step quality down.
+    /** What turns the film into picture and sound, for the log. */
+    private String videoDecoder = "none", audioDecoder = "none";
+
     final AnalyticsListener analytics = new AnalyticsListener() {
+        @Override
+        public void onVideoDecoderInitialized(AnalyticsListener.EventTime eventTime, String name, long at, long took) {
+            videoDecoder = name;
+        }
+
+        @Override
+        public void onAudioDecoderInitialized(AnalyticsListener.EventTime eventTime, String name, long at, long took) {
+            audioDecoder = name;
+        }
+
         @Override
         public void onDroppedVideoFrames(AnalyticsListener.EventTime eventTime, int droppedFrames, long elapsedMs) {
             if (droppedFrames < 25 || elapsedMs > 20_000) return;
@@ -590,10 +618,40 @@ abstract class PlayerEngine extends PlayerControls {
         @Override
         public void run() {
             checkFrozenPicture();
+            checkFilmMoves();
             trackTheatre();
             handler.postDelayed(this, LiveWatch.CHECK_EVERY_MS);
         }
     };
+
+    private long filmSince, filmAt, filmFrom;
+
+    /** A while after a film starts: is it really moving? Says so in the log, and on screen if it isn't. */
+    void checkFilmMoves() {
+        if (player == null || !inTheatre() || !player.isPlaying() || CastController.isCasting()) return;
+        long now = android.os.SystemClock.elapsedRealtime(), pos = player.getCurrentPosition();
+        if (filmSince != playingSince) { // it has just started, or gone on
+            filmSince = playingSince;
+            filmAt = now;
+            filmFrom = pos;
+            return;
+        }
+        if (filmAt == 0 || now - filmAt < 8_000) return;
+        long moved = pos - filmFrom;
+        boolean noPicture = player.getVideoFormat() != null && LiveWatch.isFrozen(now, lastFrameAt, playingSince);
+        boolean stuck = Math.abs(moved) < (now - filmAt) / 3 || noPicture;
+        String how = "film moved " + moved / 1000 + " s in " + (now - filmAt) / 1000 + " s · last picture "
+                + (lastFrameAt == 0 ? "never" : (now - lastFrameAt) / 1000 + " s ago") + " · video " + formatBrief(player.getVideoFormat())
+                + " by " + videoDecoder + " · sound " + formatBrief(player.getAudioFormat()) + " by " + audioDecoder
+                + " · volume " + player.getVolume();
+        filmAt = 0; // once per start
+        if (stuck) {
+            AppLog.w("play", how);
+            showError("This version isn't playing properly on this device. Pick another one in the menu.");
+        } else {
+            AppLog.i("play", how);
+        }
+    }
 
     void checkFrozenPicture() {
         if (player == null || !firstFrameSeen || !liveLike || !player.isPlaying()

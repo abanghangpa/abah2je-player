@@ -16,6 +16,8 @@ final class TorrentPick {
         /** The tallest picture worth fetching, in lines. */
         int maxHeight = 1080;
         boolean hevc = true, av1 = true;
+        /** HEVC with 10 bits a colour, which HDR needs too. */
+        boolean hevc10 = true;
         long freeBytes = Long.MAX_VALUE;
         /** Can a film that's bigger than that be played in sections? */
         boolean sections;
@@ -32,6 +34,7 @@ final class TorrentPick {
     private static final Pattern HEIGHT = Pattern.compile("\\b(2160|1440|1080|720|576|480)[pi]\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern UHD = Pattern.compile("\\b(4k|uhd)", Pattern.CASE_INSENSITIVE);
     private static final Pattern HEVC = Pattern.compile("\\b(x\\.?265|h\\.?265|hevc)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern TEN_BIT = Pattern.compile("\\b(10.?bits?|hdr(10)?|dv|dolby.?vision)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern AV1 = Pattern.compile("\\bav1\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern POOR = Pattern.compile("\\b(cam|camrip|hdcam|telesync|hdts|telecine|3d|hi10p)\\b", Pattern.CASE_INSENSITIVE);
 
@@ -40,7 +43,7 @@ final class TorrentPick {
     final int sharers;
     final long size;
     final int height;
-    private final boolean hevc, av1, poor;
+    private final boolean hevc, hevc10, av1, poor;
 
     /** @param size the file's size when the add-on gave it, else 0 */
     TorrentPick(Channel link, String about, long size) {
@@ -61,6 +64,7 @@ final class TorrentPick {
         height = h.find() ? number(h.group(1)) : UHD.matcher(about).find() ? 2160 : 0;
         hevc = HEVC.matcher(about).find();
         av1 = AV1.matcher(about).find();
+        hevc10 = !av1 && TEN_BIT.matcher(about).find();
         poor = POOR.matcher(about).find();
     }
 
@@ -74,7 +78,7 @@ final class TorrentPick {
 
     /** 0 suits the device, 1 may stop or look poor, 2 can't play here. */
     int tier(Fit fit) {
-        if (hevc && !fit.hevc || av1 && !fit.av1 || !fit.sections && size > 0 && size + SPARE_BYTES > fit.freeBytes) return 2;
+        if ((hevc || hevc10) && !fit.hevc || hevc10 && !fit.hevc10 || av1 && !fit.av1 || !fit.sections && size > 0 && size + SPARE_BYTES > fit.freeBytes) return 2;
         return poor || height > fit.maxHeight || size > EASY_BYTES ? 1 : 0;
     }
 
