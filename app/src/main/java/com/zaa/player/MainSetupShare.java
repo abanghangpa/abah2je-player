@@ -218,14 +218,14 @@ abstract class MainSetupShare extends MainParental {
         tv.setTypeface(android.graphics.Typeface.MONOSPACE);
         tv.setTextSize(11);
         tv.setTextColor(0xFFDDE3EA);
-        tv.setTextIsSelectable(true);
+        tv.setTextIsSelectable(!Tv.is(this)); // (selectable text keeps the remote's arrows to itself)
         int pad = (int) (12 * getResources().getDisplayMetrics().density);
         tv.setPadding(pad, pad, pad, pad);
         tv.setText(lines.isEmpty() ? (problemsOnly ? "No problems recorded." : "Nothing logged yet.")
                 : android.text.TextUtils.join("\n", lines));
         android.widget.ScrollView sv = new android.widget.ScrollView(this);
         sv.addView(tv);
-        new TvDialog(this)
+        android.app.AlertDialog box = new TvDialog(this)
                 .setTitle(problemsOnly ? "Logs: problems only (newest first)" : "Logs (newest first)")
                 .setView(sv)
                 .setPositiveButton("Share", (d, w) -> shareLogs())
@@ -235,6 +235,7 @@ abstract class MainSetupShare extends MainParental {
                         .setPositiveButton("Clear", (d2, w2) -> AppLog.clear())
                         .setNegativeButton("Cancel", null).show())
                 .show();
+        if (Tv.is(this)) TvDialog.scrollWithArrows(sv, box);
     }
 
     void shareLogs() {
