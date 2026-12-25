@@ -201,6 +201,12 @@ abstract class MainSettings extends MainSetupShare {
         olp.topMargin = dp(12);
         col.addView(own, olp);
 
+        TextView theatre = welcomeButton("Home Theatre", "Movies and shows from your AIOStreams or Stremio add-on", false);
+        theatre.setOnClickListener(v -> openTheatre(null)); // Back returns to this screen
+        android.widget.LinearLayout.LayoutParams tlp = welcomeButtonParams();
+        tlp.topMargin = dp(12);
+        col.addView(theatre, tlp);
+
         dlg.setContentView(root);
         dlg.setOnCancelListener(d -> finish()); // Back on the welcome screen: leave, as TV apps do
         dlg.setOnDismissListener(d -> {

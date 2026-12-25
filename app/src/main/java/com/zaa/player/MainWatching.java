@@ -166,8 +166,9 @@ abstract class MainWatching extends MainOffline {
             playLinkRow.setVisibility(View.GONE);
             return;
         }
-        boolean list = isPlaylistPaste(t);
-        playLink.setText(RepoLists.isGithubM3u8(withScheme(t)) ? "▶  Play this file (or add it, if it's a channel list)"
+        boolean addon = Stremio.manifestLink(t) != null;
+        boolean list = addon || isPlaylistPaste(t);
+        playLink.setText(addon ? "＋  Use this add-on in Home Theatre" : RepoLists.isGithubM3u8(withScheme(t)) ? "▶  Play this file (or add it, if it's a channel list)"
                 : list ? (RepoLists.isRepoPage(withScheme(t)) ? "＋  Add this GitHub repo as a playlist"
                 : RepoLists.accountOf(withScheme(t)) != null ? "＋  Pick a repo from this GitHub account"
                 : WebFolders.isFolderLink(withScheme(t)) ? "＋  Find playlists on this site"
@@ -237,6 +238,22 @@ abstract class MainWatching extends MainOffline {
                 AppLog.i("link", "favourite added: " + c.name);
                 return;
             }
+        }
+    }
+
+    /** Whatever was pasted into search: an add-on, a stream file, a playlist or a stream. */
+    void openPasted(String t) {
+        String addon = Stremio.manifestLink(t);
+        if (addon != null) {
+            hideKeyboard();
+            search.setText("");
+            openTheatre(addon);
+        } else if (RepoLists.isGithubM3u8(withScheme(t))) {
+            openPastedM3u8(t);
+        } else if (isPlaylistPaste(t)) {
+            addPastedPlaylist(t);
+        } else {
+            playPastedLink(t);
         }
     }
 

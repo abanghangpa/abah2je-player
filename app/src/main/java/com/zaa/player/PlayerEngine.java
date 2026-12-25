@@ -46,7 +46,7 @@ import java.util.Map;
 
 /**
  * Player screen: the playback engine: creating and releasing the player, its listeners, starting, switching and warming up channels.
- * Part of {@link PlayerActivity}, split into layers to keep each file small: PlayerBase -> PlayerDataMeter -> PlayerRecovery -> PlayerTracks -> PlayerScreenTime -> PlayerYouTube -> PlayerControls -> PlayerEngine -> PlayerActivity.
+ * Part of {@link PlayerActivity}, split into layers to keep each file small: PlayerBase -> PlayerDataMeter -> PlayerTheatre -> PlayerRecovery -> PlayerTracks -> PlayerScreenTime -> PlayerYouTube -> PlayerControls -> PlayerEngine -> PlayerActivity.
  */
 abstract class PlayerEngine extends PlayerControls {
     static final long ZAP_DELAY_MS = 350;
@@ -58,6 +58,11 @@ abstract class PlayerEngine extends PlayerControls {
     final Runnable startPending = () -> startChannel(false);
     boolean hasBeenReady;
     long startRequestedAt;
+
+    boolean hasBeenReady() {
+        return hasBeenReady;
+    }
+
     boolean hasBeenReadyLogged;
     // Live drops and frozen pictures (see LiveWatch)
     final LiveWatch liveWatch = new LiveWatch();
@@ -225,6 +230,7 @@ abstract class PlayerEngine extends PlayerControls {
                 // a live stream has no end: the server dropped the connection, so reconnect
                 // instead of sitting on the last frame
                 if (hasBeenReady && liveLike) recoverLiveStream("stream dropped");
+                else if (inTheatre()) onTheatreEnded();
             } else if (state == Player.STATE_IDLE) {
                 AppLog.i("play", "player idle");
             }
@@ -394,6 +400,12 @@ abstract class PlayerEngine extends PlayerControls {
 
     void startChannel(boolean asHls) {
         if (player == null) return;
+        // (set even when nothing plays: a film's saved place must never go to another film)
+        theatrePlaying = null;
+        if (Stremio.isRef(list.get(index).url)) {
+            startTheatre(list.get(index)); // Home Theatre: ask the add-on for links, then come back here
+            return;
+        }
         if (CastController.isCasting()) { // a TV is playing: the channel goes there instead
             castCurrentTo(CastController.current());
             return;
@@ -514,7 +526,9 @@ abstract class PlayerEngine extends PlayerControls {
                 .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(BufferMode.segmentRetries(bufferMode)))
                 .createMediaSource(item.build());
 
-        player.setMediaSource(media);
+        if (inTheatre() && theatrePosMs > 0) player.setMediaSource(media, theatrePosMs);
+        else player.setMediaSource(media);
+        if (inTheatre()) theatrePlaying = originalOf(c);
         player.prepare();
         player.setPlayWhenReady(true);
         firstFrameSeen = false;
@@ -530,6 +544,7 @@ abstract class PlayerEngine extends PlayerControls {
         @Override
         public void run() {
             checkFrozenPicture();
+            trackTheatre();
             handler.postDelayed(this, LiveWatch.CHECK_EVERY_MS);
         }
     };
@@ -582,6 +597,7 @@ abstract class PlayerEngine extends PlayerControls {
 
     void switchChannel(int delta) {
         captureFrame();
+        leaveTheatreItem();
         int size = list.size();
         index = ((index + delta) % size + size) % size;
         resetForNewChannel();
@@ -593,6 +609,7 @@ abstract class PlayerEngine extends PlayerControls {
 
     void playNow(int newIndex) {
         captureFrame();
+        if (newIndex != index) leaveTheatreItem();
         index = newIndex;
         hasBeenReadyLogged = false;
         resetForNewChannel();

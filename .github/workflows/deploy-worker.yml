@@ -16,6 +16,8 @@ name: Deploy Worker
 #                          setting it doesn't change any channel links
 #   PROXY_SECRET           (optional) long random string that seals web-player relay links;
 #                          ADMIN_KEY is used when it's not set
+#   THEATRE_MANIFEST       (optional) an AIOStreams / Stremio manifest link, preloaded in Home
+#                          Theatre for signed-in users
 
 # Manual only: run it from Actions -> Deploy Worker -> Run workflow, once you've added the
 # Cloudflare secrets below. It does not run on its own, so it never fails before you're ready.
@@ -33,7 +35,7 @@ jobs:
         run: |
           {
             echo "list<<EOF"
-            for n in ADMIN_KEY ADMIN_PANEL_KEY GH_TOKEN PROXY_SECRET APP_GH_TOKEN; do
+            for n in ADMIN_KEY ADMIN_PANEL_KEY GH_TOKEN PROXY_SECRET APP_GH_TOKEN THEATRE_MANIFEST; do
               if [ -n "${!n}" ]; then echo "$n"; fi
             done
             echo "EOF"
@@ -44,6 +46,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
           PROXY_SECRET: ${{ secrets.PROXY_SECRET }}
           APP_GH_TOKEN: ${{ secrets.APP_GH_TOKEN }}
+          THEATRE_MANIFEST: ${{ secrets.THEATRE_MANIFEST }}
       - name: Deploy to Cloudflare Workers
         uses: cloudflare/wrangler-action@v3
         with:
@@ -58,3 +61,4 @@ jobs:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
           PROXY_SECRET: ${{ secrets.PROXY_SECRET }}
           APP_GH_TOKEN: ${{ secrets.APP_GH_TOKEN }}
+          THEATRE_MANIFEST: ${{ secrets.THEATRE_MANIFEST }}

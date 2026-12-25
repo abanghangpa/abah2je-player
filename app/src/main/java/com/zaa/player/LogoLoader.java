@@ -17,7 +17,9 @@ import java.util.concurrent.Executors;
 public final class LogoLoader {
 
     private static final int MAX_PX = 160;
-    private static final LruCache<String, Bitmap> CACHE = new LruCache<String, Bitmap>(12 * 1024 * 1024) {
+    private static final LruCache<String, Bitmap> CACHE = new LruCache<String, Bitmap>(
+            // Home Theatre's posters are bigger than logos: use more where the device has it
+            (int) Math.max(12 * 1024 * 1024, Math.min(32 * 1024 * 1024, Runtime.getRuntime().maxMemory() / 8))) {
         @Override
         protected int sizeOf(String key, Bitmap value) {
             return value.getByteCount();

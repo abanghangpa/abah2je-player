@@ -26,6 +26,9 @@
  *   GET /signin?code=CODE&device=DEV     -> checks a code at sign-in (and binds it to the device, as
  *        /playlist would) without building the playlist. Always HTTP 200 with JSON:
  *        {"ok":true,"name":…} or {"ok":false,"reason":"invalid"|"in_use"|"missing"|"server"}
+ *   GET /theatre?code=CODE&device=DEV    -> Home Theatre's preloaded add-on for a signed-in code:
+ *        {"manifest":"https://…/manifest.json"} (THEATRE_MANIFEST secret, or the user's own "theatre"
+ *        in users.json; "theatre": false = none), or {"manifest":""}
  *   GET /reset?code=CODE&admin=ADMIN_KEY -> clears a code's device binding
  *   GET /codes                           -> admin page (asks for ADMIN_PANEL_KEY): every code in
  *        users.json, used or not, first used, last seen; can clear a code's device
@@ -71,6 +74,7 @@ export default {
           "Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer" } });
       }
       if (url.pathname === "/signin") return signin(url, env);
+      if (url.pathname === "/theatre") return theatre(url, env);
       if (url.pathname === "/playlist") return playlist(url, env);
       if (url.pathname === "/update") return updateInfo(url, env);
       if (url.pathname === "/apk") return apkDownload(request, env);
@@ -138,6 +142,20 @@ async function signin(url, env) {
     body = { ok: false, reason };
   }
   return new Response(JSON.stringify(body), {
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+  });
+}
+
+/**
+ * Home Theatre's preloaded add-on. The manifest link is a login (it opens the debrid/Usenet account
+ * set up in it), so it's a secret here, given only to signed-in codes and never logged.
+ */
+async function theatre(url, env) {
+  const auth = await authorize(url, env);
+  if (auth.error) return auth.error;
+  const own = auth.user.theatre;
+  const manifest = own === false ? "" : String(own || env.THEATRE_MANIFEST || "").trim();
+  return new Response(JSON.stringify({ manifest }), {
     headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
   });
 }

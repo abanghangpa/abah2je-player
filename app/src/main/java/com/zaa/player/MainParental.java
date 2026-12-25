@@ -1,6 +1,7 @@
 package com.zaa.player;
 
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -47,6 +48,32 @@ abstract class MainParental extends MainRowActions {
             k = lib.parentOf.get(k);
         }
         return false;
+    }
+
+    /** Opens Home Theatre (after the PIN when a parent locked it), with an add-on link to set up or null. */
+    void openTheatre(final String link) {
+        if (!unlocked && Store.locked(this).contains(TheatreStore.LOCK_KEY)) {
+            askPin(() -> openTheatre(link));
+            return;
+        }
+        Intent i = new Intent(this, TheatreActivity.class);
+        if (link != null) i.putExtra(TheatreActivity.EXTRA_LINK, link);
+        startActivity(i);
+    }
+
+    /** Holding the Home Theatre button: put it behind the parent PIN. */
+    void askLockTheatre() {
+        if (Store.locked(this).contains(TheatreStore.LOCK_KEY)) {
+            Toast.makeText(this, "Home Theatre is locked. Settings → PIN lock → Locked groups removes the lock.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        new TvDialog(this)
+                .setTitle("Home Theatre")
+                .setMessage("Ask for the parent PIN before opening Home Theatre?")
+                .setPositiveButton("Lock", (d, w) -> lockRow(TheatreStore.LOCK_KEY, "Home Theatre"))
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     EditText pinField() {

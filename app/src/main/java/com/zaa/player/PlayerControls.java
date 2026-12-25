@@ -28,7 +28,7 @@ import com.zaa.player.CastController.TvTarget;
 
 /**
  * Player screen: on-screen controls, info box, TV seeking, casting, number entry and the player menu.
- * Part of {@link PlayerActivity}, split into layers to keep each file small: PlayerBase -> PlayerDataMeter -> PlayerRecovery -> PlayerTracks -> PlayerScreenTime -> PlayerYouTube -> PlayerControls -> PlayerEngine -> PlayerActivity.
+ * Part of {@link PlayerActivity}, split into layers to keep each file small: PlayerBase -> PlayerDataMeter -> PlayerTheatre -> PlayerRecovery -> PlayerTracks -> PlayerScreenTime -> PlayerYouTube -> PlayerControls -> PlayerEngine -> PlayerActivity.
  */
 abstract class PlayerControls extends PlayerYouTube {
     TextView ctlName, ctlSub, ctlTile, ctlScreen, ctlQuality, ctlBehind;
@@ -355,7 +355,7 @@ abstract class PlayerControls extends PlayerYouTube {
 
     void updateInfoText() {
         Channel c = list.get(index);
-        StringBuilder t = new StringBuilder().append(channelNumber(index)).append("   ")
+        StringBuilder t = new StringBuilder(inTheatre() ? "" : channelNumber(index) + "   ")
                 .append(ytTitle != null ? ytTitle : c.name).append('\n').append(c.group);
         if (!ytLine.isEmpty()) t.append('\n').append(ytLine);
         if (player != null) {
@@ -480,7 +480,10 @@ abstract class PlayerControls extends PlayerYouTube {
         findViewById(R.id.ctlMore).setOnClickListener(v -> showPlayerMenu());
         ctlRewind.setOnClickListener(v -> seekBy(-30_000));
         ctlPause.setOnClickListener(v -> togglePause());
-        ctlLive.setOnClickListener(v -> goLive());
+        ctlLive.setOnClickListener(v -> {
+            if (inTheatre()) showJumpTo();
+            else goLive();
+        });
     }
 
     android.graphics.drawable.GradientDrawable roundRect(int color, float radiusDp) {
@@ -495,7 +498,7 @@ abstract class PlayerControls extends PlayerYouTube {
         Channel c = list.get(index);
         ctlName.setText(ytTitle != null ? ytTitle : c.name);
         String group = c.group == null ? "" : c.group;
-        ctlSub.setText("CH " + channelNumber(index) + (group.isEmpty() ? "" : " · " + group));
+        ctlSub.setText(inTheatre() ? group : "CH " + channelNumber(index) + (group.isEmpty() ? "" : " · " + group));
         String initial = "?";
         for (int i = 0; c.name != null && i < c.name.length(); i++) {
             if (Character.isLetterOrDigit(c.name.charAt(i))) {
@@ -547,7 +550,13 @@ abstract class PlayerControls extends PlayerYouTube {
             boolean atLive = behind < 15_000;
             ctlBehind.setText(atLive ? "Live" : formatBehind(behind) + " behind live");
             ctlLive.setEnabled(!atLive);
+            if (inTheatre()) { // a film: where you are in it, instead of how far behind live
+                ctlBehind.setText(clock(pos) + " / " + clock(dur));
+                ctlLive.setEnabled(true);
+            }
         }
+        ((TextView) ctlLive).setText(inTheatre() ? "Jump to…" : "Go to live");
+        findViewById(R.id.ctlLiveBadge).setVisibility(inTheatre() ? View.GONE : View.VISIBLE);
     }
 
     /** The channel's stable number (same as on the main screen), else its place in this list. */
@@ -604,8 +613,8 @@ abstract class PlayerControls extends PlayerYouTube {
         if (canSeek()) {
             labels.add("⏪ Rewind 30s");
             actions.add(() -> seekBy(-30_000));
-            labels.add("🔴 Go to live");
-            actions.add(this::goLive);
+            labels.add(inTheatre() ? "⏩ Jump to…" : "🔴 Go to live");
+            actions.add(inTheatre() ? this::showJumpTo : this::goLive);
         }
         if (YouTube.isPlayable(list.get(index).url)) {
             labels.add("▶ Open in another YouTube app…");
@@ -632,11 +641,16 @@ abstract class PlayerControls extends PlayerYouTube {
         actions.add(this::showCaptionMenu);
         labels.add("🔊 Audio & volume…");
         actions.add(this::showAudioMenu);
-        labels.add("🔁 Other versions of this channel…");
-        actions.add(() -> offerBackup("", true));
+        if (inTheatre()) {
+            labels.add("🔗 Links (" + linksForCurrent().size() + ")");
+            actions.add(this::showLinks);
+        } else {
+            labels.add("🔁 Other versions of this channel…");
+            actions.add(() -> offerBackup("", true));
+        }
         final Channel cur = list.get(index);
         final List<Channel> copies = Dedupe.copiesOf(cur, PlaybackQueue.copiesIndex, PlaybackQueue.allChannels);
-        if (!copies.isEmpty()) {
+        if (!copies.isEmpty() && !inTheatre()) {
             labels.add("🔗 Links for this channel (" + (copies.size() + 1) + ")");
             actions.add(this::showLinks);
             labels.add("✂ Show these as separate rows");
@@ -649,7 +663,7 @@ abstract class PlayerControls extends PlayerYouTube {
         }
         labels.add("🎞 Quality: " + qualityLabel() + (isTv() ? "" : " (tap to change)"));
         actions.add(this::showQualityMenu);
-        if (PlaybackQueue.sourceFor(list.get(index)) == null) {
+        if (PlaybackQueue.sourceFor(list.get(index)) == null && !inTheatre()) {
             // a link played on its own (pasted into search): offer to keep it
             labels.add("＋ Save this link to a playlist");
             actions.add(() -> saveThisLink(false));

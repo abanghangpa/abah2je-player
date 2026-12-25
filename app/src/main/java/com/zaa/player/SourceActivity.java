@@ -411,6 +411,17 @@ public class SourceActivity extends Activity {
                 toast("Enter the playlist link");
                 return;
             }
+            if (!editing && Stremio.manifestLink(link) != null) {
+                // an AIOStreams / Stremio add-on isn't a playlist: it goes to Home Theatre
+                if (Store.locked(this).contains(TheatreStore.LOCK_KEY) && !MainBase.unlocked) {
+                    toast("Home Theatre is locked: open it from the main screen");
+                    return;
+                }
+                startActivity(new Intent(this, TheatreActivity.class)
+                        .putExtra(TheatreActivity.EXTRA_LINK, Stremio.manifestLink(link)));
+                finish();
+                return;
+            }
             if (!editing && YouTube.isYouTubeLinks(link)) {
                 Source yt = Store.youTubeSource(this);
                 if (yt != null) {

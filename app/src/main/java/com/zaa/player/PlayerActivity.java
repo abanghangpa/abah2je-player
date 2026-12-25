@@ -139,6 +139,9 @@ public class PlayerActivity extends PlayerEngine {      // wait for rapid ▲▲
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (PlaybackQueue.list == null || PlaybackQueue.list.isEmpty()) return;
+        saveTheatre();
+        theatrePlaying = null;
+        theatreLinks.clear();
         list = new ArrayList<>(PlaybackQueue.list);
         originals.clear();
         if (player != null) playNow(Math.max(0, Math.min(PlaybackQueue.index, list.size() - 1)));
@@ -210,6 +213,7 @@ public class PlayerActivity extends PlayerEngine {      // wait for rapid ▲▲
     @Override
     protected void onPause() {
         super.onPause();
+        saveTheatre();
         captureFrame(); // leaving the player (or going to picture-in-picture): keep a still for Continue watching
     }
 
@@ -242,6 +246,8 @@ public class PlayerActivity extends PlayerEngine {      // wait for rapid ▲▲
     @Override
     protected void onStop() {
         super.onStop();
+        saveTheatre();
+        theatrePlaying = null;
         accountScreenTime();
         if (screenLockDialog != null) {
             screenLockDialog.dismiss();
