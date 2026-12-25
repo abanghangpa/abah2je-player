@@ -216,8 +216,8 @@ final class Stremio {
     }
 
     /** Asks the add-on for the links of a {@link #streamRef}, best first (the add-on's own order). */
-    static Links links(Channel item, boolean torrents) throws IOException {
-        return parseLinks(get(item.url.substring(REF.length())), item, torrents);
+    static Links links(Channel item, boolean torrents, TorrentPick.Fit fit) throws IOException {
+        return parseLinks(get(item.url.substring(REF.length())), item, torrents, fit);
     }
 
     // ---------------------------------------------------------------- parsing
@@ -320,8 +320,12 @@ final class Stremio {
 
     /** Direct links first, as they start faster and share nothing; then torrents, when they're wanted. */
     static Links parseLinks(JSONObject o, Channel item, boolean torrents) {
+        return parseLinks(o, item, torrents, new TorrentPick.Fit());
+    }
+
+    static Links parseLinks(JSONObject o, Channel item, boolean torrents, TorrentPick.Fit fit) {
         Links out = new Links();
-        List<Channel> after = new ArrayList<>();
+        List<TorrentPick> after = new ArrayList<>();
         JSONArray streams = o.optJSONArray("streams");
         Set<String> seen = new LinkedHashSet<>();
         for (int i = 0; streams != null && i < streams.length(); i++) {
@@ -340,8 +344,9 @@ final class Stremio {
                 } else if (!torrents) {
                     out.torrents++;
                 } else if (seen.add(t.hash.toLowerCase(Locale.ROOT) + "/" + t.file)) {
-                    after.add(new Channel(item.name, t.url(), "Torrent · " + label, item.logo, null,
-                            Collections.<String, String>emptyMap()));
+                    after.add(new TorrentPick(new Channel(item.name, t.url(), "Torrent · " + label, item.logo, null,
+                            Collections.<String, String>emptyMap()), str(s, "name") + "\n" + str(s, "title") + "\n"
+                            + str(s, "description") + "\n" + t.fileName, t.size));
                 }
                 continue;
             }
@@ -350,7 +355,7 @@ final class Stremio {
             out.playable.add(new Channel(item.name, url, label.isEmpty() ? "Link " + (out.playable.size() + 1) : label,
                     item.logo, null, headers(s)));
         }
-        out.playable.addAll(after);
+        out.playable.addAll(TorrentPick.order(after, fit));
         return out;
     }
 

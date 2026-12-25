@@ -142,6 +142,10 @@ abstract class PlayerBase extends Activity {
     /** Links already tried for the current channel (other copies of the same channel). */
     final java.util.Set<String> triedLinks = new java.util.HashSet<>();
     boolean keepTried;
+    /** The viewer chose this link: never swap it for another. */
+    volatile boolean pickedByHand;
+    /** Torrents given up on for the current film; after two the next one is kept. */
+    volatile int torrentSwitches;
     boolean firstFrameSeen;
     Runnable noVideoWatchdog;
     /** When a channel was swapped for another copy: copy -> the channel you originally picked. */

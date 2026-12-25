@@ -39,14 +39,14 @@ final class TorrentEngine {
     private static final long INDEX_BYTES = 2L << 20;
     /** What's asked for on its own after a start or a jump. */
     private static final long START_BYTES = 2L << 20;
-    static long aheadBytes = 80L << 20; // (tests make it smaller)
+    static long aheadBytes = 160L << 20; // (tests make it smaller)
     /**
      * Speed once that stretch is here. Never zero: a downloader that wants nothing is hung up on by the
      * others, and finding them again takes a minute.
      */
     private static final int TRICKLE = 48 * 1024;
     private static final long SPARE_BYTES = 300L << 20;
-    private static final long FIND_MS = 45_000, STALL_MS = 60_000;
+    private static final long FIND_MS = 60_000, ASK_AGAIN_MS = 45_000;
     static int idleStopS = 20; // (tests make it shorter)
 
     /** Why a torrent can't play, in words for the screen. (Media3 doesn't retry a FileNotFoundException.) */
@@ -60,6 +60,11 @@ final class TorrentEngine {
     interface Rule {
         /** Why torrents mustn't run now, or null. */
         String refusal();
+
+        /** Keep looking for as long as it takes, rather than giving this torrent up when nobody answers. */
+        default boolean patient() {
+            return true;
+        }
     }
 
     /** The file being played. */
@@ -82,8 +87,19 @@ final class TorrentEngine {
         private boolean slowed;
         /** Until this piece is here nothing after it is asked for; -1 once the start has come. */
         private int startTo = -1;
+        /** The priority each piece was last given. */
+        private Priority[] asked;
         /** For the screen. */
         volatile int peers, rate;
+        private volatile long dataAt = System.currentTimeMillis();
+        private long bytes, askedAt = System.currentTimeMillis();
+        /** What's here from the player's place on without a gap, and whether that's all that's wanted for now. */
+        private volatile long here;
+        private volatile boolean filled;
+        /** Bytes a second the film uses, or 0 until its length is known. */
+        private volatile long perSecond;
+        /** How much of what's needed to start is here, or -1. */
+        private volatile int percent = -1;
 
         Play(String url, TorrentLink link, File dir, Object owner, Rule rule) {
             this.url = url;
@@ -147,7 +163,7 @@ final class TorrentEngine {
                     throw gone(p, e);
                 }
             }
-            if (System.currentTimeMillis() - since > FIND_MS) throw new Failed("Nobody is sharing this torrent right now.");
+            if (!rule.patient() && System.currentTimeMillis() - since > FIND_MS) throw new Failed("Nobody is sharing this torrent right now.");
             sleep(50);
         }
     }
@@ -160,7 +176,6 @@ final class TorrentEngine {
         long abs = p.offset + pos;
         int piece = (int) (abs / p.pieceLength);
         long end = Math.min((piece + 1L) * p.pieceLength, p.offset + p.size);
-        long got = -1, since = System.currentTimeMillis();
         try {
             focus(p, piece);
             while (true) {
@@ -170,14 +185,7 @@ final class TorrentEngine {
                 TorrentStatus s = p.handle.status();
                 note(p, s);
                 if (s.errorCode().isError()) throw new Failed("Torrent error: " + s.errorCode().getMessage());
-                long now = System.currentTimeMillis();
-                if (s.totalPayloadDownload() != got) {
-                    got = s.totalPayloadDownload();
-                    since = now;
-                } else if (now - since > STALL_MS) {
-                    throw new Failed("Nobody is sending this torrent right now.");
-                }
-                sleep(80);
+                sleep(80); // however long it takes: giving up would throw away what's here
             }
         } catch (RuntimeException e) {
             throw gone(p, e);
@@ -210,9 +218,31 @@ final class TorrentEngine {
     static String progress(Object owner) {
         Play p = current;
         if (p == null || p.owner != owner || p.closed) return null;
-        return p.peers == 0 ? "Looking for devices that have this film…"
-                : "From " + p.peers + (p.peers == 1 ? " device" : " devices") + " · "
-                + String.format(java.util.Locale.US, "%.1f MB/s", p.rate / 1048576f);
+        long quiet = (System.currentTimeMillis() - p.dataAt) / 1000;
+        String wait = quiet < 30 ? "" : "\nNothing has arrived for " + quiet + " s. Still trying. You can pick another link in the menu.";
+        if (p.peers == 0) return "Looking for devices that have this film…" + wait;
+        return (p.percent >= 0 && p.percent < 100 ? "Loading ahead so it plays without stopping: " + p.percent + "%\n" : "") + "From " + p.peers + (p.peers == 1 ? " device" : " devices") + " · "
+                + String.format(java.util.Locale.US, "%.1f MB/s", p.rate / 1048576f)
+                + (p.perSecond > 0 ? String.format(java.util.Locale.US, " (the film needs %.1f)", p.perSecond / 1048576f) : "") + wait;
+    }
+
+    /**
+     * Is enough of the film here to play on without stopping? Asked by the player before it starts, and
+     * again after it had to stop.
+     *
+     * @param durationMs the film's length, or 0 when it isn't known
+     * @param bufferedMs what the player itself has in memory
+     */
+    static boolean enough(Object owner, long durationMs, long bufferedMs, boolean again) {
+        Play p = current;
+        if (p == null || p.owner != owner || p.closed || p.size <= 0) return true;
+        long perSecond = durationMs > 0 ? Math.max(1, p.size * 1000 / durationMs) : 500_000;
+        p.perSecond = durationMs > 0 ? perSecond : 0;
+        long need = TorrentPick.secondsAhead(p.rate, perSecond, again);
+        long have = bufferedMs / 1000 + p.here / perSecond;
+        boolean ok = p.filled || have >= need;
+        p.percent = ok ? -1 : (int) Math.min(99, have * 100 / need);
+        return ok;
     }
 
     /** Deletes what a crash or a force stop left behind. */
@@ -251,6 +281,11 @@ final class TorrentEngine {
     private static void note(Play p, TorrentStatus s) {
         p.peers = s.numPeers();
         p.rate = s.downloadPayloadRate();
+        long now = System.currentTimeMillis(), got = s.totalPayloadDownload();
+        if (got != p.bytes) {
+            p.bytes = got;
+            p.dataAt = now;
+        }
     }
 
     /** The torrent was removed under a waiting reader. */
@@ -325,7 +360,6 @@ final class TorrentEngine {
             int to = (int) Math.min(p.lastPiece, piece + Math.max(2, aheadBytes / p.pieceLength));
             boolean jumped = p.focus < 0 || piece < p.focus || piece > p.aheadTo;
             int hurry = (int) Math.min(to, piece + Math.max(1, URGENT_BYTES / p.pieceLength));
-            int from = p.aheadTo + 1;
             p.focus = piece;
             p.aheadTo = to;
             p.missing = piece;
@@ -335,7 +369,7 @@ final class TorrentEngine {
                 if (startCame(p)) p.startTo = -1;
                 prioritize(p);
             } else if (p.startTo < 0) {
-                for (int i = from; i <= to; i++) h.piecePriority(i, Priority.DEFAULT);
+                grade(p);
             }
             pace(p);
             for (int i = piece; i <= hurry; i++) if (!h.havePiece(i)) h.setPieceDeadline(i, (i - piece) * 250);
@@ -355,6 +389,20 @@ final class TorrentEngine {
         all[p.firstPiece] = Priority.TOP_PRIORITY;
         for (int i = Math.max(p.firstPiece, p.lastPiece - tail(p)); i <= p.lastPiece; i++) all[i] = Priority.TOP_PRIORITY;
         p.handle.prioritizePieces(all);
+        p.asked = all;
+        if (!starting) grade(p);
+    }
+
+    /** The nearer to the player, the sooner: in no order, the next minutes would be full of holes. */
+    private static void grade(Play p) {
+        for (int i = p.focus; i <= p.aheadTo; i++) {
+            long far = (long) (i - p.focus) * p.pieceLength;
+            Priority want = far < URGENT_BYTES ? Priority.TOP_PRIORITY : far < 3 * URGENT_BYTES ? Priority.SIX
+                    : far < 6 * URGENT_BYTES ? Priority.FIVE : Priority.DEFAULT;
+            if (p.asked[i].swig() >= want.swig()) continue;
+            p.asked[i] = want;
+            if (!p.handle.havePiece(i)) p.handle.piecePriority(i, want);
+        }
     }
 
     private static boolean startCame(Play p) {
@@ -387,6 +435,8 @@ final class TorrentEngine {
             if (p.focus < 0) return;
             while (p.missing <= p.aheadTo && p.handle.havePiece(p.missing)) p.missing++;
             int want = p.aheadTo - p.focus + 1, have = p.missing - p.focus;
+            p.here = (long) have * p.pieceLength;
+            p.filled = have >= want;
             boolean slow = have >= want || p.slowed && have * 4L >= want * 3L; // refills once a quarter is used up
             if (slow == p.slowed) return;
             p.slowed = slow;
@@ -400,8 +450,15 @@ final class TorrentEngine {
     private static void tick(Play p) {
         if (p.closed) return;
         try {
+            note(p, p.handle.status());
             widen(p);
             pace(p);
+            long now = System.currentTimeMillis();
+            if (!p.filled && now - Math.max(p.dataAt, p.askedAt) > ASK_AGAIN_MS) { // look for others
+                p.askedAt = now;
+                p.handle.forceReannounce();
+                p.handle.forceDHTAnnounce();
+            }
         } catch (RuntimeException e) {
             AppLog.w("torrent", "pace: " + e.getMessage());
         }
@@ -443,8 +500,8 @@ final class TorrentEngine {
                 .connectionsLimit(120)
                 .setString(settings_pack.string_types.listen_interfaces.swigValue(), "0.0.0.0:0,[::]:0")
                 .setInteger(settings_pack.int_types.min_reconnect_time.swigValue(), 10)
-                // requests in flight still arrive after slowing down: keep one second's worth, not three
-                .setInteger(settings_pack.int_types.request_queue_time.swigValue(), 1)
+                // enough asked for ahead to keep far-away devices sending without pauses
+                .setInteger(settings_pack.int_types.request_queue_time.swigValue(), 3)
                 // ask every tracker at once: one at a time (the default), a dead one holds things up for up to 30 s
                 .setBoolean(settings_pack.bool_types.announce_to_all_trackers.swigValue(), true)
                 .setBoolean(settings_pack.bool_types.announce_to_all_tiers.swigValue(), true)

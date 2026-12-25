@@ -273,7 +273,9 @@ abstract class PlayerRecovery extends PlayerTheatre {
                     + (httpStatus(e) > 0 ? ", HTTP " + httpStatus(e) : "") + (c.isGeoBlocked() ? ", geo-blocked" : "") + ")");
             retries = MAX_RETRIES;
         }
-        if (inTheatre() && !hasBeenReady() && Store.autoSwitchLinks(this) && linksForCurrent().size() > 1) {
+        if (TorrentLink.is(c.url)) {
+            if (torrentFailed(e)) retries = MAX_RETRIES; // it says why itself
+        } else if (inTheatre() && !hasBeenReady() && Store.autoSwitchLinks(this) && linksForCurrent().size() > 1) {
             retries = MAX_RETRIES; // this link never started and there are others: don't wait for it
         }
         if (retries < MAX_RETRIES) {
@@ -313,7 +315,8 @@ abstract class PlayerRecovery extends PlayerTheatre {
                 }
                 if (inTheatre()) {
                     AppLog.e("play", failing.name + ": this link failed (" + codeName + ")");
-                    if (Store.autoSwitchLinks(this) && tryAnotherCopy()) return;
+                    boolean keep = TorrentLink.is(failing.url) && pickedByHand;
+                    if (!keep && Store.autoSwitchLinks(this) && tryAnotherCopy()) return;
                     TorrentEngine.release(this);
                     showError("Can't play this link\n" + codeName + "\n\n" + (linksForCurrent().size() > 1
                             ? "Try another: " + (isTv() ? "◀/▶" : "swipe left or right") + ", or Links in the menu."
@@ -389,6 +392,12 @@ abstract class PlayerRecovery extends PlayerTheatre {
                 || code == PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE) return true;
         int http = httpStatus(e);
         return http == 401 || http == 403 || http == 404 || http == 410 || http == 451;
+    }
+
+    /** Did the torrent player itself give up (too big, no video in it, nobody shares it…)? */
+    static boolean torrentFailed(PlaybackException e) {
+        for (Throwable t = e.getCause(); t != null; t = t.getCause()) if (t instanceof TorrentEngine.Failed) return true;
+        return false;
     }
 
     /** Why it failed, in plain words, when we can tell. */
@@ -546,6 +555,7 @@ abstract class PlayerRecovery extends PlayerTheatre {
         AppLog.i("play", "link " + number + " picked: " + AppLog.safe(pick.url));
         LinkAttemptHistory.preserveManualSelection(triedLinks, Dedupe.urlKey(cur), Dedupe.urlKey(pick));
         keepTried = true;
+        pickedByHand = true;
         if (pick != first) originals.put(pick, first);
         else originals.remove(pick);
         list.set(index, pick);
@@ -644,6 +654,7 @@ abstract class PlayerRecovery extends PlayerTheatre {
                     + (s != null && !s.name.isEmpty() ? " from " + s.name : "") + "…", Toast.LENGTH_SHORT).show();
             originals.put(copy, originalOf(cur));
             list.set(index, copy);
+            if (TorrentLink.is(cur.url)) torrentSwitches++;
             keepTried = true;
             playNow(index);
             return true;

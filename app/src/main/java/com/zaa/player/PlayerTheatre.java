@@ -35,6 +35,8 @@ abstract class PlayerTheatre extends PlayerDataMeter {
     /** Has this item played at all since it was picked? */
     abstract boolean hasBeenReady();
 
+    abstract int effectiveMaxHeight();
+
     /** Asks the add-on for links, then plays the first; the rest are the item's other links. */
     void startTheatre(final Channel item) {
         final int token = ++ytToken; // also forgets a YouTube lookup, and is forgotten by the next item
@@ -51,7 +53,7 @@ abstract class PlayerTheatre extends PlayerDataMeter {
             Stremio.Links got = null;
             String why = null;
             try {
-                got = Stremio.links(item, torrents);
+                got = Stremio.links(item, torrents, torrents ? Torrents.fit(this, effectiveMaxHeight()) : new TorrentPick.Fit());
             } catch (Exception e) {
                 why = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
             }

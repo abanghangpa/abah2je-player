@@ -89,12 +89,8 @@ abstract class PlayerEngine extends PlayerControls {
     void createPlayer() {
         // Keep the buffer inside this device's memory: a long HD buffer fills a 1 GB stick and freezes it
         int heapMb = ((android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE)).getLargeMemoryClass();
-        DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(BufferMode.minBufferMs(bufferMode), BufferMode.maxBufferMs(bufferMode),
-                        BufferMode.playbackMs(bufferMode), BufferMode.rebufferMs(bufferMode))
-                .setTargetBufferBytes(LiveWatch.targetBufferBytes(heapMb))
-                .setPrioritizeTimeOverSizeThresholds(LiveWatch.timeOverSize(heapMb))
-                .build();
+        DefaultLoadControl loadControl = new TorrentLoadControl(this, bufferMode, LiveWatch.targetBufferBytes(heapMb),
+                LiveWatch.timeOverSize(heapMb));
         AppLog.i("play", "buffer memory limit " + LiveWatch.targetBufferBytes(heapMb) / (1024 * 1024)
                 + " MB (app memory " + heapMb + " MB)");
         AdaptiveTrackSelection.Factory adaptive = new AdaptiveTrackSelection.Factory(
@@ -198,7 +194,8 @@ abstract class PlayerEngine extends PlayerControls {
             if (state == Player.STATE_READY) {
                 if (!liveLikeKnown && player != null) {
                     liveLikeKnown = true;
-                    liveLike = player.isCurrentMediaItemLive() || player.getDuration() == C.TIME_UNSET;
+                    liveLike = !TorrentLink.is(list.get(index).url)
+                            && (player.isCurrentMediaItemLive() || player.getDuration() == C.TIME_UNSET);
                 }
                 retries = 0;
                 hasBeenReady = true;
@@ -398,6 +395,18 @@ abstract class PlayerEngine extends PlayerControls {
     // Playback
     // =====================================================================================
 
+    private final TorrentEngine.Rule torrentRule = new TorrentEngine.Rule() {
+        @Override
+        public String refusal() {
+            return Torrents.refusal(getApplicationContext());
+        }
+
+        @Override
+        public boolean patient() {
+            return pickedByHand || torrentSwitches >= 2 || !Store.autoSwitchLinks(getApplicationContext());
+        }
+    };
+
     void startChannel(boolean asHls) {
         if (player == null) return;
         // (set even when nothing plays: a film's saved place must never go to another film)
@@ -497,7 +506,7 @@ abstract class PlayerEngine extends PlayerControls {
         firstSniffBytes = null;
         final int attempt = ++sniffAttempt;
         DataSource.Factory dataSource = torrent
-                ? TorrentSource.factory(Torrents.dir(this), this, () -> Torrents.refusal(getApplicationContext()), this.meter)
+                ? TorrentSource.factory(Torrents.dir(this), this, torrentRule, this.meter)
                 : StreamKeys.wrap(
                 HlsHeaderFix.wrap(new DefaultDataSource.Factory(this, http), (uri, kind, type, bytes) -> {
                     if (attempt != sniffAttempt || firstSniff != StreamSniff.NOT_SEEN) return;
@@ -650,7 +659,11 @@ abstract class PlayerEngine extends PlayerControls {
         rebufferTimes.clear();
         liveWatch.clear();
         playerView.setKeepContentOnPlayerReset(false); // another channel: don't show this one's picture
-        if (!keepTried) triedLinks.clear();
+        if (!keepTried) {
+            triedLinks.clear();
+            pickedByHand = false;
+            torrentSwitches = 0;
+        }
         keepTried = false;
         netCheckToken++;
         error.setVisibility(View.GONE);
