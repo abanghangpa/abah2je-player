@@ -289,18 +289,24 @@ public class TheatreActivity extends Activity {
     private void showAddonMenu() {
         boolean own = TheatreStore.link(this) != null;
         String torrents = !Torrents.on(this) ? "off" : Torrents.onMobileData(this) ? "on, mobile data too" : "on, Wi-Fi only";
+        final boolean find = TheatreStore.onlineSubtitles(this);
+        String subtitles = "Find subtitles online: " + (find ? "automatic" : "only when I ask");
         String[] items = own
-                ? new String[]{"Torrents: " + torrents, "Change the add-on link", "Open the add-on's setup page", "Remove the add-on"}
-                : new String[]{"Torrents: " + torrents, "Use my own add-on"};
+                ? new String[]{"Torrents: " + torrents, subtitles, "Change the add-on link", "Open the add-on's setup page", "Remove the add-on"}
+                : new String[]{"Torrents: " + torrents, subtitles, "Use my own add-on"};
         new TvDialog(this)
                 .setTitle(own ? (addon != null ? addon.name : "Add-on") : "Preloaded add-on")
                 .setItems(items, (d, which) -> {
                     if (which == 0) {
                         Torrents.showMenu(this);
                     } else if (which == 1) {
+                        TheatreStore.setOnlineSubtitles(this, !find);
+                        toast(!find ? "When a film has none in English, OpenSubtitles is asked for it"
+                                : "Subtitles are only looked for from the player's captions menu");
+                    } else if (which == 2) {
                         setupStatus.setText("");
                         showSetup(true);
-                    } else if (which == 2) {
+                    } else if (which == 3) {
                         setupStatus.setText("");
                         openSetupPage();
                         if (setupStatus.length() > 0) toast(setupStatus.getText().toString());

@@ -71,6 +71,15 @@ final class TheatreStore {
         prefs(c).edit().putBoolean("autoSwitch", on).apply();
     }
 
+    /** Look for subtitles on the internet when a film brings none in English; otherwise only when asked in the player. */
+    static boolean onlineSubtitles(Context c) {
+        return prefs(c).getBoolean("onlineSubtitles", true);
+    }
+
+    static void setOnlineSubtitles(Context c, boolean on) {
+        prefs(c).edit().putBoolean("onlineSubtitles", on).apply();
+    }
+
     /**
      * The add-on that came with the access code, kept for when the Worker can't be reached. It isn't
      * the viewer's own: never shown, exported or shared.

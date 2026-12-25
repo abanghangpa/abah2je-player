@@ -41,6 +41,7 @@ abstract class PlayerTracks extends PlayerRecovery {
     /** Quality chosen in the player for this session (overrides the Settings cap); -1 = use Settings. */
     int sessionMaxHeight = -1;
     boolean manualCaption;
+    final OnlineSubtitles online = new OnlineSubtitles(this);
     int originalModeId = -1;
     int audioSessionId = C.AUDIO_SESSION_ID_UNSET;
 
@@ -257,7 +258,7 @@ abstract class PlayerTracks extends PlayerRecovery {
         if (player == null) return;
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                 .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !captionsOn)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !captionsOn || online.showing())
                 .setPreferredTextLanguages("en", "ms")
                 .setSelectUndeterminedTextLanguage(true)
                 .build());
@@ -275,6 +276,7 @@ abstract class PlayerTracks extends PlayerRecovery {
     }
 
     String captionLine() {
+        if (captionsOn && online.showing()) return "CC: " + online.label();
         String state = null;
         boolean any = false;
         for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
@@ -312,9 +314,21 @@ abstract class PlayerTracks extends PlayerRecovery {
                 if (captionsOn && manualCaption && g.isTrackSelected(i)) checked = labels.size() - 1;
             }
         }
-        if (!any) {
-            labels.add("(This channel has no captions)");
+        if (online.showing()) {
+            checked = labels.size();
+            labels.add(online.label());
             actions.add(() -> { });
+        } else if (!any) {
+            labels.add(inTheatre() ? "(This version has none of its own)" : "(This channel has no captions)");
+            actions.add(() -> { });
+        }
+        if (online.possible()) {
+            labels.add("Online subtitles…");
+            actions.add(online::showMenu);
+        }
+        if (online.showing()) {
+            labels.add("Subtitle timing…");
+            actions.add(online::showTiming);
         }
         if (Build.VERSION.SDK_INT >= 29) {
             labels.add("📱 Use phone's Live Caption (any channel)…");
@@ -334,6 +348,8 @@ abstract class PlayerTracks extends PlayerRecovery {
         captionsOn = on;
         manualCaption = on && choice != null;
         Store.setCaptionsOn(this, on);
+        if (on && choice == null) online.auto();
+        else online.hide();
         applyCaptionPreference();
         if (on && choice != null && player != null) {
             player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
