@@ -148,6 +148,26 @@ public class StremioTest {
     }
 
     @Test
+    public void commonTrackersWhenNoneAreNamed() throws Exception {
+        Stremio.Links l = Stremio.parseLinks(new JSONObject("{\"streams\":[{\"name\":\"1080p\","
+                + "\"infoHash\":\"0123456789abcdef0123456789abcdef01234567\"}]}"), item(), true);
+        assertEquals(java.util.Arrays.asList(TorrentLink.COMMON_TRACKERS),
+                TorrentLink.parse(l.playable.get(0).url).trackers);
+    }
+
+    @Test
+    public void featuredComesBeforePopular() throws Exception {
+        StringBuilder m = new StringBuilder("{\"id\":\"c\",\"name\":\"Cinemeta\",\"catalogs\":[");
+        for (String id : new String[]{"top", "year", "imdbRating"})
+            for (String type : new String[]{"movie", "series"})
+                m.append(m.toString().endsWith("[") ? "" : ",").append("{\"type\":\"" + type + "\",\"id\":\"" + id + "\",\"name\":\"n\"}");
+        StringBuilder order = new StringBuilder();
+        for (Stremio.Catalog c : Stremio.featuredFirst(Stremio.parseManifest(new JSONObject(m + "]}"), "https://c").catalogs))
+            order.append(c.id).append('/').append(c.type).append(' ');
+        assertEquals("imdbRating/movie imdbRating/series top/movie top/series ", order.toString());
+    }
+
+    @Test
     public void addonErrorsAreShown() throws Exception {
         Stremio.Links l = Stremio.parseLinks(new JSONObject("{\"streams\":[{\"name\":\"[X] AIOStreams\","
                 + "\"description\":\"Invalid API key\",\"externalUrl\":\"https://x/\"}]}"), item(), true);

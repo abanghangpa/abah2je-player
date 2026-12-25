@@ -163,8 +163,7 @@ final class Stremio {
         }
         if (browse && search) return a;
         try {
-            for (Catalog c : parseManifest(get(CINEMETA + "/manifest.json"), CINEMETA).catalogs) {
-                if (!"top".equals(c.id) && !"imdbRating".equals(c.id)) continue;
+            for (Catalog c : featuredFirst(parseManifest(get(CINEMETA + "/manifest.json"), CINEMETA).catalogs)) {
                 if (browse) c.browse = false; // only borrowed for searching
                 if (search) c.search = false;
                 if (c.browse || c.search) a.catalogs.add(c);
@@ -173,6 +172,14 @@ final class Stremio {
             if (a.catalogs.isEmpty()) throw e;
         }
         return a;
+    }
+
+    /** The two of Cinemeta's catalogs that are shown: Featured (movies, shows), then Popular. */
+    static List<Catalog> featuredFirst(List<Catalog> cinemeta) {
+        List<Catalog> out = new ArrayList<>();
+        for (Catalog c : cinemeta) if ("imdbRating".equals(c.id)) out.add(c);
+        for (Catalog c : cinemeta) if ("top".equals(c.id)) out.add(c);
+        return out;
     }
 
     /** One page of a catalog. {@code genre} and {@code search} may be null. */
@@ -363,6 +370,7 @@ final class Stremio {
             t.size = Math.max(0, hints.optLong("videoSize"));
         }
         for (String source : strings(s.optJSONArray("sources"))) t.addTracker(source);
+        if (t.trackers.isEmpty()) for (String common : TorrentLink.COMMON_TRACKERS) t.addTracker(common);
         return t;
     }
 

@@ -27,7 +27,7 @@
  *        /playlist would) without building the playlist. Always HTTP 200 with JSON:
  *        {"ok":true,"name":…} or {"ok":false,"reason":"invalid"|"in_use"|"missing"|"server"}
  *   GET /theatre?code=CODE&device=DEV    -> Home Theatre's preloaded add-on for a signed-in code:
- *        {"manifest":"https://…/manifest.json"} (THEATRE_MANIFEST secret, or the user's own "theatre"
+ *        {"manifest":"https://…/manifest.json"} (THEATRE_MANIFEST secret, else Torrentio, or the user's own "theatre"
  *        in users.json; "theatre": false = none), or {"manifest":""}
  *   GET /reset?code=CODE&admin=ADMIN_KEY -> clears a code's device binding
  *   GET /codes                           -> admin page (asks for ADMIN_PANEL_KEY): every code in
@@ -147,14 +147,20 @@ async function signin(url, env) {
 }
 
 /**
- * Home Theatre's preloaded add-on. The manifest link is a login (it opens the debrid/Usenet account
+ * Home Theatre's add-on when no THEATRE_MANIFEST secret is set: Torrentio, which is public and needs no
+ * account. Most shared first, no 4K, remuxes or cam copies, and up to 5 GB, so TV boxes can hold it.
+ */
+const DEFAULT_THEATRE = "https://torrentio.strem.fun/sort=seeders%7Cqualityfilter=4k,brremux,hdrall,dolbyvision,threed,scr,cam,unknown%7Csizefilter=5GB/manifest.json";
+
+/**
+ * Home Theatre's preloaded add-on. A THEATRE_MANIFEST or per-user link can be a login (it opens the debrid/Usenet account
  * set up in it), so it's a secret here, given only to signed-in codes and never logged.
  */
 async function theatre(url, env) {
   const auth = await authorize(url, env);
   if (auth.error) return auth.error;
   const own = auth.user.theatre;
-  const manifest = own === false ? "" : String(own || env.THEATRE_MANIFEST || "").trim();
+  const manifest = own === false ? "" : String(own || env.THEATRE_MANIFEST || DEFAULT_THEATRE).trim();
   return new Response(JSON.stringify({ manifest }), {
     headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
   });
