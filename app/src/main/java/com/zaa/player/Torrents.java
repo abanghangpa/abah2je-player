@@ -128,16 +128,27 @@ final class Torrents {
     private static void showStorage(final Activity a) {
         new Thread(() -> {
             final String now = TorrentStorage.describe(a.getApplicationContext());
+            final boolean canMove = TorrentStorage.canMove(a.getApplicationContext());
             a.runOnUiThread(() -> {
                 if (a.isFinishing()) return;
-                new TvDialog(a)
+                android.app.AlertDialog.Builder box = new TvDialog(a)
                         .setTitle("Storage")
                         .setMessage(now + "\n\nA film is kept on the one with the most room while you watch, then deleted."
-                                + "\n\nA USB drive or SD card must be plugged into this device. If it's plugged in but not listed, "
-                                + "Android keeps it from apps: look for it in the device's Settings → Storage.")
-                        .setPositiveButton("OK", null)
-                        .show();
+                                + (canMove ? "\n\nTo move the app: Move app → Storage used → Change. The names differ a little "
+                                + "between devices." : ""))
+                        .setPositiveButton("OK", null);
+                if (canMove) box.setNeutralButton("Move app", (d, w) -> openAppSettings(a));
+                box.show();
             });
         }, "torrent-storage").start();
+    }
+
+    private static void openAppSettings(Activity a) {
+        try {
+            a.startActivity(new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package", a.getPackageName(), null)));
+        } catch (RuntimeException e) { // some boxes have no such screen
+            android.widget.Toast.makeText(a, "Open the device's Settings → Apps → abah2jer", android.widget.Toast.LENGTH_LONG).show();
+        }
     }
 }
