@@ -59,7 +59,7 @@ final class TorrentRoll {
     private final File endsDir;
     private final BitSet ends = new BitSet();
     private final java.util.LinkedHashSet<String> met = new java.util.LinkedHashSet<>();
-    private int at = -1, waitingFor = -1;
+    private int at = -1, askedAt = -1, waitingFor = -1;
     private long waitingSince;
     private int count;
     boolean paused;
@@ -99,8 +99,14 @@ final class TorrentRoll {
     /** The player is at {@code piece}. Returns the file to read it from, or null while it isn't here. */
     File file(int piece) {
         if (piece != at) {
+            boolean jumped = piece < at || piece > at + near();
             at = piece;
-            hurry();
+            if (wanted(at)) {
+                // what was in a hurry before the jump would still go first
+                if (jumped) p.handle.clearPieceDeadlines();
+                if (jumped || at < askedAt || at >= askedAt + Math.max(1, near() / 2)) ask();
+                hurry();
+            }
         }
         File dir = dirOf(piece);
         if (dir == null && wanted(piece) && p.handle.havePiece(piece)) {
@@ -129,10 +135,15 @@ final class TorrentRoll {
         return piece >= cur.from && piece < cur.to || isEnd(piece) && !ends.get(piece);
     }
 
+    /** How many pieces after the player's are in a hurry. */
+    private int near() {
+        return (int) Math.max(1, NEAR_BYTES / p.pieceLength);
+    }
+
     /** The next few seconds first. */
     private void hurry() {
         if (!wanted(at)) return;
-        int to = (int) Math.min(p.lastPiece, at + Math.max(1, NEAR_BYTES / p.pieceLength));
+        int to = Math.min(p.lastPiece, at + near());
         for (int i = at; i <= to && wanted(i); i++) {
             if (!cur.have.get(i)) p.handle.setPieceDeadline(i, (i - at) * 250);
         }
@@ -262,13 +273,14 @@ final class TorrentRoll {
     }
 
     private void ask() {
+        askedAt = at;
         p.handle.prioritizePieces(priorities());
     }
 
     private Priority[] priorities() {
         Priority[] out = new Priority[p.pieces];
         java.util.Arrays.fill(out, Priority.IGNORE);
-        int near = Math.max(at, cur.from);
+        int near = Math.max(at < cur.to ? at : cur.from, cur.from);
         // all of it, the nearest first: the others hang up on a downloader that has what it wants
         for (int i = cur.from; i < cur.to; i++) {
             long far = (long) (i - near) * p.pieceLength;
@@ -279,7 +291,7 @@ final class TorrentRoll {
             if (!isEnd(i) || ends.get(i)) continue;
             // the film's very start and end are needed before it can play
             boolean first = i == p.firstPiece || (long) (p.lastPiece - i) * p.pieceLength < START_BYTES;
-            if (first) out[i] = Priority.TOP_PRIORITY;
+            if (first || i >= at && (long) (i - at) * p.pieceLength < START_BYTES) out[i] = Priority.TOP_PRIORITY;
             else if (out[i] == Priority.IGNORE) out[i] = Priority.LOW;
         }
         return out;
