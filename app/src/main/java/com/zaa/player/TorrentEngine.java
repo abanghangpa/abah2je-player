@@ -220,8 +220,9 @@ final class TorrentEngine {
         }
         try {
             focus(p, piece);
-            while (true) {
+            for (int i = 0; ; i++) {
                 check(p);
+                sayWaiting(p, piece, i);
                 widen(p);
                 if (p.handle.havePiece(piece)) return end - abs;
                 TorrentStatus s = p.handle.status();
@@ -234,9 +235,18 @@ final class TorrentEngine {
         }
     }
 
+    /** For the log: every 10 s or so, what the player is held up by. */
+    private static void sayWaiting(Play p, int piece, int turn) {
+        if (turn == 0 || turn % 120 != 0) return;
+        AppLog.i("torrent", "waiting for piece " + (piece - p.firstPiece + 1) + " of " + (p.lastPiece - p.firstPiece + 1)
+                + (p.roll != null ? " (in sections)" : "") + ": " + p.peers + " devices, " + (p.rate >> 10) + " KB/s, "
+                + (p.bytes >> 20) + " MB so far");
+    }
+
     private static void awaitSection(Play p, int piece) throws IOException {
         for (int i = 0; ; i++) {
             check(p);
+            sayWaiting(p, piece, i);
             try {
                 synchronized (p) {
                     if (p.closed) continue;

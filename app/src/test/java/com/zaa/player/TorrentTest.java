@@ -368,6 +368,21 @@ public class TorrentTest {
         assertEquals("nothing is left on disk", 0, root.list().length);
     }
 
+    /** What a player does first: a little of the start, then the index at the end, which mustn't wait for the rest. */
+    @Test(timeout = 60_000)
+    public void indexComesFirstInSections() throws Exception {
+        assumeTrue(engine);
+        byte[] film = random(260_000_007, 9);
+        String url = share(film);
+        for (org.libtorrent4j.TorrentHandle h : new SessionHandle(sharer.swig()).torrents()) h.setUploadLimit(1 << 20);
+        TorrentEngine.Play p = TorrentEngine.open(tmp.newFolder("cache"), owner, url, withRoom(TorrentEngine.SPARE_BYTES + 160_000_000));
+        assertTrue(p.roll != null);
+        same(film, p, 0, 70_000);
+        same(film, p, film.length - 2_500_000, 2_500_000);
+        long got = p.handle.status().totalPayloadDownload();
+        assertTrue("fetched " + got, got < 11_000_000);
+    }
+
     private static void same(byte[] film, TorrentEngine.Play p, int at, int n) throws IOException {
         assertArrayEquals(Arrays.copyOfRange(film, at, at + n), read(p, at, n));
     }
