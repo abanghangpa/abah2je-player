@@ -113,14 +113,7 @@ abstract class PlayerEngine extends PlayerControls {
             @Override
             protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(
                     android.content.Context context, boolean enableFloatOutput, boolean enableAudioTrackPlaybackParams) {
-                androidx.media3.exoplayer.audio.DefaultAudioSink.Builder b =
-                        new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
-                                .setEnableFloatOutput(enableFloatOutput)
-                                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams);
-                if (!passthrough) {
-                    b.setAudioCapabilities(androidx.media3.exoplayer.audio.AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES);
-                }
-                return b.build();
+                return sink(context, passthrough, enableFloatOutput, enableAudioTrackPlaybackParams);
             }
         }
                 .setEnableDecoderFallback(true)
@@ -179,6 +172,18 @@ abstract class PlayerEngine extends PlayerControls {
             player.release();
             player = null;
         }
+    }
+
+    /** Where sound goes: as plain sound, unless Dolby/DTS is to be passed on to the TV or soundbar untouched. */
+    static androidx.media3.exoplayer.audio.AudioSink sink(android.content.Context c, boolean passthrough,
+                                                          boolean floatOutput, boolean playbackParams) {
+        // given a context, it asks the TV what it takes, and ignores any capabilities set here
+        return (passthrough ? new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(c)
+                : new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder()
+                .setAudioCapabilities(androidx.media3.exoplayer.audio.AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES))
+                .setEnableFloatOutput(floatOutput)
+                .setEnableAudioTrackPlaybackParams(playbackParams)
+                .build();
     }
 
     /** Prefer software (CPU) decoders: slower but they play streams some hardware decoders reject. */
