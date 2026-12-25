@@ -54,14 +54,17 @@ public final class AppLog {
 
     public static void i(String tag, String msg) {
         write(INFO, tag, msg);
+        CrashReports.log(INFO, tag, msg);
     }
 
     public static void w(String tag, String msg) {
         write(WARN, tag, msg);
+        CrashReports.log(WARN, tag, msg);
     }
 
     public static void e(String tag, String msg) {
         write(ERROR, tag, msg);
+        CrashReports.log(ERROR, tag, msg);
     }
 
     /** Shortens a link so no login, password or token is ever logged. */

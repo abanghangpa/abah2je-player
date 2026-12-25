@@ -59,6 +59,8 @@ jobs:
       - name: Build release APK
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          # crash reports: leave the secret unset and the app builds with reporting off
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
         run: gradle :app:assembleRelease --stacktrace
 
       - name: Remove signing key

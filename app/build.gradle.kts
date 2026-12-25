@@ -14,6 +14,13 @@ android {
         // minutes since 2024-01-01: always goes up, even if the CI run counter were ever reset
         versionCode = ((System.currentTimeMillis() / 60_000L) - 28_401_120L).toInt()
         versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        // crash reports (Sentry): the DSN comes from the SENTRY_DSN secret; empty = reporting off
+        val sentryDsn = (System.getenv("SENTRY_DSN") ?: "").trim().replace("\\", "").replace("\"", "")
+        buildConfigField("String", "SENTRY_DSN", "\"$sentryDsn\"")
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     signingConfigs {
@@ -96,6 +103,8 @@ dependencies {
     implementation(project(":sharedutils"))
     implementation(project(":sabr-media3"))
     implementation("io.reactivex.rxjava3:rxjava:3.1.12")
+    // Anonymous crash reports (core only: no NDK, replay or tracing modules, so it adds well under 1 MB)
+    implementation("io.sentry:sentry-android-core:8.63.0")
     // Casting to Chromecast / Google TV (Android 6+ with Google Play services); DLNA TVs need nothing extra
     implementation("com.google.android.gms:play-services-cast-framework:22.1.0")
     // Torrents in Home Theatre (Android 7+, ARM). 2.1.0-39 and later need Android 9, which many TV boxes lack.
