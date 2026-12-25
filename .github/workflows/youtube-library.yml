@@ -29,6 +29,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: main
+          # the YouTube engine (MediaServiceCore, SharedModules)
+          submodules: true
 
       - name: Look for a newer NewPipe Extractor
         id: v
@@ -52,12 +54,12 @@ jobs:
         if: steps.v.outputs.update == 'true'
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - uses: gradle/actions/setup-gradle@v5
         if: steps.v.outputs.update == 'true'
         with:
-          gradle-version: "8.11.1"
+          gradle-version: "9.6.1"
 
       - name: Try the new version (tests, lint, build)
         id: try
@@ -69,7 +71,7 @@ jobs:
         run: |
           set -euo pipefail
           sed -i "s/NewPipeExtractor:${CURRENT}/NewPipeExtractor:${LATEST}/" app/build.gradle.kts
-          gradle testReleaseUnitTest lintRelease assembleDebug --stacktrace
+          gradle :app:testDebugUnitTest :app:lintRelease :app:assembleDebug --stacktrace
 
       - name: Update main and start a release
         if: steps.v.outputs.update == 'true' && steps.try.outcome == 'success'
