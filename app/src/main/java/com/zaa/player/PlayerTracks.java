@@ -258,7 +258,7 @@ abstract class PlayerTracks extends PlayerRecovery {
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                 .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !captionsOn)
-                .setPreferredTextLanguages("ms", "en")
+                .setPreferredTextLanguages("en", "ms")
                 .setSelectUndeterminedTextLanguage(true)
                 .build());
     }
