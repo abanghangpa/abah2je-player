@@ -163,11 +163,11 @@ public class TorrentTest {
         return out;
     }
 
-    @Test(timeout = 90_000)
+    @Test(timeout = 120_000)
     public void playsSeeksAndCleansUp() throws Exception {
         assumeTrue(engine);
         TorrentEngine.aheadBytes = 16 << 20;
-        byte[] film = random(80_000_007, 3);
+        byte[] film = random(120_000_007, 3);
         String url = share(film);
         File root = tmp.newFolder("cache");
         TorrentEngine.Play p = TorrentEngine.open(root, owner, url, () -> refusal);

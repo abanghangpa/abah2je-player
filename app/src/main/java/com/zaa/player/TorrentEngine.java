@@ -389,6 +389,8 @@ final class TorrentEngine {
                 .connectionsLimit(120)
                 .setString(settings_pack.string_types.listen_interfaces.swigValue(), "0.0.0.0:0,[::]:0")
                 .setInteger(settings_pack.int_types.min_reconnect_time.swigValue(), 10)
+                // requests in flight still arrive after slowing down: keep one second's worth, not three
+                .setInteger(settings_pack.int_types.request_queue_time.swigValue(), 1)
                 // nothing on the home network is changed or told about it
                 .setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), false)
                 .setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), false)
