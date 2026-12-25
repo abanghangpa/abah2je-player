@@ -73,7 +73,7 @@ final class TorrentEngine {
         /** Set once {@link #ready}. */
         File file;
         long size, offset;
-        private int pieceLength, firstPiece, lastPiece, pieces;
+        int pieceLength, firstPiece, lastPiece, pieces;
         /** Where the player is, how far to hurry, and the first piece from there that's missing. */
         private int focus = -1, aheadTo = -1, missing = -1;
         private boolean slowed;
@@ -139,7 +139,7 @@ final class TorrentEngine {
                 }
             }
             if (System.currentTimeMillis() - since > FIND_MS) throw new Failed("Nobody is sharing this torrent right now.");
-            sleep(150);
+            sleep(50);
         }
     }
 
@@ -256,6 +256,9 @@ final class TorrentEngine {
     private static void prepare(Play p, TorrentHandle h) throws IOException {
         synchronized (p) {
             if (p.ready) return;
+            // until the film is picked any piece may be fetched, so go slowly (focus() ends it)
+            p.slowed = true;
+            h.setDownloadLimit(TRICKLE);
             TorrentInfo info = h.torrentFile();
             FileStorage files = info.files();
             List<String> names = new ArrayList<>();

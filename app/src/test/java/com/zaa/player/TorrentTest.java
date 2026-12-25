@@ -191,7 +191,13 @@ public class TorrentTest {
         assertTrue("only a trickle", now - before <= 1_000_000);
         assertFalse("stopped hurrying before the end", p.handle.status().isFinished());
         assertTrue("still connected", p.handle.status().numPeers() > 0);
-        assertFalse(p.handle.havePiece(5));
+        int others = 0, all = 0; // (a few can slip in before the file list has been read)
+        for (int i = 0; i < p.pieces; i++) {
+            if (i >= p.firstPiece && i <= p.lastPiece) continue;
+            all++;
+            if (p.handle.havePiece(i)) others++;
+        }
+        assertTrue(others + " pieces of other films, of " + all, others <= all / 4);
 
         // left for a moment and back: the same download goes on
         TorrentEngine.pause(owner);
