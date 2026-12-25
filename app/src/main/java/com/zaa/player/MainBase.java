@@ -83,6 +83,8 @@ abstract class MainBase extends Activity {
     final ExecutorService normalLane = Executors.newFixedThreadPool(4);
 
     // ----- background sweep: checks every channel once, keeps "online" results -----
+    /** The channel list is on screen. When it isn't (a film or channel is playing), channel checks wait. */
+    volatile boolean inFront;
     static final int SWEEP_WORKERS = 6;   // 6 workers -> at most 10 checks/second
     final ExecutorService sweepExec = Executors.newFixedThreadPool(SWEEP_WORKERS + 1);
     final java.util.concurrent.atomic.AtomicBoolean sweeping = new java.util.concurrent.atomic.AtomicBoolean();

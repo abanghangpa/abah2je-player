@@ -49,7 +49,7 @@ abstract class MainOffline extends MainGroups {
     // =====================================================================================
 
     void checkOffline(boolean force) {
-        if (lib.offlineList.isEmpty() || loadingCount > 0) return;
+        if (!inFront || lib.offlineList.isEmpty() || loadingCount > 0) return;
         final boolean first = !offlineCheckedThisLaunch;
         offlineCheckedThisLaunch = true;
         long now = System.currentTimeMillis();
@@ -91,11 +91,14 @@ abstract class MainOffline extends MainGroups {
                 }
                 final StatusStore st = StatusStore.get(app);
                 final java.util.concurrent.atomic.AtomicInteger backOnline = new java.util.concurrent.atomic.AtomicInteger();
+                final java.util.concurrent.atomic.AtomicInteger checked = new java.util.concurrent.atomic.AtomicInteger();
                 final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(work.size());
                 for (final Channel c : work) {
                     final Source s = sourcesById.get(srcIds.get(c));
                     lane.execute(() -> {
                         try {
+                            if (!inFront) return; // something is playing: this one stays due for a later round
+                            checked.incrementAndGet();
                             int r = StreamProbe.check(c.url, StreamHeaders.forChannel(c, s != null ? s.userAgent : null));
                             if (r == StreamProbe.PROTECTED && (!drmCheck || hasLicence(c, s))) r = StreamProbe.ONLINE;
                             st.setResult(c, r); // offline again just records when we checked
@@ -109,7 +112,7 @@ abstract class MainOffline extends MainGroups {
                 st.save(); // one save per round
                 final int n = backOnline.get();
                 AppLog.i("recheck", (lane == eventLane ? "live events" : "channels") + ": checked "
-                        + work.size() + ", back online " + n);
+                        + checked.get() + " of " + work.size() + ", back online " + n);
                 runOnUiThread(() -> {
                     if (isFinishing()) return;
                     rebuildGroups();
@@ -130,7 +133,8 @@ abstract class MainOffline extends MainGroups {
     // =====================================================================================
 
     void startSweep() {
-        if (!Store.sweepEnabled(this) || lib.all.isEmpty() || isFinishing()) return;
+        // the list can also be rebuilt while the player is open: onResume starts the checks once we're back
+        if (!inFront || !Store.sweepEnabled(this) || lib.all.isEmpty() || isFinishing()) return;
         if (!sweeping.compareAndSet(false, true)) return;
         final int gen = sweepGen.incrementAndGet(); // older workers notice and stop
         final Set<String> favSnapshot = new HashSet<>(favs);

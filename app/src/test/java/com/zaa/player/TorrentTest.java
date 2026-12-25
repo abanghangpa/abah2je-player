@@ -200,8 +200,7 @@ public class TorrentTest {
         }
         assertTrue(others + " pieces of other films, of " + all, others <= all / 4);
 
-        // left for a moment and back: the same download goes on
-        TorrentEngine.pause(owner);
+        // asked for again: the same download goes on
         assertTrue(p == TorrentEngine.open(root, owner, url, () -> refusal));
         for (int at = 0; at < film.length; at += 10_000_000) {
             int n = Math.min(10_000_000, film.length - at);
@@ -234,6 +233,27 @@ public class TorrentTest {
         assertArrayEquals(film, read(second, 0, film.length));
         TorrentEngine.release(new Object()); // an old player screen closing late
         assertFalse(second.closed);
+    }
+
+    /** The Home button: what was fetched goes at once, with the app still running, and coming back plays again. */
+    @Test(timeout = 60_000)
+    public void leavingDeletesAtOnce() throws Exception {
+        assumeTrue(engine);
+        byte[] film = random(30_000_000, 5);
+        String url = share(film);
+        File root = tmp.newFolder("cache");
+        TorrentEngine.Play p = TorrentEngine.open(root, owner, url, () -> null);
+        assertArrayEquals(Arrays.copyOf(film, 20_000_000), read(p, 0, 20_000_000));
+        assertTrue(taken(root) >= 20_000_000);
+        TorrentEngine.release(owner);
+        long left = System.currentTimeMillis();
+        while (root.list().length > 0 && System.currentTimeMillis() - left < 10_000) Thread.sleep(50);
+        long took = System.currentTimeMillis() - left;
+        assertTrue("took " + took + " ms", took < 4_000);
+        TorrentEngine.Play again = TorrentEngine.open(root, owner, url, () -> null);
+        assertTrue(again != p);
+        assertArrayEquals(film, read(again, 0, film.length));
+        TorrentEngine.release(owner);
     }
 
     @Test(timeout = 60_000)
@@ -314,12 +334,11 @@ public class TorrentTest {
     }
 
     /** What's really taken: the files have gaps. */
-    private static long taken(File f) throws IOException {
-        long n = 0;
-        File[] in = f.listFiles();
-        if (in != null) for (File x : in) n += taken(x);
-        else if (f.exists()) n = 512L * ((Number) Files.getAttribute(f.toPath(), "unix:blocks")).longValue();
-        return n;
+    private static long taken(File f) throws Exception {
+        Process du = new ProcessBuilder("du", "-sk", f.getPath()).start();
+        try (java.util.Scanner in = new java.util.Scanner(du.getInputStream())) {
+            return in.nextLong() * 1024; // what it really takes: the files have gaps
+        }
     }
 
     /** 260 MB with room for 200: in sections of about 50 MB, never more than two and a bit on disk. */
@@ -355,14 +374,13 @@ public class TorrentTest {
             same(film, p, 6_000_000, 1_000_000); // just before where that jump went
             same(film, p, 0, 100_000); // the start and the end are still here
             same(film, p, film.length - 70_000, 70_000);
-            TorrentEngine.pause(owner);
             assertTrue(p == TorrentEngine.open(root, owner, url, p.rule));
             for (int at = 210_000_000; at < film.length; at += 5_000_000) same(film, p, at, Math.min(5_000_000, film.length - at));
         } finally {
             over[0] = true;
             watch.join();
         }
-        assertTrue("took " + most[0], most[0] < 175_000_000);
+        assertTrue("took " + most[0], most[0] > 40_000_000 && most[0] < 175_000_000);
         TorrentEngine.release(owner);
         for (int i = 0; i < 100 && root.list().length > 0; i++) Thread.sleep(100);
         assertEquals("nothing is left on disk", 0, root.list().length);

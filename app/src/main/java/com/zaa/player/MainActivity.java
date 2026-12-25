@@ -197,6 +197,7 @@ public class MainActivity extends MainSettings {
     @Override
     protected void onResume() {
         super.onResume();
+        inFront = true;
         if (unlocked && pausedAt > 0 && System.currentTimeMillis() - pausedAt > RELOCK_AFTER_MS) {
             unlocked = false; // away for a while: lock again
             if (!channelsBySource.isEmpty()) rebuildGroups();
@@ -234,6 +235,7 @@ public class MainActivity extends MainSettings {
     @Override
     protected void onPause() {
         super.onPause();
+        inFront = false;
         handler.removeCallbacks(periodicCheck);
         stopSweep(); // never competes with the player for bandwidth
         pausedAt = System.currentTimeMillis();
