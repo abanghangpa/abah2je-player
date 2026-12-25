@@ -150,7 +150,7 @@ abstract class MainSettings extends MainSetupShare {
         scroll.setFillViewport(true);
         root.addView(scroll, new android.widget.FrameLayout.LayoutParams(-1, -1));
 
-        android.widget.FrameLayout centre = new android.widget.FrameLayout(this);
+        android.widget.FrameLayout centre = new NarrowFrame(this, dp(460));
         scroll.addView(centre, new android.widget.FrameLayout.LayoutParams(-1, -1));
 
         final android.widget.LinearLayout col = new android.widget.LinearLayout(this);
@@ -158,13 +158,6 @@ abstract class MainSettings extends MainSetupShare {
         col.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
         col.setPadding(dp(24), dp(32), dp(24), dp(32));
         centre.addView(col, new android.widget.FrameLayout.LayoutParams(-1, -2, android.view.Gravity.CENTER));
-        final int maxW = dp(460);
-        col.post(() -> {
-            if (col.getWidth() > maxW) {
-                col.getLayoutParams().width = maxW;
-                col.requestLayout();
-            }
-        });
 
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.ic_launcher);
@@ -252,18 +245,11 @@ abstract class MainSettings extends MainSetupShare {
         settingsBody = new android.widget.LinearLayout(this);
         settingsBody.setOrientation(android.widget.LinearLayout.VERTICAL);
         settingsBody.setPadding(dp(16), dp(12), dp(16), dp(24));
-        int maxW = dp(720);
-        android.widget.FrameLayout centre = new android.widget.FrameLayout(this);
+        android.widget.FrameLayout centre = new NarrowFrame(this, dp(720));
         android.widget.FrameLayout.LayoutParams clp = new android.widget.FrameLayout.LayoutParams(-1, -2,
                 android.view.Gravity.CENTER_HORIZONTAL);
         centre.addView(settingsBody, clp);
         scroll.addView(centre);
-        settingsBody.post(() -> {
-            if (settingsBody.getWidth() > maxW) {
-                settingsBody.getLayoutParams().width = maxW;
-                settingsBody.requestLayout();
-            }
-        });
         settingsDialog.setContentView(scroll);
         // values change in the small menus opened from here: refresh when we're back on top
         scroll.getViewTreeObserver().addOnWindowFocusChangeListener(has -> {

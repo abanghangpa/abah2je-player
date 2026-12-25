@@ -156,7 +156,7 @@ abstract class MainParental extends MainRowActions {
         v.setText(c);
         v.setTextSize(34);
         v.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
-        v.setTextIsSelectable(true);
+        v.setTextIsSelectable(!Tv.is(this)); // (on a TV it would keep the remote from the button)
         v.setGravity(android.view.Gravity.CENTER);
         int pad = (int) (16 * getResources().getDisplayMetrics().density);
         v.setPadding(pad, pad, pad, pad);
