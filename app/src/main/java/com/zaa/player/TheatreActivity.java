@@ -315,13 +315,14 @@ public class TheatreActivity extends Activity {
                 buildChips();
             });
         }
-        for (final Stremio.Catalog c : addon.catalogs) {
-            if (!c.browse) continue;
-            addChip(c.name + " · " + typeName(c.type), c == catalog, v -> showCatalog(c, null));
-            if (c == catalog && !c.genres.isEmpty()) {
-                addChip((genre != null ? genre : c.genreRequired ? c.genres.get(0) : "All genres") + " ▾", false,
-                        v -> pickGenre(c));
-            }
+        for (final Stremio.Catalog each : addon.catalogs) {
+            if (!each.browse) continue;
+            addChip(each.name + " · " + typeName(each.type), each == catalog, v -> showCatalog(each, null));
+        }
+        final Stremio.Catalog c = catalog;
+        if (c != null && !c.genres.isEmpty()) { // last, so the catalogs stay side by side
+            addChip((genre != null ? genre : c.genreRequired ? c.genres.get(0) : "All genres") + " ▾", false,
+                    v -> pickGenre(c));
         }
     }
 

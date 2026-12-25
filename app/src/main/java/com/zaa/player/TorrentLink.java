@@ -16,6 +16,13 @@ final class TorrentLink {
     private static final Pattern EPISODE = Pattern.compile("(?i)s(\\d{1,2})[ ._-]*e(\\d{1,3})(?!\\d)");
     private static final Pattern VIDEO = Pattern.compile("(?i).+\\.(mkv|mp4|m4v|avi|mov|ts|m2ts|webm|mpg|mpeg|wmv|flv|ogv)");
     private static final int MAX_TRACKERS = 30;
+    /** Asked when an add-on names no trackers, as finding who has it is slow without any. */
+    static final String[] COMMON_TRACKERS = {
+            "udp://tracker.opentrackr.org:1337/announce",
+            "udp://open.stealth.si:80/announce",
+            "udp://tracker.torrent.eu.org:451/announce",
+            "udp://exodus.desync.com:6969/announce",
+    };
 
     String hash = "";
     /** The file's place in the torrent, or -1 when the add-on didn't say. */
