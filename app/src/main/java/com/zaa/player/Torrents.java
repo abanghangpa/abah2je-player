@@ -6,7 +6,6 @@ import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.os.Build;
 
-import java.io.File;
 import java.util.Arrays;
 
 /** Home Theatre's torrent switch: off until the viewer turns it on, and Wi-Fi only unless they say so. */
@@ -41,10 +40,6 @@ final class Torrents {
         prefs(c).edit().putBoolean("torrentsMobile", on).apply();
     }
 
-    static File dir(Context c) {
-        return new File(c.getCacheDir(), "torrents");
-    }
-
     /** Why a torrent mustn't run right now, or null. */
     @SuppressWarnings("deprecation")
     static String refusal(Context c) {
@@ -61,7 +56,7 @@ final class Torrents {
         f.maxHeight = Math.min(1080, cap); // 4K needs more than most connections give; it's still in the list
         f.hevc = decodes("video/hevc");
         f.av1 = decodes("video/av01");
-        f.freeBytes = c.getCacheDir().getUsableSpace();
+        for (TorrentStorage.Place p : TorrentStorage.places(c)) f.freeBytes = f.freeBytes == Long.MAX_VALUE ? p.free : Math.max(f.freeBytes, p.free);
         return f;
     }
 
@@ -121,11 +116,28 @@ final class Torrents {
         new TvDialog(a)
                 .setTitle("Torrents")
                 .setItems(Arrays.asList("Turn off torrents", mobile ? "Use Wi-Fi only (now: mobile data too)"
-                        : "Allow mobile data (now: Wi-Fi only)").toArray(new String[0]), (d, which) -> {
+                        : "Allow mobile data (now: Wi-Fi only)", "Storage…").toArray(new String[0]), (d, which) -> {
                     if (which == 0) setOn(a, false);
-                    else setOnMobileData(a, !mobile);
+                    else if (which == 1) setOnMobileData(a, !mobile);
+                    else showStorage(a);
                 })
                 .setNegativeButton("Close", null)
                 .show();
+    }
+
+    private static void showStorage(final Activity a) {
+        new Thread(() -> {
+            final String now = TorrentStorage.describe(a.getApplicationContext());
+            a.runOnUiThread(() -> {
+                if (a.isFinishing()) return;
+                new TvDialog(a)
+                        .setTitle("Storage")
+                        .setMessage(now + "\n\nA film is kept on the one with the most room while you watch, then deleted."
+                                + "\n\nA USB drive or SD card must be plugged into this device. If it's plugged in but not listed, "
+                                + "Android keeps it from apps: look for it in the device's Settings → Storage.")
+                        .setPositiveButton("OK", null)
+                        .show();
+            });
+        }, "torrent-storage").start();
     }
 }

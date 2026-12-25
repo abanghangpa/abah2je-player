@@ -406,6 +406,21 @@ abstract class PlayerEngine extends PlayerControls {
             TheatreLinks links = theatreLinks;
             return links == null || links.patient(TheatreStore.autoSwitch(getApplicationContext()), hasBeenReady);
         }
+
+        @Override
+        public java.io.File root() {
+            return TorrentStorage.best(getApplicationContext());
+        }
+
+        @Override
+        public long free(java.io.File dir) {
+            return TorrentStorage.free(getApplicationContext(), dir);
+        }
+
+        @Override
+        public void makeRoom(java.io.File dir, long bytes) {
+            TorrentStorage.makeRoom(getApplicationContext(), dir, bytes);
+        }
     };
 
     void startChannel(boolean asHls) {
@@ -507,7 +522,7 @@ abstract class PlayerEngine extends PlayerControls {
         firstSniffBytes = null;
         final int attempt = ++sniffAttempt;
         DataSource.Factory dataSource = torrent
-                ? TorrentSource.factory(Torrents.dir(this), this, torrentRule, this.meter)
+                ? TorrentSource.factory(this, torrentRule, this.meter)
                 : StreamKeys.wrap(
                 HlsHeaderFix.wrap(new DefaultDataSource.Factory(this, http), (uri, kind, type, bytes) -> {
                     if (attempt != sniffAttempt || firstSniff != StreamSniff.NOT_SEEN) return;

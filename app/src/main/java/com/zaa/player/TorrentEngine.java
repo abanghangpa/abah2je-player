@@ -45,7 +45,9 @@ final class TorrentEngine {
      * others, and finding them again takes a minute.
      */
     private static final int TRICKLE = 48 * 1024;
-    private static final long SPARE_BYTES = 300L << 20;
+    /** Half seconds to wait for room: the film before this one is deleted a moment after it's closed. */
+    private static final int ROOM_TRIES = 8;
+    static final long SPARE_BYTES = 300L << 20;
     private static final long FIND_MS = 60_000, ASK_AGAIN_MS = 45_000;
     static int idleStopS = 20; // (tests make it shorter)
 
@@ -65,13 +67,31 @@ final class TorrentEngine {
         default boolean patient() {
             return true;
         }
+
+        /** Where to keep the film. */
+        default File root() {
+            return null;
+        }
+
+        /** Room for it in {@code dir}. */
+        default long free(File dir) {
+            return dir.getUsableSpace();
+        }
+
+        /** Called when it fits: a chance to clear what's in the way. */
+        default void makeRoom(File dir, long bytes) {
+        }
     }
 
     /** The file being played. */
     static final class Play {
         final String url;
         final TorrentLink link;
-        final File dir;
+        /** Where to keep films, or null to ask the rule; and this one's own folder there, once it's chosen. */
+        final File root;
+        final String name;
+        volatile File dir;
+        private int roomTries;
         final Rule rule;
         Object owner;
         volatile boolean closed;
@@ -101,10 +121,11 @@ final class TorrentEngine {
         /** How much of what's needed to start is here, or -1. */
         private volatile int percent = -1;
 
-        Play(String url, TorrentLink link, File dir, Object owner, Rule rule) {
+        Play(String url, TorrentLink link, File root, String name, Object owner, Rule rule) {
             this.url = url;
             this.link = link;
-            this.dir = dir;
+            this.root = root;
+            this.name = name;
             this.owner = owner;
             this.rule = rule;
         }
@@ -142,7 +163,7 @@ final class TorrentEngine {
                 TorrentLink link = TorrentLink.parse(url);
                 if (link == null) throw new Failed("That isn't a torrent link.");
                 if (old != null) close(old);
-                p = new Play(url, link, new File(root, System.currentTimeMillis() + "-" + ++count), owner, rule);
+                p = new Play(url, link, root, System.currentTimeMillis() + "-" + ++count, owner, rule);
                 current = p;
                 exec.execute(() -> add(p));
             }
@@ -246,11 +267,17 @@ final class TorrentEngine {
     }
 
     /** Deletes what a crash or a force stop left behind. */
-    static void cleanUp(File root) {
+    static void cleanUp(java.util.concurrent.Callable<List<File>> roots) {
         exec.execute(() -> {
-            File[] left = root.listFiles();
-            Play p = current;
-            if (left != null) for (File f : left) if (p == null || !p.dir.equals(f)) delete(f);
+            try {
+                for (File root : roots.call()) {
+                    File[] left = root.listFiles();
+                    Play p = current;
+                    if (left != null) for (File f : left) if (p == null || !f.equals(p.dir)) delete(f);
+                }
+            } catch (Exception e) {
+                AppLog.w("torrent", "couldn't clean up: " + e.getMessage());
+            }
         });
     }
 
@@ -315,7 +342,13 @@ final class TorrentEngine {
             int f = p.link.pick(names, sizes);
             if (f < 0 || sizes.get(f) <= 0) throw p.failed = new Failed("There's no video in this torrent.");
             p.size = sizes.get(f);
-            needSpace(p, p.size);
+            Failed full = noRoom(p, p.size);
+            for (int i = 0; full != null && i < ROOM_TRIES; i++) {
+                check(p);
+                sleep(500);
+                full = noRoom(p, p.size);
+            }
+            if (full != null) throw p.failed = full;
             p.offset = files.fileOffset(f);
             p.pieceLength = info.pieceLength();
             p.pieces = info.numPieces();
@@ -338,15 +371,18 @@ final class TorrentEngine {
         }
     }
 
-    private static void needSpace(Play p, long bytes) throws Failed {
-        File at = p.dir;
+    /** Null when a file of {@code bytes} fits, else what to tell the viewer. */
+    private static Failed noRoom(Play p, long bytes) {
+        File at = p.dir.getParentFile();
         while (at != null && !at.exists()) at = at.getParentFile();
-        long free = at == null ? 0 : at.getUsableSpace();
-        if (free < bytes + SPARE_BYTES) {
-            throw p.failed = new Failed(String.format(java.util.Locale.US,
-                    "This version is %.1f GB, and this device has only %.1f GB free. Pick a smaller one.",
-                    bytes / 1e9, free / 1e9));
+        long free = at == null ? 0 : p.rule.free(at);
+        if (at != null && free >= bytes + SPARE_BYTES) {
+            p.rule.makeRoom(at, bytes + SPARE_BYTES);
+            return null;
         }
+        return new Failed(String.format(java.util.Locale.US,
+                "This version is %.1f GB, and the roomiest storage on this device can take %.1f GB. Pick a smaller one.",
+                bytes / 1e9, Math.max(0, free - SPARE_BYTES) / 1e9));
     }
 
     /**
@@ -470,7 +506,14 @@ final class TorrentEngine {
         try {
             if (idleStop != null) idleStop.cancel(false);
             idleStop = null;
-            if (p.link.size > 0) needSpace(p, p.link.size);
+            File root = p.root != null ? p.root : p.rule.root();
+            p.dir = new File(root, p.name);
+            Failed full = p.link.size > 0 ? noRoom(p, p.link.size) : null;
+            if (full != null) {
+                if (p.roomTries++ >= ROOM_TRIES) throw full;
+                exec.schedule(() -> add(p), 500, TimeUnit.MILLISECONDS); // (deleting happens on this thread too)
+                return;
+            }
             if (session == null) start();
             p.dir.mkdirs();
             AddTorrentParams params = AddTorrentParams.parseMagnetUri(
@@ -543,7 +586,7 @@ final class TorrentEngine {
             } catch (RuntimeException e) {
                 AppLog.w("torrent", "couldn't remove: " + e.getMessage());
             }
-            exec.schedule(() -> delete(p.dir), 2, TimeUnit.SECONDS); // (what the engine left)
+            if (p.dir != null) exec.schedule(() -> delete(p.dir), 2, TimeUnit.SECONDS); // (what the engine left)
             stopSoon(); // the next episode starts faster with the engine still running; otherwise it goes too
         });
     }
