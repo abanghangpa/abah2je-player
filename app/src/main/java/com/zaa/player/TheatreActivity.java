@@ -120,6 +120,10 @@ public class TheatreActivity extends Activity {
     protected void onResume() {
         super.onResume();
         opening = false;
+        if (Torrents.on(this) && Torrents.refusal(this) == null) {
+            final android.content.Context app = getApplicationContext();
+            TorrentEngine.warm(() -> Torrents.on(app) ? Torrents.refusal(app) : "off");
+        }
         if (addon == null) return;
         // back from the player: the place in what was watched has changed
         if (continuing && TheatreStore.watched(this).isEmpty()) {
@@ -129,6 +133,12 @@ public class TheatreActivity extends Activity {
             if (continuing) showContinue();
             buildChips();
         }
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        TorrentEngine.cool(); // (a film that's opening keeps it)
     }
 
     @Override

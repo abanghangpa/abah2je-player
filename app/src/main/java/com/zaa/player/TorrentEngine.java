@@ -36,6 +36,9 @@ final class TorrentEngine {
     private static final int UPLOAD_LIMIT = 256 * 1024;
     /** How far ahead of the player to fetch: the first part in a hurry, the rest as it comes. */
     private static final long URGENT_BYTES = 12L << 20;
+    private static final long INDEX_BYTES = 2L << 20;
+    /** What's asked for on its own after a start or a jump. */
+    private static final long START_BYTES = 2L << 20;
     static long aheadBytes = 80L << 20; // (tests make it smaller)
     /**
      * Speed once that stretch is here. Never zero: a downloader that wants nothing is hung up on by the
@@ -44,7 +47,7 @@ final class TorrentEngine {
     private static final int TRICKLE = 48 * 1024;
     private static final long SPARE_BYTES = 300L << 20;
     private static final long FIND_MS = 45_000, STALL_MS = 60_000;
-    private static final int IDLE_STOP_S = 20;
+    static int idleStopS = 20; // (tests make it shorter)
 
     /** Why a torrent can't play, in words for the screen. (Media3 doesn't retry a FileNotFoundException.) */
     static final class Failed extends java.io.FileNotFoundException {
@@ -77,6 +80,8 @@ final class TorrentEngine {
         /** Where the player is, how far to hurry, and the first piece from there that's missing. */
         private int focus = -1, aheadTo = -1, missing = -1;
         private boolean slowed;
+        /** Until this piece is here nothing after it is asked for; -1 once the start has come. */
+        private int startTo = -1;
         /** For the screen. */
         volatile int peers, rate;
 
@@ -96,9 +101,13 @@ final class TorrentEngine {
         return t;
     });
     private static volatile Play current;
-    private static SessionManager session; // only used on exec
+    private static volatile SessionManager session; // only changed on exec
     private static ScheduledFuture<?> idleStop; // only used on exec
     private static int count;
+    /** While Home Theatre is open the engine stays connected, up to this time, so films start sooner. */
+    private static volatile long warmUntil;
+    private static volatile Rule warmRule;
+    private static final long WARM_MS = 10 * 60_000;
 
     private TorrentEngine() {}
 
@@ -156,6 +165,7 @@ final class TorrentEngine {
             focus(p, piece);
             while (true) {
                 check(p);
+                widen(p);
                 if (p.handle.havePiece(piece)) return end - abs;
                 TorrentStatus s = p.handle.status();
                 note(p, s);
@@ -304,31 +314,71 @@ final class TorrentEngine {
         }
     }
 
-    /** Hurries the pieces from {@code piece} on; the rest of the film stays wanted, but last. */
+    /**
+     * Hurries the pieces from {@code piece} on. After a start or a jump only what's needed to play is asked
+     * for (see {@link #widen}): anything else would share the connection with it and hold it up.
+     */
     private static void focus(Play p, int piece) {
         synchronized (p) {
             if (piece == p.focus) return;
             TorrentHandle h = p.handle;
             int to = (int) Math.min(p.lastPiece, piece + Math.max(2, aheadBytes / p.pieceLength));
-            if (p.focus < 0 || piece < p.focus || piece > p.aheadTo) { // somewhere else in the film
-                h.clearPieceDeadlines();
-                Priority[] all = new Priority[p.pieces];
-                java.util.Arrays.fill(all, Priority.IGNORE);
-                for (int i = p.firstPiece; i <= p.lastPiece; i++) all[i] = i >= piece && i <= to ? Priority.DEFAULT : Priority.LOW;
-                // many files keep their index at the end, and need it before they can start
-                all[p.firstPiece] = Priority.DEFAULT;
-                all[p.lastPiece] = Priority.DEFAULT;
-                h.prioritizePieces(all);
-            } else {
-                for (int i = p.aheadTo + 1; i <= to; i++) h.piecePriority(i, Priority.DEFAULT);
-            }
+            boolean jumped = p.focus < 0 || piece < p.focus || piece > p.aheadTo;
+            int hurry = (int) Math.min(to, piece + Math.max(1, URGENT_BYTES / p.pieceLength));
+            int from = p.aheadTo + 1;
             p.focus = piece;
             p.aheadTo = to;
             p.missing = piece;
+            if (jumped) {
+                h.clearPieceDeadlines();
+                p.startTo = (int) Math.min(to, piece + Math.max(1, START_BYTES / p.pieceLength));
+                if (startCame(p)) p.startTo = -1;
+                prioritize(p);
+            } else if (p.startTo < 0) {
+                for (int i = from; i <= to; i++) h.piecePriority(i, Priority.DEFAULT);
+            }
             pace(p);
-            int hurry = (int) Math.min(to, piece + Math.max(1, URGENT_BYTES / p.pieceLength));
             for (int i = piece; i <= hurry; i++) if (!h.havePiece(i)) h.setPieceDeadline(i, (i - piece) * 250);
         }
+    }
+
+    /** Call with the lock on {@code p} held. */
+    private static void prioritize(Play p) {
+        boolean starting = p.startTo >= 0;
+        Priority[] all = new Priority[p.pieces];
+        java.util.Arrays.fill(all, Priority.IGNORE);
+        for (int i = p.firstPiece; i <= p.lastPiece; i++) {
+            if (starting) all[i] = i >= p.focus && i <= p.startTo ? Priority.TOP_PRIORITY : Priority.IGNORE;
+            else all[i] = i >= p.focus && i <= p.aheadTo ? Priority.DEFAULT : Priority.LOW;
+        }
+        // many files keep their index at the end, and need it before they can start
+        all[p.firstPiece] = Priority.TOP_PRIORITY;
+        for (int i = Math.max(p.firstPiece, p.lastPiece - tail(p)); i <= p.lastPiece; i++) all[i] = Priority.TOP_PRIORITY;
+        p.handle.prioritizePieces(all);
+    }
+
+    private static boolean startCame(Play p) {
+        int want = p.startTo - p.focus + 1, have = 0;
+        for (int i = p.focus; i <= p.startTo; i++) if (p.handle.havePiece(i)) have++;
+        return have * 2 >= want || p.handle.havePiece(p.focus);
+    }
+
+    /**
+     * Asks for the rest too once the start has come, or half of it: the others hang up on a downloader that has
+     * all it wants (see {@link #TRICKLE}).
+     */
+    private static void widen(Play p) {
+        synchronized (p) {
+            if (p.focus < 0 || p.startTo < 0) return;
+            if (!startCame(p)) return;
+            p.startTo = -1;
+            prioritize(p);
+        }
+    }
+
+    /** How many pieces before the last one may hold the file's index too. */
+    private static int tail(Play p) {
+        return (int) (INDEX_BYTES / p.pieceLength);
     }
 
     /** Full speed until the stretch ahead is here, then a trickle. */
@@ -350,6 +400,7 @@ final class TorrentEngine {
     private static void tick(Play p) {
         if (p.closed) return;
         try {
+            widen(p);
             pace(p);
         } catch (RuntimeException e) {
             AppLog.w("torrent", "pace: " + e.getMessage());
@@ -394,6 +445,17 @@ final class TorrentEngine {
                 .setInteger(settings_pack.int_types.min_reconnect_time.swigValue(), 10)
                 // requests in flight still arrive after slowing down: keep one second's worth, not three
                 .setInteger(settings_pack.int_types.request_queue_time.swigValue(), 1)
+                // ask every tracker at once: one at a time (the default), a dead one holds things up for up to 30 s
+                .setBoolean(settings_pack.bool_types.announce_to_all_trackers.swigValue(), true)
+                .setBoolean(settings_pack.bool_types.announce_to_all_tiers.swigValue(), true)
+                // try many devices quickly, and give up sooner on those that don't answer
+                .setBoolean(settings_pack.bool_types.smooth_connects.swigValue(), false)
+                .setInteger(settings_pack.int_types.torrent_connect_boost.swigValue(), 80)
+                .setInteger(settings_pack.int_types.connection_speed.swigValue(), 60)
+                .setInteger(settings_pack.int_types.peer_connect_timeout.swigValue(), 7)
+                // more than one way into the network where devices find each other without trackers
+                .setString(settings_pack.string_types.dht_bootstrap_nodes.swigValue(), "dht.libtorrent.org:25401,"
+                        + "router.bittorrent.com:6881,router.utorrent.com:6881,dht.transmissionbt.com:6881")
                 // nothing on the home network is changed or told about it
                 .setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), false)
                 .setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), false)
@@ -425,14 +487,51 @@ final class TorrentEngine {
                 AppLog.w("torrent", "couldn't remove: " + e.getMessage());
             }
             exec.schedule(() -> delete(p.dir), 2, TimeUnit.SECONDS); // (what the engine left)
-            if (idleStop != null) idleStop.cancel(false);
-            // the next episode starts faster with the engine still running; otherwise it goes too
-            idleStop = exec.schedule(TorrentEngine::stopIfIdle, IDLE_STOP_S, TimeUnit.SECONDS);
+            stopSoon(); // the next episode starts faster with the engine still running; otherwise it goes too
         });
+    }
+
+    /** Someone is browsing films: joins the network now, as finding the first devices takes a while. */
+    static void warm(Rule rule) {
+        warmRule = rule;
+        warmUntil = System.currentTimeMillis() + WARM_MS;
+        exec.execute(() -> {
+            if (session != null || !warm()) return;
+            try {
+                start();
+                AppLog.i("torrent", "engine ready");
+                if (current == null) stopSoon();
+            } catch (LinkageError | RuntimeException e) { // playing something says why
+                AppLog.w("torrent", "couldn't start early: " + e.getMessage());
+            }
+        });
+    }
+
+    /** Home Theatre was left: the engine goes soon, unless a film is using it. */
+    static void cool() {
+        warmRule = null;
+    }
+
+    static boolean running() {
+        return session != null;
+    }
+
+    private static boolean warm() {
+        Rule rule = warmRule;
+        return rule != null && System.currentTimeMillis() < warmUntil && rule.refusal() == null;
+    }
+
+    private static void stopSoon() {
+        if (idleStop != null) idleStop.cancel(false);
+        idleStop = exec.schedule(TorrentEngine::stopIfIdle, idleStopS, TimeUnit.SECONDS);
     }
 
     private static void stopIfIdle() {
         if (current != null || session == null) return;
+        if (warm()) {
+            stopSoon();
+            return;
+        }
         session.stop();
         session = null;
         AppLog.i("torrent", "engine stopped");

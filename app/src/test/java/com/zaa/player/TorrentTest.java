@@ -56,6 +56,7 @@ public class TorrentTest {
             for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n);
         }
         System.setProperty("libtorrent4j.jni.path", so.getAbsolutePath());
+        TorrentEngine.idleStopS = 2;
         engine = true;
     }
 
@@ -233,6 +234,21 @@ public class TorrentTest {
         assertArrayEquals(film, read(second, 0, film.length));
         TorrentEngine.release(new Object()); // an old player screen closing late
         assertFalse(second.closed);
+    }
+
+    @Test(timeout = 60_000)
+    public void startsEarlyWhileBrowsing() throws Exception {
+        assumeTrue(engine);
+        for (int i = 0; i < 400 && TorrentEngine.running(); i++) Thread.sleep(100); // an earlier test's
+        TorrentEngine.warm(() -> "Wi-Fi only");
+        Thread.sleep(500);
+        assertFalse(TorrentEngine.running());
+        TorrentEngine.warm(() -> null);
+        for (int i = 0; i < 100 && !TorrentEngine.running(); i++) Thread.sleep(50);
+        assertTrue(TorrentEngine.running());
+        TorrentEngine.cool();
+        for (int i = 0; i < 300 && TorrentEngine.running(); i++) Thread.sleep(100);
+        assertFalse(TorrentEngine.running());
     }
 
     @Test(timeout = 20_000)
