@@ -258,8 +258,8 @@ public class PlayerActivity extends PlayerEngine {      // wait for rapid ▲▲
         waitingForNetwork = false;
         netCheckToken++;
         releasePlayer();
-        if (isFinishing()) TorrentEngine.release(this);
-        else TorrentEngine.pause(this);
+        // also when only the Home button was pressed: Android may never tell us more. Coming back fetches it again
+        TorrentEngine.release(this);
         restoreDisplayMode();
         saveMobileBytes();
         if (bytesTotal.get() > 0) AppLog.i("data", "player closed: " + formatBytes(bytesTotal.get()) + " used this session");

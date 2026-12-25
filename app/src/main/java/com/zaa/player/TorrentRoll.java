@@ -62,7 +62,6 @@ final class TorrentRoll {
     private int at = -1, askedAt = -1, waitingFor = -1;
     private long waitingSince;
     private int count;
-    boolean paused;
 
     /** Bytes a section may have when {@code room} is free, or 0 when that's too little. */
     static long sectionBytes(long room, long pieceLength) {
@@ -153,7 +152,6 @@ final class TorrentRoll {
 
     /** Looks at what has come, and goes on to the next section when it's time. */
     void step(SessionManager session) throws IOException {
-        if (paused) return;
         PieceIndexBitfield got = p.handle.status(org.libtorrent4j.swig.torrent_handle.query_pieces).pieces(); // (left out unless asked for)
         int n = got.size();
         for (int i = cur.from; i < cur.to; i++) if (i < n && got.getBit(i)) cur.have.set(i);

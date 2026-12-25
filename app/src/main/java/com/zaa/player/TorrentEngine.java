@@ -174,7 +174,6 @@ final class TorrentEngine {
             if (old != null && !old.closed && old.failed == null && old.url.equals(url)) {
                 old.owner = owner;
                 p = old;
-                exec.execute(() -> resume(p));
             } else {
                 TorrentLink link = TorrentLink.parse(url);
                 if (link == null) throw new Failed("That isn't a torrent link.");
@@ -271,21 +270,6 @@ final class TorrentEngine {
             if (f == null) throw new IOException("That part of the film was deleted");
             return f;
         }
-    }
-
-    /** The film is only being left for a moment (another app is on screen): keep it, but stop the traffic. */
-    static void pause(Object owner) {
-        final Play p = current;
-        if (p == null || p.owner != owner) return;
-        exec.execute(() -> {
-            try {
-                synchronized (p) {
-                    if (p.roll != null) p.roll.paused = true;
-                    if (p.handle != null && !p.closed) p.handle.pause();
-                }
-            } catch (RuntimeException ignored) {
-            }
-        });
     }
 
     /** Stops {@code owner}'s torrent and deletes what was fetched. */
@@ -684,16 +668,6 @@ final class TorrentEngine {
         session = m;
     }
 
-    private static void resume(Play p) {
-        try {
-            synchronized (p) {
-                if (p.roll != null) p.roll.paused = false;
-                if (p.handle != null && !p.closed) p.handle.resume();
-            }
-        } catch (RuntimeException ignored) {
-        }
-    }
-
     /** Call with the lock held. */
     private static void close(final Play p) {
         if (p.closed) return;
@@ -705,12 +679,24 @@ final class TorrentEngine {
             } catch (RuntimeException e) {
                 AppLog.w("torrent", "couldn't remove: " + e.getMessage());
             }
-            exec.schedule(() -> { // (what the engine left)
-                if (p.dir != null) delete(p.dir);
+            if (p.dir != null) delete(p.dir);
+            exec.schedule(() -> { // (the engine may still have been writing)
                 deleting.decrementAndGet();
+                if (p.dir != null) sureDeleted(p, 5);
             }, 2, TimeUnit.SECONDS);
             stopSoon(); // the next episode starts faster with the engine still running; otherwise it goes too
         });
+    }
+
+    private static void sureDeleted(Play p, int tries) {
+        delete(p.dir);
+        if (!p.dir.exists()) {
+            AppLog.i("torrent", "film's data deleted, " + p.rule.free(existing(p.dir)) / 1_000_000 + " MB free");
+        } else if (tries > 0) {
+            exec.schedule(() -> sureDeleted(p, tries - 1), 3, TimeUnit.SECONDS);
+        } else {
+            AppLog.w("torrent", "couldn't delete all of the film's data");
+        }
     }
 
     /** Someone is browsing films: joins the network now, as finding the first devices takes a while. */
