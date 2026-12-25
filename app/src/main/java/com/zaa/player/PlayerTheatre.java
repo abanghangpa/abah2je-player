@@ -6,11 +6,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.media3.common.C;
+import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 
-import java.util.IdentityHashMap;
-import java.util.List;
-import java.util.Map;
 
 /**
  * Player screen: Home Theatre films and episodes: getting their links from the add-on, resuming,
@@ -19,8 +17,8 @@ import java.util.Map;
  */
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 abstract class PlayerTheatre extends PlayerDataMeter {
-    /** Film or episode (as it is in the list) -> the links the add-on gave for it. */
-    final Map<Channel, List<Channel>> theatreLinks = new IdentityHashMap<>();
+    /** The links the add-on gave for the film or episode on screen, or null. Read by the torrent's thread too. */
+    volatile TheatreLinks theatreLinks;
     /** The film or episode the player has loaded, or null. */
     Channel theatrePlaying;
     /** Its last known place, kept across reconnects and changes of link. */
@@ -35,12 +33,14 @@ abstract class PlayerTheatre extends PlayerDataMeter {
     /** Has this item played at all since it was picked? */
     abstract boolean hasBeenReady();
 
+    abstract int effectiveMaxHeight();
+
     /** Asks the add-on for links, then plays the first; the rest are the item's other links. */
     void startTheatre(final Channel item) {
         final int token = ++ytToken; // also forgets a YouTube lookup, and is forgotten by the next item
         final int forIndex = index;
         player.stop();
-        theatreLinks.remove(item);
+        theatreLinks = null;
         theatrePosMs = TheatreStore.position(this, item.url);
         theatreDurMs = 0;
         showError("Finding links for " + item.name + "…");
@@ -51,7 +51,7 @@ abstract class PlayerTheatre extends PlayerDataMeter {
             Stremio.Links got = null;
             String why = null;
             try {
-                got = Stremio.links(item, torrents);
+                got = Stremio.links(item, torrents, torrents ? Torrents.fit(this, effectiveMaxHeight()) : new TorrentPick.Fit());
             } catch (Exception e) {
                 why = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
             }
@@ -80,13 +80,118 @@ abstract class PlayerTheatre extends PlayerDataMeter {
                     return;
                 }
                 error.setVisibility(View.GONE);
-                theatreLinks.put(item, links.playable);
+                theatreLinks = new TheatreLinks(links.playable);
                 for (Channel l : links.playable) originals.put(l, item);
-                list.set(index, links.playable.get(0));
+                list.set(index, theatreLinks.current());
                 startChannel(false);
                 showInfo();
             });
         }, "theatre-links").start();
+    }
+
+    // ---------- choosing between a film's links ----------
+    // Separate from live TV's, which swaps between copies of a channel as they drop.
+
+    /**
+     * The link stopped with an error. One that had been playing, or that the viewer picked, is tried again from the
+     * same place and then kept; otherwise the next best takes over.
+     */
+    void theatreLinkFailed(PlaybackException e, boolean retryHelps) {
+        final TheatreLinks links = theatreLinks;
+        final Channel link = list.get(index);
+        final int forIndex = index;
+        boolean auto = TheatreStore.autoSwitch(this);
+        // a direct link that never started, with others to go on to, isn't worth more tries
+        boolean stay = TorrentLink.is(link.url) || links == null || links.patient(auto, hasBeenReady());
+        if (retryHelps && stay && retries < PlayerRecovery.MAX_RETRIES) {
+            retries++;
+            showError("Connecting to this link again… (" + retries + "/" + PlayerRecovery.MAX_RETRIES + ")");
+            final boolean hls = usingHls;
+            handler.postDelayed(() -> {
+                if (player != null && forIndex == index && list.get(index) == link) startChannel(hls);
+            }, 2000L * retries);
+            return;
+        }
+        final String why = e.getErrorCodeName() + PlayerRecovery.failureHint(link, e);
+        final boolean local = Hosts.isLocal(link.url);
+        final int token = ++netCheckToken;
+        showError("Checking your connection…");
+        netExec.execute(() -> {
+            final boolean online = local || NetCheck.hasInternet(getApplicationContext());
+            handler.post(() -> {
+                if (player == null || token != netCheckToken || forIndex != index || list.get(index) != link) return;
+                if (!online) {
+                    waitForNetwork();
+                    return;
+                }
+                AppLog.e("theatre", link.name + ": this link failed (" + why + ")");
+                Channel next = links == null ? null : links.failed(TheatreStore.autoSwitch(this), hasBeenReady());
+                if (next != null) {
+                    Toast.makeText(this, "That link can't be played. Trying link " + (links.position() + 1) + " of "
+                            + links.all.size(), Toast.LENGTH_SHORT).show();
+                    playTheatreLink(next);
+                    return;
+                }
+                TorrentEngine.release(this);
+                showError("Can't play this link\n" + why + "\n\n" + (links != null && links.all.size() > 1
+                        ? "Try another: " + (isTv() ? "◀/▶" : "swipe left or right") + ", or Links in the menu."
+                        : "The add-on gave no other link for it."));
+            });
+        });
+    }
+
+    private void playTheatreLink(Channel link) {
+        originals.put(link, originalOf(list.get(index)));
+        list.set(index, link);
+        playNow(index);
+    }
+
+    private void pickTheatreLink(Channel link) {
+        TheatreLinks links = theatreLinks;
+        if (links == null || link == links.current()) return;
+        links.pick(link);
+        AppLog.i("theatre", "link " + (links.position() + 1) + " picked");
+        Toast.makeText(this, "Link " + (links.position() + 1) + " of " + links.all.size(), Toast.LENGTH_SHORT).show();
+        playTheatreLink(link);
+    }
+
+    /** The next or previous link; {@code round}: from the last on to the first. */
+    void stepTheatreLink(int delta, boolean round) {
+        TheatreLinks links = theatreLinks;
+        if (links == null) return; // still asking for them
+        int size = links.all.size(), to = links.position() + (delta >= 0 ? 1 : -1);
+        if (size < 2) {
+            Toast.makeText(this, "The add-on gave only this link", Toast.LENGTH_SHORT).show();
+        } else if (!round && (to < 0 || to >= size)) {
+            Toast.makeText(this, to < 0 ? "Already at the first link" : "Already at the last link",
+                    Toast.LENGTH_SHORT).show();
+        } else {
+            pickTheatreLink(links.all.get((to + size) % size));
+        }
+    }
+
+    void showTheatreLinks() {
+        final TheatreLinks links = theatreLinks;
+        if (links == null) return;
+        String[] labels = new String[links.all.size()];
+        for (int i = 0; i < labels.length; i++) {
+            Channel c = links.all.get(i);
+            labels[i] = (i + 1) + "  ·  " + (c == links.current() ? "Playing  ·  " : links.hasFailed(c) ? "Didn't play  ·  " : "")
+                    + c.group;
+        }
+        final boolean auto = TheatreStore.autoSwitch(this);
+        new TvDialog(this)
+                .setTitle(list.get(index).name + " · " + labels.length + (labels.length == 1 ? " link" : " links"))
+                .setItems(labels, (d, which) -> {
+                    if (links == theatreLinks) pickTheatreLink(links.all.get(which));
+                })
+                .setPositiveButton(auto ? "Try next if one fails: on" : "Try next if one fails: off", (d, w) -> {
+                    TheatreStore.setAutoSwitch(this, !auto);
+                    Toast.makeText(this, !auto ? "If a link can't start, the next is tried. One you pick stays."
+                            : "Links are never changed by themselves", Toast.LENGTH_LONG).show();
+                })
+                .setNegativeButton("Close", null)
+                .show();
     }
 
     /** Every 2 s: remembers the place, and saves it now and then in case the app is closed abruptly. */
@@ -133,8 +238,9 @@ abstract class PlayerTheatre extends PlayerDataMeter {
         saveTheatre();
         theatrePlaying = null;
         Channel item = originalOf(list.get(index));
-        List<Channel> links = theatreLinks.remove(item);
-        if (links != null) for (Channel l : links) originals.remove(l);
+        TheatreLinks links = theatreLinks;
+        theatreLinks = null;
+        if (links != null) for (Channel l : links.all) originals.remove(l);
         list.set(index, item);
     }
 

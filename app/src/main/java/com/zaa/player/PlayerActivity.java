@@ -141,7 +141,7 @@ public class PlayerActivity extends PlayerEngine {      // wait for rapid ▲▲
         if (PlaybackQueue.list == null || PlaybackQueue.list.isEmpty()) return;
         saveTheatre();
         theatrePlaying = null;
-        theatreLinks.clear();
+        theatreLinks = null;
         list = new ArrayList<>(PlaybackQueue.list);
         originals.clear();
         if (player != null) playNow(Math.max(0, Math.min(PlaybackQueue.index, list.size() - 1)));

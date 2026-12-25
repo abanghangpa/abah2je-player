@@ -62,6 +62,15 @@ final class TheatreStore {
         return c.getSharedPreferences("theatre", Context.MODE_PRIVATE);
     }
 
+    /** When a film's link can't start, try the next by itself. Live TV has its own setting. */
+    static boolean autoSwitch(Context c) {
+        return prefs(c).getBoolean("autoSwitch", true);
+    }
+
+    static void setAutoSwitch(Context c, boolean on) {
+        prefs(c).edit().putBoolean("autoSwitch", on).apply();
+    }
+
     /**
      * The add-on that came with the access code, kept for when the Worker can't be reached. It isn't
      * the viewer's own: never shown, exported or shared.

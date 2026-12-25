@@ -55,6 +55,34 @@ final class Torrents {
                 ? "Torrents only play on Wi-Fi. To allow mobile data: Home Theatre → ⚙ → Torrents." : null;
     }
 
+    /** What this device can play, for choosing the first torrent. {@code cap} is the viewer's own limit. */
+    static TorrentPick.Fit fit(Context c, int cap) {
+        TorrentPick.Fit f = new TorrentPick.Fit();
+        f.maxHeight = Math.min(1080, cap); // 4K needs more than most connections give; it's still in the list
+        f.hevc = decodes("video/hevc");
+        f.av1 = decodes("video/av01");
+        f.freeBytes = c.getCacheDir().getUsableSpace();
+        return f;
+    }
+
+    private static boolean decodes(String type) {
+        try {
+            for (android.media.MediaCodecInfo i : new android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+                if (i.isEncoder()) continue;
+                String name = i.getName().toLowerCase(java.util.Locale.ROOT); // software ones are too slow for films
+                if (name.startsWith("omx.google.") || name.startsWith("c2.android.") || name.startsWith("c2.google.")) continue;
+                for (String t : i.getSupportedTypes()) {
+                    if (t.equalsIgnoreCase(type) && i.getCapabilitiesForType(t).getVideoCapabilities().isSizeSupported(1920, 1080)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        } catch (RuntimeException e) { // some boxes' lists are broken: don't rule anything out
+            return true;
+        }
+    }
+
     /** Says what torrents involve, and turns them on if the viewer agrees. */
     static void askTurnOn(Activity a, final Runnable then) {
         if (!supported()) {

@@ -65,6 +65,7 @@ public final class SetupTransfer {
         settings.put("hideDuplicates", Store.hideDuplicates(c));
         settings.put("matchStreams", Store.matchStreams(c));
         settings.put("autoSwitchLinks", Store.autoSwitchLinks(c));
+        settings.put("theatreAutoSwitch", TheatreStore.autoSwitch(c));
         settings.put("sweep", Store.sweepEnabled(c));
         settings.put("sortAz", Store.sortAz(c));
         settings.put("resumeLast", Store.resumeLast(c));
@@ -145,6 +146,7 @@ public final class SetupTransfer {
             if (st.has("hideDuplicates")) Store.setHideDuplicates(c, st.getBoolean("hideDuplicates"));
             if (st.has("matchStreams")) Store.setMatchStreams(c, st.getBoolean("matchStreams"));
             if (st.has("autoSwitchLinks")) Store.setAutoSwitchLinks(c, st.getBoolean("autoSwitchLinks"));
+            if (st.has("theatreAutoSwitch")) TheatreStore.setAutoSwitch(c, st.getBoolean("theatreAutoSwitch"));
             if (st.has("sweep")) Store.setSweepEnabled(c, st.getBoolean("sweep"));
             if (st.has("sortAz")) Store.setSortAz(c, st.getBoolean("sortAz"));
             if (st.has("resumeLast")) Store.setResumeLast(c, st.getBoolean("resumeLast"));
