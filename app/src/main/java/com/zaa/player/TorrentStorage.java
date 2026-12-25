@@ -25,6 +25,8 @@ final class TorrentStorage {
     /** Drive -> can it hold bigger files? Remembered, as finding out writes to it. */
     private static final Map<String, Boolean> bigFiles = new ConcurrentHashMap<>();
 
+    private static final Map<String, Boolean> gaps = new ConcurrentHashMap<>();
+
     static final class Place {
         final File dir;
         final String name;
@@ -76,6 +78,31 @@ final class TorrentStorage {
         if (all.isEmpty()) return dirs(c).get(0);
         AppLog.i("torrent", "keeping the film on " + all.get(0).name + ", " + (all.get(0).free >> 20) + " MB free");
         return all.get(0).dir;
+    }
+
+    /** The roomiest one a film can be kept on in sections (see {@link TorrentRoll}), or null. */
+    static File bestForSections(Context c) {
+        for (Place p : places(c)) if (gaps(p.dir)) return p.dir;
+        return null;
+    }
+
+    /** Do files with gaps in them take no room for the gaps? Not on the FAT kinds, common on USB drives. */
+    static boolean gaps(File dir) {
+        Boolean known = gaps.get(dir.getPath());
+        if (known != null) return known;
+        File f = new File(dir, "gap-test");
+        boolean ok = false;
+        try (RandomAccessFile r = new RandomAccessFile(f, "rw")) {
+            r.seek(8 << 20);
+            r.write(1);
+            r.getFD().sync();
+            ok = android.system.Os.fstat(r.getFD()).st_blocks * 512 < 4 << 20;
+        } catch (IOException | android.system.ErrnoException | RuntimeException e) {
+            AppLog.w("torrent", "couldn't test for gaps: " + e.getMessage());
+        }
+        f.delete();
+        gaps.put(dir.getPath(), ok);
+        return ok;
     }
 
     /** Has a drive been added and made part of the device's own storage? */
@@ -148,6 +175,55 @@ final class TorrentStorage {
                     .append("\nThis app isn't on it. Move the app there and films go there too.");
         }
         for (String hidden : hidden(c, all)) s.append("\n\n⚠ ").append(hidden).append("\nAndroid keeps this one from apps.");
+        s.append("\n\nDetails");
+        long claimed = claimed(c);
+        if (claimed > 0) s.append("\nThe device says it has ").append(gb(claimed));
+        for (File d : dirs(c)) {
+            File up = d.getParentFile(); // (exists even when it can't be used)
+            s.append("\n").append(up.getPath()).append(": ").append(gb(up.getUsableSpace())).append(" of ").append(gb(up.getTotalSpace()))
+                    .append(up.canWrite() ? "" : ", can't be used");
+        }
+        return s.toString();
+    }
+
+    /** The size the device gives itself in its settings, or 0. */
+    private static long claimed(Context c) {
+        if (Build.VERSION.SDK_INT < 26) return 0;
+        try {
+            return ((android.app.usage.StorageStatsManager) c.getSystemService(Context.STORAGE_STATS_SERVICE))
+                    .getTotalBytes(StorageManager.UUID_DEFAULT);
+        } catch (IOException | RuntimeException e) {
+            return 0;
+        }
+    }
+
+    /**
+     * Finds out if there's more room than reported, by asking the storage itself to set aside 1 GB more than it says is
+     * free. Nothing is written, and it's given back at once.
+     */
+    static String test(Context c) {
+        StringBuilder s = new StringBuilder();
+        for (File d : dirs(c)) {
+            File up = d.getParentFile();
+            long free = up.getUsableSpace(), want = free + 1_000_000_000;
+            s.append(s.length() == 0 ? "" : "\n\n").append(up.getPath()).append("\nSays ").append(gb(free)).append(" free. ");
+            File f = new File(up, "space-test");
+            try (RandomAccessFile r = new RandomAccessFile(f, "rw")) {
+                android.system.Os.posix_fallocate(r.getFD(), 0, want);
+                long got = android.system.Os.fstat(r.getFD()).st_blocks * 512;
+                s.append(got >= want ? "But it also gave " + gb(want) + ": there IS more room than it says."
+                        : "It can't be tested: it agreed to " + gb(want) + " but set aside " + gb(got) + ".");
+            } catch (android.system.ErrnoException e) {
+                s.append(e.errno == android.system.OsConstants.ENOSPC || e.errno == android.system.OsConstants.EFBIG
+                        ? "Asked for " + gb(want) + ", it refused: there's no more room."
+                        : "It can't be tested (" + android.system.OsConstants.errnoName(e.errno) + ").");
+            } catch (IOException | RuntimeException e) {
+                s.append("It can't be tested (").append(e.getMessage()).append(").");
+            } finally {
+                f.delete();
+            }
+        }
+        AppLog.i("torrent", "space test: " + s.toString().replace('\n', ' '));
         return s.toString();
     }
 

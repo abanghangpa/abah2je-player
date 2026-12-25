@@ -27,6 +27,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * Plays one torrent at a time (with libtorrent). Only the file being watched is fetched, at full
  * speed for a stretch ahead of where the player is and at a trickle after that; {@link TorrentSource} reads it from disk as pieces arrive.
+ * A film there isn't room for is fetched and deleted in sections instead (see {@link TorrentRoll}).
  * Everything is deleted when the film is left, and nothing is shared after that.
  *
  * <p>Native calls run on this class's own thread or the player's loading thread, never the main one.
@@ -73,6 +74,16 @@ final class TorrentEngine {
             return null;
         }
 
+        /** Where to keep a film in sections, or null if that can't be done. */
+        default File sectionsRoot() {
+            return null;
+        }
+
+        /** Do files with gaps in them take no room for the gaps in {@code dir}? */
+        default boolean gaps(File dir) {
+            return true;
+        }
+
         /** Room for it in {@code dir}. */
         default long free(File dir) {
             return dir.getUsableSpace();
@@ -91,13 +102,16 @@ final class TorrentEngine {
         final File root;
         final String name;
         volatile File dir;
-        private int roomTries;
+        /** The folder in {@link #dir} the torrent was first opened in. */
+        File saveDir;
+        /** Set when it's fetched in sections; then {@link #file} isn't used. */
+        volatile TorrentRoll roll;
         final Rule rule;
         Object owner;
         volatile boolean closed;
         volatile Failed failed;
         volatile TorrentHandle handle;
-        private boolean ready;
+        private volatile boolean ready;
         /** Set once {@link #ready}. */
         File file;
         long size, offset;
@@ -114,8 +128,8 @@ final class TorrentEngine {
         private volatile long dataAt = System.currentTimeMillis();
         private long bytes, askedAt = System.currentTimeMillis();
         /** What's here from the player's place on without a gap, and whether that's all that's wanted for now. */
-        private volatile long here;
-        private volatile boolean filled;
+        volatile long here;
+        volatile boolean filled;
         /** Bytes a second the film uses, or 0 until its length is known. */
         private volatile long perSecond;
         /** How much of what's needed to start is here, or -1. */
@@ -141,6 +155,8 @@ final class TorrentEngine {
     private static volatile SessionManager session; // only changed on exec
     private static ScheduledFuture<?> idleStop; // only used on exec
     private static int count;
+    /** Films and sections being deleted: their room comes free in a moment. */
+    private static final java.util.concurrent.atomic.AtomicInteger deleting = new java.util.concurrent.atomic.AtomicInteger();
     /** While Home Theatre is open the engine stays connected, up to this time, so films start sooner. */
     private static volatile long warmUntil;
     private static volatile Rule warmRule;
@@ -171,6 +187,7 @@ final class TorrentEngine {
         long since = System.currentTimeMillis();
         while (true) {
             check(p);
+            if (p.ready) return p;
             TorrentHandle h = p.handle;
             if (h != null) {
                 try {
@@ -197,6 +214,10 @@ final class TorrentEngine {
         long abs = p.offset + pos;
         int piece = (int) (abs / p.pieceLength);
         long end = Math.min((piece + 1L) * p.pieceLength, p.offset + p.size);
+        if (p.roll != null) {
+            awaitSection(p, piece);
+            return end - abs;
+        }
         try {
             focus(p, piece);
             while (true) {
@@ -213,13 +234,45 @@ final class TorrentEngine {
         }
     }
 
+    private static void awaitSection(Play p, int piece) throws IOException {
+        for (int i = 0; ; i++) {
+            check(p);
+            try {
+                synchronized (p) {
+                    if (p.closed) continue;
+                    if (p.roll.file(piece) != null) return;
+                    TorrentStatus s = p.handle.status();
+                    note(p, s);
+                    if (s.errorCode().isError()) throw new Failed("Torrent error: " + s.errorCode().getMessage());
+                }
+            } catch (RuntimeException e) {
+                throw gone(p, e);
+            }
+            if (i % 3 == 0) exec.execute(() -> step(p));
+            sleep(80);
+        }
+    }
+
+    /** The file to read byte {@code pos} of the film from, once {@link #await} has said it's here. */
+    static File file(Play p, long pos) throws IOException {
+        if (p.roll == null) return p.file;
+        synchronized (p) {
+            File f = p.roll.file((int) ((p.offset + pos) / p.pieceLength));
+            if (f == null) throw new IOException("That part of the film was deleted");
+            return f;
+        }
+    }
+
     /** The film is only being left for a moment (another app is on screen): keep it, but stop the traffic. */
     static void pause(Object owner) {
         final Play p = current;
         if (p == null || p.owner != owner) return;
         exec.execute(() -> {
             try {
-                if (p.handle != null && !p.closed) p.handle.pause();
+                synchronized (p) {
+                    if (p.roll != null) p.roll.paused = true;
+                    if (p.handle != null && !p.closed) p.handle.pause();
+                }
             } catch (RuntimeException ignored) {
             }
         });
@@ -331,7 +384,8 @@ final class TorrentEngine {
             // until the film is picked any piece may be fetched, so go slowly (focus() ends it)
             p.slowed = true;
             h.setDownloadLimit(TRICKLE);
-            TorrentInfo info = h.torrentFile();
+            // a copy: the engine's own is gone once the torrent is closed
+            TorrentInfo info = new TorrentInfo(new org.libtorrent4j.swig.torrent_info(h.torrentFile().swig()));
             FileStorage files = info.files();
             List<String> names = new ArrayList<>();
             List<Long> sizes = new ArrayList<>();
@@ -342,19 +396,26 @@ final class TorrentEngine {
             int f = p.link.pick(names, sizes);
             if (f < 0 || sizes.get(f) <= 0) throw p.failed = new Failed("There's no video in this torrent.");
             p.size = sizes.get(f);
-            Failed full = noRoom(p, p.size);
-            for (int i = 0; full != null && i < ROOM_TRIES; i++) {
-                check(p);
-                sleep(500);
-                full = noRoom(p, p.size);
-            }
-            if (full != null) throw p.failed = full;
             p.offset = files.fileOffset(f);
             p.pieceLength = info.pieceLength();
+            boolean fits = fits(p, p.dir.getParentFile(), p.size);
+            for (int i = 0; !fits && deleting.get() > 0 && i < ROOM_TRIES; i++) {
+                check(p);
+                sleep(500);
+                fits = fits(p, p.dir.getParentFile(), p.size);
+            }
             p.pieces = info.numPieces();
             p.firstPiece = (int) (p.offset / p.pieceLength);
             p.lastPiece = (int) ((p.offset + p.size - 1) / p.pieceLength);
-            p.file = new File(p.dir, names.get(f));
+            p.file = new File(p.saveDir, names.get(f));
+            long section = 0;
+            if (!fits) {
+                File root = p.dir.getParentFile();
+                if (!p.rule.gaps(existing(root))) throw p.failed = noRoom(p, p.size); // (add() chose one where it works, if any)
+                section = TorrentRoll.sectionBytes(p.rule.free(existing(root)) - SPARE_BYTES, p.pieceLength);
+                if (section == 0) throw p.failed = noRoom(p, p.size);
+                p.rule.makeRoom(existing(root), section * 5 / 2 + SPARE_BYTES);
+            }
             Priority[] which = new Priority[names.size()];
             java.util.Arrays.fill(which, Priority.IGNORE);
             which[f] = Priority.DEFAULT;
@@ -365,24 +426,37 @@ final class TorrentEngine {
                 check(p);
                 sleep(50);
             }
+            if (section > 0) {
+                TorrentRoll roll = new TorrentRoll(p, info, names.get(f), section);
+                roll.begin(p.firstPiece);
+                p.roll = roll;
+                AppLog.i("torrent", "too big to keep whole: in sections of " + (section >> 20) + " MB");
+            }
             p.ready = true;
             AppLog.i("torrent", "file " + (f + 1) + " of " + names.size() + ", " + (p.size >> 20) + " MB, pieces of "
                     + (p.pieceLength >> 10) + " KB");
         }
     }
 
-    /** Null when a file of {@code bytes} fits, else what to tell the viewer. */
-    private static Failed noRoom(Play p, long bytes) {
-        File at = p.dir.getParentFile();
+    private static File existing(File at) {
         while (at != null && !at.exists()) at = at.getParentFile();
-        long free = at == null ? 0 : p.rule.free(at);
-        if (at != null && free >= bytes + SPARE_BYTES) {
-            p.rule.makeRoom(at, bytes + SPARE_BYTES);
-            return null;
-        }
+        return at == null ? new File("/") : at;
+    }
+
+    /** Is there room for the whole film? Clears what's in the way if so. */
+    private static boolean fits(Play p, File root, long bytes) {
+        File at = existing(root);
+        if (p.rule.free(at) - SPARE_BYTES < bytes) return false;
+        p.rule.makeRoom(at, bytes + SPARE_BYTES);
+        return true;
+    }
+
+    private static Failed noRoom(Play p, long bytes) {
+        long free = p.rule.free(existing(p.dir.getParentFile()));
         return new Failed(String.format(java.util.Locale.US,
-                "This version is %.1f GB, and the roomiest storage on this device can take %.1f GB. Pick a smaller one.",
-                bytes / 1e9, Math.max(0, free - SPARE_BYTES) / 1e9));
+                "This version is %.1f GB, and the storage on this device has only %.1f GB free. Pick a smaller one, or free up "
+                        + "space: with about %.1f GB free any size plays.",
+                bytes / 1e9, free / 1e9, (TorrentRoll.leastRoom() + SPARE_BYTES) / 1e9));
     }
 
     /**
@@ -487,8 +561,12 @@ final class TorrentEngine {
         if (p.closed) return;
         try {
             note(p, p.handle.status());
-            widen(p);
-            pace(p);
+            if (p.roll != null) {
+                step(p);
+            } else {
+                widen(p);
+                pace(p);
+            }
             long now = System.currentTimeMillis();
             if (!p.filled && now - Math.max(p.dataAt, p.askedAt) > ASK_AGAIN_MS) { // look for others
                 p.askedAt = now;
@@ -501,6 +579,28 @@ final class TorrentEngine {
         exec.schedule(() -> tick(p), 500, TimeUnit.MILLISECONDS);
     }
 
+    private static void step(Play p) {
+        synchronized (p) {
+            if (p.closed || p.roll == null || session == null) return;
+            try {
+                p.roll.step(session);
+            } catch (IOException | RuntimeException e) {
+                AppLog.e("torrent", "sections: " + e.getMessage());
+                p.failed = new Failed("The torrent player had a problem.");
+            }
+        }
+    }
+
+    /** Deletes on this class's own thread, now and once more: the engine may still be writing. */
+    static void deleteSoon(File f) {
+        deleting.incrementAndGet();
+        exec.execute(() -> delete(f));
+        exec.schedule(() -> {
+            delete(f);
+            deleting.decrementAndGet();
+        }, 2, TimeUnit.SECONDS);
+    }
+
     private static void add(Play p) {
         if (p.closed) return;
         try {
@@ -508,17 +608,22 @@ final class TorrentEngine {
             idleStop = null;
             File root = p.root != null ? p.root : p.rule.root();
             p.dir = new File(root, p.name);
-            Failed full = p.link.size > 0 ? noRoom(p, p.link.size) : null;
-            if (full != null) {
-                if (p.roomTries++ >= ROOM_TRIES) throw full;
-                exec.schedule(() -> add(p), 500, TimeUnit.MILLISECONDS); // (deleting happens on this thread too)
-                return;
+            if (p.link.size > 0 && !fits(p, root, p.link.size)) {
+                if (deleting.get() > 0) { // the film before this one: that happens on this thread too
+                    exec.schedule(() -> add(p), 500, TimeUnit.MILLISECONDS);
+                    return;
+                }
+                File sections = p.root != null ? p.root : p.rule.sectionsRoot();
+                if (sections == null || !p.rule.gaps(existing(sections))
+                        || p.rule.free(existing(sections)) - SPARE_BYTES < TorrentRoll.leastRoom()) throw noRoom(p, p.link.size);
+                p.dir = new File(sections, p.name);
             }
+            p.saveDir = new File(p.dir, "s0");
             if (session == null) start();
-            p.dir.mkdirs();
+            p.saveDir.mkdirs();
             AddTorrentParams params = AddTorrentParams.parseMagnetUri(
                     p.url.replaceAll("&so=\\d+", "")); // (libtorrent would fetch that whole file; prepare() decides)
-            params.setSavePath(p.dir.getAbsolutePath());
+            params.setSavePath(p.saveDir.getAbsolutePath());
             params.setFlags(TorrentFlags.APPLY_IP_FILTER);
             ErrorCode ec = new ErrorCode(new org.libtorrent4j.swig.error_code());
             TorrentHandle h = new SessionHandle(session.swig()).addTorrent(params, ec);
@@ -571,7 +676,10 @@ final class TorrentEngine {
 
     private static void resume(Play p) {
         try {
-            if (p.handle != null && !p.closed) p.handle.resume();
+            synchronized (p) {
+                if (p.roll != null) p.roll.paused = false;
+                if (p.handle != null && !p.closed) p.handle.resume();
+            }
         } catch (RuntimeException ignored) {
         }
     }
@@ -580,13 +688,17 @@ final class TorrentEngine {
     private static void close(final Play p) {
         if (p.closed) return;
         p.closed = true;
+        deleting.incrementAndGet();
         exec.execute(() -> {
             try {
                 if (p.handle != null && session != null) session.remove(p.handle, SessionHandle.DELETE_FILES);
             } catch (RuntimeException e) {
                 AppLog.w("torrent", "couldn't remove: " + e.getMessage());
             }
-            if (p.dir != null) exec.schedule(() -> delete(p.dir), 2, TimeUnit.SECONDS); // (what the engine left)
+            exec.schedule(() -> { // (what the engine left)
+                if (p.dir != null) delete(p.dir);
+                deleting.decrementAndGet();
+            }, 2, TimeUnit.SECONDS);
             stopSoon(); // the next episode starts faster with the engine still running; otherwise it goes too
         });
     }

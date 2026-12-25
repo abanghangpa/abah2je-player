@@ -155,7 +155,7 @@ public class TorrentTest {
         byte[] out = new byte[length];
         for (int got = 0; got < length; ) {
             int n = (int) Math.min(length - got, TorrentEngine.await(p, pos + got));
-            try (RandomAccessFile in = new RandomAccessFile(p.file, "r")) {
+            try (RandomAccessFile in = new RandomAccessFile(TorrentEngine.file(p, pos + got), "r")) {
                 in.seek(pos + got);
                 in.readFully(out, got, n);
             }
@@ -258,7 +258,7 @@ public class TorrentTest {
         l.hash = "0123456789abcdef0123456789abcdef01234567";
         l.size = Long.MAX_VALUE / 2;
         try {
-            TorrentEngine.open(tmp.newFolder("cache"), owner, l.url(), () -> null);
+            TorrentEngine.open(tmp.newFolder("cache"), owner, l.url(), withRoom(200_000_000));
             fail();
         } catch (TorrentEngine.Failed e) {
             assertTrue(e.getMessage(), e.getMessage().contains("Pick a smaller one"));
@@ -273,6 +273,7 @@ public class TorrentTest {
         String url = share(film) + "&xl=" + film.length;
         final File small = tmp.newFolder("small"), big = tmp.newFolder("big");
         final long since = System.currentTimeMillis();
+        TorrentEngine.deleteSoon(tmp.newFolder("before")); // (takes 2 s)
         TorrentEngine.Play p = TorrentEngine.open(null, owner, url, new TorrentEngine.Rule() {
             @Override
             public String refusal() {
@@ -296,5 +297,87 @@ public class TorrentTest {
         assertArrayEquals(film, read(p, 0, film.length));
         assertEquals(0, small.list().length);
         assertEquals(1, big.list().length);
+    }
+
+    private static TorrentEngine.Rule withRoom(long bytes) {
+        return new TorrentEngine.Rule() {
+            @Override
+            public String refusal() {
+                return null;
+            }
+
+            @Override
+            public long free(File dir) {
+                return bytes;
+            }
+        };
+    }
+
+    /** What's really taken: the files have gaps. */
+    private static long taken(File f) throws IOException {
+        long n = 0;
+        File[] in = f.listFiles();
+        if (in != null) for (File x : in) n += taken(x);
+        else if (f.exists()) n = 512L * ((Number) Files.getAttribute(f.toPath(), "unix:blocks")).longValue();
+        return n;
+    }
+
+    /** 260 MB with room for 200: in sections of about 50 MB, never more than two and a bit on disk. */
+    @Test(timeout = 170_000)
+    public void playsInSectionsWhatDoesNotFit() throws Exception {
+        assumeTrue(engine);
+        byte[] film = random(260_000_007, 8);
+        String url = share(film);
+        File root = tmp.newFolder("cache");
+        TorrentEngine.Play p = TorrentEngine.open(root, owner, url, withRoom(TorrentEngine.SPARE_BYTES + 160_000_000));
+        assertTrue(p.roll != null);
+        final long[] most = {0};
+        final boolean[] over = {false};
+        Thread watch = new Thread(() -> {
+            while (!over[0]) {
+                try {
+                    most[0] = Math.max(most[0], taken(root));
+                    Thread.sleep(200);
+                } catch (Exception ignored) { // being deleted
+                }
+            }
+        });
+        watch.start();
+        try {
+            same(film, p, 0, 100_000); // what a player does to resume: the start, the index at the end, then its place
+            same(film, p, film.length - 70_000, 70_000);
+            for (int at = 90_000_000; at < 150_000_000; at += 5_000_000) same(film, p, at, 5_000_000);
+            // the player has enough for now: the rest of this section still comes, and the next one after it
+            for (int i = 0; i < 400 && p.here < 55_000_000; i++) Thread.sleep(100);
+            assertTrue("only " + p.here + " ahead", p.here >= 55_000_000);
+            same(film, p, 135_000_000, 5_000_000); // a little back, and far back
+            for (int at = 10_000_000; at < 65_000_000; at += 5_000_000) same(film, p, at, 5_000_000);
+            same(film, p, 6_000_000, 1_000_000); // just before where that jump went
+            same(film, p, 0, 100_000); // the start and the end are still here
+            same(film, p, film.length - 70_000, 70_000);
+            TorrentEngine.pause(owner);
+            assertTrue(p == TorrentEngine.open(root, owner, url, p.rule));
+            for (int at = 210_000_000; at < film.length; at += 5_000_000) same(film, p, at, Math.min(5_000_000, film.length - at));
+        } finally {
+            over[0] = true;
+            watch.join();
+        }
+        assertTrue("took " + most[0], most[0] < 175_000_000);
+        TorrentEngine.release(owner);
+        for (int i = 0; i < 100 && root.list().length > 0; i++) Thread.sleep(100);
+        assertEquals("nothing is left on disk", 0, root.list().length);
+    }
+
+    private static void same(byte[] film, TorrentEngine.Play p, int at, int n) throws IOException {
+        assertArrayEquals(Arrays.copyOfRange(film, at, at + n), read(p, at, n));
+    }
+
+    @Test
+    public void sectionsFitTheRoom() {
+        assertEquals(0, TorrentRoll.sectionBytes(100_000_000, 1 << 20));
+        assertTrue(TorrentRoll.sectionBytes(TorrentRoll.leastRoom(), 1 << 20) > 0);
+        long room = 1_300_000_000, each = TorrentRoll.sectionBytes(room, 4 << 20);
+        assertTrue("" + each, each > 380_000_000 && each <= 400_000_000 && each % (4 << 20) == 0);
+        assertEquals(0, TorrentRoll.sectionBytes(300_000_000, 32 << 20)); // pieces too big for it
     }
 }

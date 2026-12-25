@@ -12,6 +12,7 @@ import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.TransferListener;
 
 import java.io.IOException;
+import java.io.File;
 import java.io.RandomAccessFile;
 
 /** Gives the player a torrent's file, waiting for each piece to arrive (see {@link TorrentEngine}). */
@@ -21,6 +22,7 @@ final class TorrentSource extends BaseDataSource {
     private final TorrentEngine.Rule rule;
     private TorrentEngine.Play play;
     private RandomAccessFile in;
+    private File file;
     private Uri uri;
     private long pos, left, readable;
     private boolean started;
@@ -62,7 +64,12 @@ final class TorrentSource extends BaseDataSource {
         if (left == 0) return C.RESULT_END_OF_INPUT;
         if (readable == 0) {
             readable = TorrentEngine.await(play, pos);
-            if (in == null) in = new RandomAccessFile(play.file, "r"); // exists from its first piece on
+            File now = TorrentEngine.file(play, pos); // exists from its first piece on
+            if (!now.equals(file)) {
+                if (in != null) in.close(); // (a deleted file takes room for as long as it's open)
+                in = new RandomAccessFile(now, "r");
+                file = now;
+            }
             in.seek(pos);
         }
         int n = in.read(buffer, offset, (int) Math.min(length, Math.min(readable, left)));
@@ -87,6 +94,7 @@ final class TorrentSource extends BaseDataSource {
             if (in != null) in.close();
         } finally {
             in = null;
+            file = null;
             if (started) {
                 started = false;
                 transferEnded();

@@ -413,6 +413,16 @@ abstract class PlayerEngine extends PlayerControls {
         }
 
         @Override
+        public java.io.File sectionsRoot() {
+            return TorrentStorage.bestForSections(getApplicationContext());
+        }
+
+        @Override
+        public boolean gaps(java.io.File dir) {
+            return TorrentStorage.gaps(dir);
+        }
+
+        @Override
         public long free(java.io.File dir) {
             return TorrentStorage.free(getApplicationContext(), dir);
         }
