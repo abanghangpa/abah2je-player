@@ -302,6 +302,7 @@ abstract class PlayerEngine extends PlayerControls {
 
         @Override
         public void onTracksChanged(Tracks tracks) {
+            online.check();
             if (info.getVisibility() == View.VISIBLE) updateInfoText();
         }
 

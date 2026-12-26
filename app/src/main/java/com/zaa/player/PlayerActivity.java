@@ -197,6 +197,7 @@ public class PlayerActivity extends PlayerEngine {      // wait for rapid ▲▲
             subs.setUserDefaultTextSize();
         }
         registerNetworkCallback();
+        online.back();
         createPlayer();
         if (!list.isEmpty() && CastController.isPlaying(list.get(index))) showCasting(); // already on the TV
         else startChannel(false);
