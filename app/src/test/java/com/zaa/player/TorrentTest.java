@@ -319,6 +319,21 @@ public class TorrentTest {
         assertEquals(1, big.list().length);
     }
 
+    /** A busy device: the start has come before the app gets round to asking for more. The sharer mustn't hang up. */
+    @Test(timeout = 50_000)
+    public void staysConnectedWhenTheStartComesFirst() throws Exception {
+        assumeTrue(engine);
+        byte[] film = random(40_000_000, 10);
+        TorrentEngine.Play p = TorrentEngine.open(tmp.newFolder("cache"), owner, share(film), () -> null);
+        TorrentEngine.busy(2_500);
+        TorrentEngine.focus(p, p.firstPiece);
+        Thread.sleep(2_300);
+        assertTrue("the start is here", p.handle.havePiece(p.firstPiece));
+        assertFalse("looks finished", p.handle.status().isFinished());
+        assertTrue("nobody left", p.handle.status().numPeers() > 0);
+        assertArrayEquals(film, read(p, 0, film.length));
+    }
+
     private static TorrentEngine.Rule withRoom(long bytes) {
         return new TorrentEngine.Rule() {
             @Override

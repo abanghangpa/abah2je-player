@@ -48,6 +48,8 @@ final class TorrentEngine {
     private static final int TRICKLE = 48 * 1024;
     /** Half seconds to wait for room: the film before this one is deleted a moment after it's closed. */
     private static final int ROOM_TRIES = 8;
+    /** Someone who was going to send hasn't for this long: connect again. */
+    private static final long STUCK_MS = 12_000;
     static final long SPARE_BYTES = 300L << 20;
     private static final long FIND_MS = 60_000, ASK_AGAIN_MS = 45_000;
     static int idleStopS = 20; // (tests make it shorter)
@@ -126,7 +128,7 @@ final class TorrentEngine {
         /** For the screen. */
         volatile int peers, rate;
         private volatile long dataAt = System.currentTimeMillis();
-        private long bytes, askedAt = System.currentTimeMillis();
+        private long bytes, askedAt = System.currentTimeMillis(), shookAt;
         /** What's here from the player's place on without a gap, and whether that's all that's wanted for now. */
         volatile long here;
         volatile boolean filled;
@@ -457,7 +459,7 @@ final class TorrentEngine {
      * Hurries the pieces from {@code piece} on. After a start or a jump only what's needed to play is asked
      * for (see {@link #widen}): anything else would share the connection with it and hold it up.
      */
-    private static void focus(Play p, int piece) {
+    static void focus(Play p, int piece) {
         synchronized (p) {
             if (piece == p.focus) return;
             TorrentHandle h = p.handle;
@@ -486,7 +488,9 @@ final class TorrentEngine {
         Priority[] all = new Priority[p.pieces];
         java.util.Arrays.fill(all, Priority.IGNORE);
         for (int i = p.firstPiece; i <= p.lastPiece; i++) {
-            if (starting) all[i] = i >= p.focus && i <= p.startTo ? Priority.TOP_PRIORITY : Priority.IGNORE;
+            // (never nothing for the rest: a download that has all it wants looks finished, the others hang up on it,
+            // and it takes a while to be connected again)
+            if (starting) all[i] = i >= p.focus && i <= p.startTo ? Priority.TOP_PRIORITY : Priority.LOW;
             else all[i] = i >= p.focus && i <= p.aheadTo ? Priority.DEFAULT : Priority.LOW;
         }
         // many files keep their index at the end, and need it before they can start
@@ -567,10 +571,25 @@ final class TorrentEngine {
                 p.handle.forceReannounce();
                 p.handle.forceDHTAnnounce();
             }
+            if (!p.filled && now - Math.max(p.dataAt, p.shookAt) > STUCK_MS && stuck(p)) {
+                p.shookAt = now + STUCK_MS;
+                AppLog.i("torrent", "nothing comes from a device that said it would: connecting again");
+                p.handle.pause(); // hangs up; what has come is kept
+                p.handle.resume();
+            }
         } catch (RuntimeException e) {
             AppLog.w("torrent", "pace: " + e.getMessage());
         }
         exec.schedule(() -> tick(p), 500, TimeUnit.MILLISECONDS);
+    }
+
+    /** Did someone let us download, and then send nothing? A connection can hang like that for good. */
+    private static boolean stuck(Play p) {
+        for (org.libtorrent4j.PeerInfo i : p.handle.peerInfo()) {
+            boolean interesting = (i.flags() & 1) != 0, refuses = (i.flags() & 1 << 3) != 0, late = (i.flags() & 1 << 12) != 0;
+            if (interesting && !refuses && late) return true;
+        }
+        return false;
     }
 
     private static void step(Play p) {
@@ -685,6 +704,16 @@ final class TorrentEngine {
                 if (p.dir != null) sureDeleted(p, 5);
             }, 2, TimeUnit.SECONDS);
             stopSoon(); // the next episode starts faster with the engine still running; otherwise it goes too
+        });
+    }
+
+    /** For tests: keeps the engine's own thread from doing anything else. */
+    static void busy(long ms) {
+        exec.execute(() -> {
+            try {
+                Thread.sleep(ms);
+            } catch (InterruptedException ignored) {
+            }
         });
     }
 
