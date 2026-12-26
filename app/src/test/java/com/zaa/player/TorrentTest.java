@@ -325,12 +325,19 @@ public class TorrentTest {
         assumeTrue(engine);
         byte[] film = random(40_000_000, 10);
         TorrentEngine.Play p = TorrentEngine.open(tmp.newFolder("cache"), owner, share(film), () -> null);
-        TorrentEngine.busy(2_500);
-        TorrentEngine.focus(p, p.firstPiece);
-        Thread.sleep(2_300);
-        assertTrue("the start is here", p.handle.havePiece(p.firstPiece));
-        assertFalse("looks finished", p.handle.status().isFinished());
-        assertTrue("nobody left", p.handle.status().numPeers() > 0);
+        // the start comes before the engine gets round to asking for more
+        java.util.concurrent.CountDownLatch later = new java.util.concurrent.CountDownLatch(1);
+        TorrentEngine.busy(later);
+        try {
+            TorrentEngine.focus(p, p.firstPiece);
+            for (int i = 0; i < 200 && !p.handle.havePiece(p.firstPiece); i++) Thread.sleep(100);
+            assertTrue("the start is here", p.handle.havePiece(p.firstPiece));
+            Thread.sleep(1_500); // and what else was asked for with it
+            assertFalse("looks finished", p.handle.status().isFinished());
+            assertTrue("nobody left", p.handle.status().numPeers() > 0);
+        } finally {
+            later.countDown();
+        }
         assertArrayEquals(film, read(p, 0, film.length));
     }
 
