@@ -144,6 +144,7 @@ abstract class PlayerEngine extends PlayerControls {
         applyCaptionPreference();
         setupLeveller();
 
+        movie.applySpeed();
         playerView.setPlayer(player);
         playerView.setResizeMode(RESIZE_MODES[resizeIdx]);
         player.addListener(playerListener);
@@ -469,6 +470,7 @@ abstract class PlayerEngine extends PlayerControls {
 
     void startChannel(boolean asHls) {
         if (player == null) return;
+        movie.applySpeed();
         // (set even when nothing plays: a film's saved place must never go to another film)
         theatrePlaying = null;
         final boolean torrent = TorrentLink.is(list.get(index).url);

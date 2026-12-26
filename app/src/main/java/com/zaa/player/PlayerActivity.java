@@ -296,6 +296,8 @@ public class PlayerActivity extends PlayerEngine {      // wait for rapid ▲▲
 
     /** OK was held down long enough to open the menu: its release does nothing more. */
     boolean okHeld;
+    /** OK was pressed to jump in a film: holding and releasing it does nothing more. */
+    boolean okDone;
 
     static boolean isOk(int code) {
         return code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
@@ -319,6 +321,10 @@ public class PlayerActivity extends PlayerEngine {      // wait for rapid ▲▲
     @Override
     public void onBackPressed() {
         // remote on the buttons: Back closes them first, the next Back leaves the player
+        if (movie != null && movie.moving()) {
+            movie.cancel(); // moving along a film: stay where it was
+            return;
+        }
         if (remoteNav && controls.getVisibility() == View.VISIBLE) {
             hideControls();
             return;
@@ -332,11 +338,23 @@ public class PlayerActivity extends PlayerEngine {      // wait for rapid ▲▲
             int code = event.getKeyCode();
             boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
 
+            // a film: OK jumps to the place picked with the arrows without waiting
+            if (isOk(code) && down && event.getRepeatCount() == 0 && movie.moving() && !movie.onButton()) {
+                movie.commit();
+                okDone = true;
+                return true;
+            }
+            if (isOk(code) && okDone) { // the rest of that press
+                if (!down) okDone = false;
+                return true;
+            }
+            if (movie.key(event, remoteNav && controls.getVisibility() == View.VISIBLE)) return true;
+
             // controls opened with OK: arrows move between the buttons and OK presses the one selected
             if (remoteNav && controls.getVisibility() == View.VISIBLE && (isArrow(code) || isOk(code))) {
                 if (down) keepControlsUp();
                 if (!focusInControls()) {
-                    if (down) ctlPause.requestFocus();
+                    if (down) focusPlay();
                     return true;
                 }
                 return super.dispatchKeyEvent(event);
@@ -395,6 +413,7 @@ public class PlayerActivity extends PlayerEngine {      // wait for rapid ▲▲
                     return true;
                 case KeyEvent.KEYCODE_INFO:
                     showInfo();
+                    if (inTheatre()) showDetails();
                     return true;
                 case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
                 case KeyEvent.KEYCODE_SPACE:

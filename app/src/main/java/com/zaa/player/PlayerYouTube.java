@@ -307,6 +307,13 @@ abstract class PlayerYouTube extends PlayerScreenTime {
         return showKey.equals(IntroSkip.showKey(list.get(n).name)) ? n : -1;
     }
 
+    /** The item before this one in the list when it's another episode of the same show, else -1. */
+    int previousEpisodeIndex() {
+        int n = index - 1;
+        if (showKey == null || n < 0) return -1;
+        return showKey.equals(IntroSkip.showKey(list.get(n).name)) ? n : -1;
+    }
+
     /** which: 0 intro start, 1 intro end, 2 credits start, -1 clear all. */
     void saveMark(int which, long posMs) {
         if (showKey == null || player == null) return;
