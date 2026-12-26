@@ -463,6 +463,6 @@ abstract class PlayerTracks extends PlayerRecovery {
         resizeIdx = (resizeIdx + 1) % RESIZE_MODES.length;
         playerView.setResizeMode(RESIZE_MODES[resizeIdx]);
         Store.rememberResize(this, keyOf(originalOf(list.get(index))), resizeIdx);
-        Toast.makeText(this, RESIZE_NAMES[resizeIdx] + " (remembered for this channel)", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, RESIZE_NAMES[resizeIdx] + (inTheatre() ? " (remembered for this title)" : " (remembered for this channel)"), Toast.LENGTH_SHORT).show();
     }
 }

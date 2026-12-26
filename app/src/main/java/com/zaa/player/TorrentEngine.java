@@ -707,11 +707,11 @@ final class TorrentEngine {
         });
     }
 
-    /** For tests: keeps the engine's own thread from doing anything else. */
-    static void busy(long ms) {
+    /** For tests: keeps the engine's own thread from doing anything else until then. */
+    static void busy(java.util.concurrent.CountDownLatch until) {
         exec.execute(() -> {
             try {
-                Thread.sleep(ms);
+                until.await(30, java.util.concurrent.TimeUnit.SECONDS);
             } catch (InterruptedException ignored) {
             }
         });

@@ -36,6 +36,7 @@ abstract class PlayerControls extends PlayerYouTube {
     android.widget.ImageButton ctlPause;
     View ctlRewind, ctlLive;
     LogoView ctlLogo;
+    MovieControls movie;
     final Runnable controlsTick = new Runnable() {
         @Override
         public void run() {
@@ -419,8 +420,9 @@ abstract class PlayerControls extends PlayerYouTube {
             ((android.view.ViewGroup) controls).setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         }
         updateInfoText();
-        // phone: the controls say enough; TV: the stream details show with them
-        info.setVisibility(isTv() ? View.VISIBLE : View.GONE);
+        // phone: the controls say enough; TV: the stream details show with them, but not over a film that plays
+        // (there they're under More)
+        info.setVisibility(isTv() && !(inTheatre() && hasBeenReady()) ? View.VISIBLE : View.GONE);
         controls.setVisibility(View.VISIBLE);
         updateControls();
         handler.removeCallbacks(controlsTick);
@@ -435,8 +437,13 @@ abstract class PlayerControls extends PlayerYouTube {
         showInfo();
         remoteNav = true;
         ((android.view.ViewGroup) controls).setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
-        ctlPause.requestFocus();
+        focusPlay();
         keepControlsUp();
+    }
+
+    void focusPlay() {
+        if (inTheatre()) movie.focusPlay();
+        else ctlPause.requestFocus();
     }
 
     /** The remote is in use on the controls: keep them up a while longer. */
@@ -451,6 +458,7 @@ abstract class PlayerControls extends PlayerYouTube {
         controls.setVisibility(View.GONE);
         info.setVisibility(View.GONE);
         remoteNav = false;
+        skipButton.setTranslationY(0);
     }
 
     static final long REMOTE_HIDE_MS = 8000;
@@ -492,12 +500,10 @@ abstract class PlayerControls extends PlayerYouTube {
             if (!remoteNav) showInfo();
         });
         findViewById(R.id.ctlMore).setOnClickListener(v -> showPlayerMenu());
+        movie = new MovieControls(this);
         ctlRewind.setOnClickListener(v -> seekBy(-30_000));
         ctlPause.setOnClickListener(v -> togglePause());
-        ctlLive.setOnClickListener(v -> {
-            if (inTheatre()) showJumpTo();
-            else goLive();
-        });
+        ctlLive.setOnClickListener(v -> goLive());
     }
 
     android.graphics.drawable.GradientDrawable roundRect(int color, float radiusDp) {
@@ -564,13 +570,8 @@ abstract class PlayerControls extends PlayerYouTube {
             boolean atLive = behind < 15_000;
             ctlBehind.setText(atLive ? "Live" : formatBehind(behind) + " behind live");
             ctlLive.setEnabled(!atLive);
-            if (inTheatre()) { // a film: where you are in it, instead of how far behind live
-                ctlBehind.setText(clock(pos) + " / " + clock(dur));
-                ctlLive.setEnabled(true);
-            }
         }
-        ((TextView) ctlLive).setText(inTheatre() ? "Jump to…" : "Go to live");
-        findViewById(R.id.ctlLiveBadge).setVisibility(inTheatre() ? View.GONE : View.VISIBLE);
+        movie.update();
     }
 
     /** The channel's stable number (same as on the main screen), else its place in this list. */

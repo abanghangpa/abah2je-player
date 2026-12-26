@@ -226,7 +226,8 @@ abstract class MainSetupShare extends MainParental {
         android.widget.ScrollView sv = new android.widget.ScrollView(this);
         sv.addView(tv);
         android.app.AlertDialog box = new TvDialog(this)
-                .setTitle(problemsOnly ? "Logs: problems only (newest first)" : "Logs (newest first)")
+                .setTitle((problemsOnly ? "Logs: problems only (newest first)" : "Logs (newest first)")
+                        + (Tv.is(this) ? "   ▲▼ scroll   ◀▶ buttons" : ""))
                 .setView(sv)
                 .setPositiveButton("Share", (d, w) -> shareLogs())
                 .setNeutralButton(problemsOnly ? "Show all" : "Problems only", (d, w) -> showLogs(!problemsOnly))

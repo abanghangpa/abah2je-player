@@ -256,8 +256,10 @@ abstract class PlayerBase extends Activity {
     abstract void showInfo();
 
     /** How to open the full player menu, in the words of this device: remote on a TV, touch on a phone. */
+    abstract boolean inTheatre();
+
     String menuHint() {
-        return isTv() ? "Hold OK (or ⋯ in the controls)" : "Hold the screen (or MENU)";
+        return isTv() ? inTheatre() ? "Hold OK (or More in the controls)" : "Hold OK (or ⋯ in the controls)" : "Hold the screen (or MENU)";
     }
     abstract void updateControls();
     abstract int nextEpisodeIndex();
