@@ -52,6 +52,7 @@ abstract class MainOffline extends MainGroups {
         if (!inFront || lib.offlineList.isEmpty() || loadingCount > 0) return;
         final boolean first = !offlineCheckedThisLaunch;
         offlineCheckedThisLaunch = true;
+        if (WrongClock.behind()) return; // every secure link would look offline; checked once the clock is set
         long now = System.currentTimeMillis();
         List<Channel> dueEvents = new ArrayList<>();
         List<Channel> dueNormal = new ArrayList<>();
@@ -135,6 +136,7 @@ abstract class MainOffline extends MainGroups {
     void startSweep() {
         // the list can also be rebuilt while the player is open: onResume starts the checks once we're back
         if (!inFront || !Store.sweepEnabled(this) || lib.all.isEmpty() || isFinishing()) return;
+        if (WrongClock.behind()) return; // every secure link would look offline; starts once the clock is set
         if (!sweeping.compareAndSet(false, true)) return;
         final int gen = sweepGen.incrementAndGet(); // older workers notice and stop
         final Set<String> favSnapshot = new HashSet<>(favs);
@@ -201,7 +203,7 @@ abstract class MainOffline extends MainGroups {
                 if (c == null) c = sweepQueue.pollFirst();
                 if (c == null) break; // all done
                 if (!wantsSweep(st, c)) continue;
-                long start = System.currentTimeMillis();
+                long start = WrongClock.ticks();
                 Source s = sourcesById.get(lib.sourceIdOf.get(c));
                 int r = StreamProbe.check(c.url, StreamHeaders.forChannel(c, s != null ? s.userAgent : null));
                 if (r == StreamProbe.PROTECTED && hasLicence(c, s)) r = StreamProbe.ONLINE; // licensed DRM plays
@@ -225,7 +227,7 @@ abstract class MainOffline extends MainGroups {
                 int n = sweptNow.incrementAndGet();
                 if (n % 100 == 0) st.save();
                 if (n % 25 == 0) runOnUiThread(this::onSweepProgress);
-                long rest = SWEEP_MIN_MS_PER_CHECK - (System.currentTimeMillis() - start);
+                long rest = SWEEP_MIN_MS_PER_CHECK - (WrongClock.ticks() - start);
                 if (rest > 0) Thread.sleep(rest);
             }
         } catch (InterruptedException ignored) {
@@ -237,7 +239,7 @@ abstract class MainOffline extends MainGroups {
                 st.save();
                 if (thisRound > 0) runOnUiThread(() -> {
                     if (isFinishing()) return;
-                    lastSweepRebuild = System.currentTimeMillis();
+                    lastSweepRebuild = WrongClock.ticks();
                     rebuildGroups(); // show the final results
                 });
             }
@@ -248,7 +250,7 @@ abstract class MainOffline extends MainGroups {
     void onSweepProgress() {
         if (isFinishing()) return;
         updateStatus();
-        long now = System.currentTimeMillis();
+        long now = WrongClock.ticks();
         if (now - lastSweepRebuild > 30_000 && !building) {
             lastSweepRebuild = now;
             rebuildGroups();

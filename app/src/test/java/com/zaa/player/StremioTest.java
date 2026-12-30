@@ -89,6 +89,12 @@ public class StremioTest {
         assertEquals(1, items.size());
         assertEquals("Dune (2021)", items.get(0).title());
         assertEquals("tt1", items.get(0).videoId);
+        assertEquals("", items.get(0).about + items.get(0).facts); // none sent: nothing shown
+        Stremio.Item full = Stremio.parseItems(new JSONObject("{\"metas\":[{\"id\":\"tt2\",\"type\":\"movie\","
+                + "\"name\":\"Heat\",\"description\":\" A thief and a detective. \",\"imdbRating\":\"8.3\","
+                + "\"runtime\":\"170 min\",\"genre\":[\"Action\",\"Crime\",\"Drama\",\"Thriller\"]}]}")).get(0);
+        assertEquals("A thief and a detective.", full.about);
+        assertEquals("★ 8.3 · 170 min · Action, Crime, Drama", full.facts);
 
         List<Stremio.Video> v = Stremio.parseVideos(new JSONObject("{\"meta\":{\"videos\":["
                 + "{\"id\":\"s:0:1\",\"season\":0,\"episode\":1,\"name\":\"Special\"},"

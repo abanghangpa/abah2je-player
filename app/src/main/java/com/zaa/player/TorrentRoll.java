@@ -163,7 +163,7 @@ final class TorrentRoll {
         meet();
         Section here = around(at);
         if (dirOf(at) == null && !wanted(at)) { // (in no section, or in a gap of one that isn't being fetched)
-            long now = System.currentTimeMillis();
+            long now = WrongClock.ticks();
             if (waitingFor != at) {
                 waitingFor = at;
                 waitingSince = now;

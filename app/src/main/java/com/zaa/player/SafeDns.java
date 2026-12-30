@@ -105,7 +105,7 @@ public final class SafeDns implements Dns {
     /** {@code host}'s addresses from a DoH service, or an empty list if none answered. */
     private List<InetAddress> doh(String host) {
         Cached c = cache.get(host);
-        if (c != null && c.until > System.currentTimeMillis()) return c.addrs;
+        if (c != null && c.until > WrongClock.ticks()) return c.addrs;
         for (String resolver : RESOLVERS) {
             Request req = new Request.Builder()
                     .url(resolver + host)
@@ -118,7 +118,7 @@ public final class SafeDns implements Dns {
                 List<InetAddress> out = new ArrayList<>();
                 for (String ip : a.ips) out.add(InetAddress.getByName(ip)); // IP literal: no lookup
                 out = Collections.unmodifiableList(out);
-                cache.put(host, new Cached(out, System.currentTimeMillis() + a.ttlSeconds * 1000L));
+                cache.put(host, new Cached(out, WrongClock.ticks() + a.ttlSeconds * 1000L));
                 return out;
             } catch (Exception ignored) {
                 // try the next service

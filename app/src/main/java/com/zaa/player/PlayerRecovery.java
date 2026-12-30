@@ -306,7 +306,8 @@ abstract class PlayerRecovery extends PlayerTheatre {
         final int token = ++netCheckToken;
         final String codeName = e.getErrorCodeName() + failureHint(list.get(index), e);
         netExec.execute(() -> {
-            final boolean online = NetCheck.hasInternet(getApplicationContext());
+            // (with a wrong clock secure links are refused: that's not the channel's fault either)
+            final boolean online = !clockAtFault(failing.url) && NetCheck.hasInternet(getApplicationContext());
             // look inside the stream: encrypted channels answer normally but can't play here.
             // Local links (localhost / LAN) are checked too: they work without internet.
             final int probe = (online || local) ? StreamProbe.check(failing.url,
@@ -425,7 +426,7 @@ abstract class PlayerRecovery extends PlayerTheatre {
     // =====================================================================================
 
     void onRebuffer() {
-        long now = System.currentTimeMillis();
+        long now = WrongClock.ticks();
         rebufferTimes.add(now);
         while (!rebufferTimes.isEmpty() && now - rebufferTimes.get(0) > 60_000) rebufferTimes.remove(0);
         if (rebufferTimes.size() >= 3) offerBackup("keeps stalling", false);

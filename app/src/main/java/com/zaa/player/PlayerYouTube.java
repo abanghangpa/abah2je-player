@@ -205,7 +205,7 @@ abstract class PlayerYouTube extends PlayerScreenTime {
         int mode = Store.adBreakMode(this);
         long[] b = null;
         if (mode != 0 && !adBreaks.isEmpty() && player.isCurrentMediaItemLive()
-                && System.currentTimeMillis() >= unmutedUntilMs) {
+                && WrongClock.ticks() >= unmutedUntilMs) {
             b = AdBreaks.at(adBreaks, player.getCurrentPosition() * 1000L);
         }
         if (b == null) {
@@ -235,7 +235,7 @@ abstract class PlayerYouTube extends PlayerScreenTime {
         if (player == null) return;
         long[] b = AdBreaks.at(adBreaks, player.getCurrentPosition() * 1000L);
         long left = b != null ? Math.max(0, b[1] / 1000 - player.getCurrentPosition()) : 60_000;
-        unmutedUntilMs = System.currentTimeMillis() + left + 2_000;
+        unmutedUntilMs = WrongClock.ticks() + left + 2_000;
         endAdBreak();
     }
 

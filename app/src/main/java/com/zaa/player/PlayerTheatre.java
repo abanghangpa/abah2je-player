@@ -61,6 +61,10 @@ abstract class PlayerTheatre extends PlayerDataMeter {
                 if (player == null || token != ytToken || forIndex != index) return; // moved on
                 if (links == null) {
                     AppLog.w("theatre", "no answer: " + failure);
+                    if (WrongClock.behind()) {
+                        waitForNetwork(); // the add-on can't be asked until the clock is set
+                        return;
+                    }
                     showError("Couldn't get links for " + item.name + "\n" + failure
                             + "\n\nCheck your connection, or your add-on's setup.");
                     return;
@@ -117,7 +121,7 @@ abstract class PlayerTheatre extends PlayerDataMeter {
         final int token = ++netCheckToken;
         showError("Checking your connection…");
         netExec.execute(() -> {
-            final boolean online = local || NetCheck.hasInternet(getApplicationContext());
+            final boolean online = local || !clockAtFault(link.url) && NetCheck.hasInternet(getApplicationContext());
             handler.post(() -> {
                 if (player == null || token != netCheckToken || forIndex != index || list.get(index) != link) return;
                 if (!online) {

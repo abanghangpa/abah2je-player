@@ -63,17 +63,17 @@ final class DlnaTv implements CastController.TvTarget {
             try (DatagramSocket sock = new DatagramSocket()) {
                 sock.setSoTimeout(400);
                 InetAddress group = InetAddress.getByName(CastProtocol.SSDP_ADDRESS);
-                long end = System.currentTimeMillis() + ms;
+                long end = WrongClock.ticks() + ms;
                 long nextSearch = 0;
                 byte[] buf = new byte[4096];
-                while (System.currentTimeMillis() < end) {
-                    if (System.currentTimeMillis() >= nextSearch) { // ask a few times: UDP gets lost
+                while (WrongClock.ticks() < end) {
+                    if (WrongClock.ticks() >= nextSearch) { // ask a few times: UDP gets lost
                         for (String st : new String[]{"urn:schemas-upnp-org:device:MediaRenderer:1",
                                 CastProtocol.AVTRANSPORT}) {
                             byte[] msg = CastProtocol.mSearch(st).getBytes(StandardCharsets.US_ASCII);
                             sock.send(new DatagramPacket(msg, msg.length, group, CastProtocol.SSDP_PORT));
                         }
-                        nextSearch = System.currentTimeMillis() + 1500;
+                        nextSearch = WrongClock.ticks() + 1500;
                     }
                     try {
                         DatagramPacket p = new DatagramPacket(buf, buf.length);

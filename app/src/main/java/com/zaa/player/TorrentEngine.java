@@ -127,8 +127,8 @@ final class TorrentEngine {
         private Priority[] asked;
         /** For the screen. */
         volatile int peers, rate;
-        private volatile long dataAt = System.currentTimeMillis();
-        private long bytes, askedAt = System.currentTimeMillis(), shookAt;
+        private volatile long dataAt = WrongClock.ticks();
+        private long bytes, askedAt = WrongClock.ticks(), shookAt;
         /** What's here from the player's place on without a gap, and whether that's all that's wanted for now. */
         volatile long here;
         volatile boolean filled;
@@ -185,7 +185,7 @@ final class TorrentEngine {
                 exec.execute(() -> add(p));
             }
         }
-        long since = System.currentTimeMillis();
+        long since = WrongClock.ticks();
         while (true) {
             check(p);
             if (p.ready) return p;
@@ -202,7 +202,7 @@ final class TorrentEngine {
                     throw gone(p, e);
                 }
             }
-            if (!rule.patient() && System.currentTimeMillis() - since > FIND_MS) throw new Failed("Nobody is sharing this torrent right now.");
+            if (!rule.patient() && WrongClock.ticks() - since > FIND_MS) throw new Failed("Nobody is sharing this torrent right now.");
             sleep(50);
         }
     }
@@ -288,7 +288,7 @@ final class TorrentEngine {
     static String progress(Object owner) {
         Play p = current;
         if (p == null || p.owner != owner || p.closed) return null;
-        long quiet = (System.currentTimeMillis() - p.dataAt) / 1000;
+        long quiet = (WrongClock.ticks() - p.dataAt) / 1000;
         String wait = quiet < 30 ? "" : "\nNothing has arrived for " + quiet + " s. Still trying. You can pick another link in the menu.";
         if (p.peers == 0) return "Looking for devices that have this film…" + wait;
         return (p.percent >= 0 && p.percent < 100 ? "Loading ahead so it plays without stopping: " + p.percent + "%\n" : "") + "From " + p.peers + (p.peers == 1 ? " device" : " devices") + " · "
@@ -357,7 +357,7 @@ final class TorrentEngine {
     private static void note(Play p, TorrentStatus s) {
         p.peers = s.numPeers();
         p.rate = s.downloadPayloadRate();
-        long now = System.currentTimeMillis(), got = s.totalPayloadDownload();
+        long now = WrongClock.ticks(), got = s.totalPayloadDownload();
         if (got != p.bytes) {
             p.bytes = got;
             p.dataAt = now;
@@ -565,7 +565,7 @@ final class TorrentEngine {
                 widen(p);
                 pace(p);
             }
-            long now = System.currentTimeMillis();
+            long now = WrongClock.ticks();
             if (!p.filled && now - Math.max(p.dataAt, p.askedAt) > ASK_AGAIN_MS) { // look for others
                 p.askedAt = now;
                 p.handle.forceReannounce();
@@ -731,7 +731,7 @@ final class TorrentEngine {
     /** Someone is browsing films: joins the network now, as finding the first devices takes a while. */
     static void warm(Rule rule) {
         warmRule = rule;
-        warmUntil = System.currentTimeMillis() + WARM_MS;
+        warmUntil = WrongClock.ticks() + WARM_MS;
         exec.execute(() -> {
             if (session != null || !warm()) return;
             try {
@@ -755,7 +755,7 @@ final class TorrentEngine {
 
     private static boolean warm() {
         Rule rule = warmRule;
-        return rule != null && System.currentTimeMillis() < warmUntil && rule.refusal() == null;
+        return rule != null && WrongClock.ticks() < warmUntil && rule.refusal() == null;
     }
 
     private static void stopSoon() {

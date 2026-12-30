@@ -55,6 +55,10 @@ final class Stremio {
         String type, id, name, year = "", poster;
         /** What to ask links for when it isn't a show with episodes. */
         String videoId;
+        /** The synopsis, or "". */
+        String about = "";
+        /** "★ 7.7 · 143 min · Action, Comedy", or "". */
+        String facts = "";
 
         String title() {
             return year.isEmpty() ? name : name + " (" + year + ")";
@@ -197,13 +201,34 @@ final class Stremio {
                 + (extra.length() > 0 ? "/" + extra : "") + ".json";
     }
 
+    /** A title's synopsis and facts, for one whose catalog didn't send them; null when nobody knows it. */
+    static Item details(Addon a, String type, String id) throws IOException {
+        IOException failed = null;
+        for (String base : metaBases(a, id)) {
+            try {
+                JSONObject m = get(base + "/meta/" + enc(type) + "/" + enc(id) + ".json").optJSONObject("meta");
+                Item it = m == null ? null : parseItem(m);
+                if (it != null && !it.about.isEmpty()) return it;
+            } catch (IOException e) {
+                failed = e;
+            }
+        }
+        if (failed != null) throw failed;
+        return null;
+    }
+
+    /** Who to ask about a title: the add-on itself when it can tell, then Cinemeta for IMDb numbers. */
+    private static List<String> metaBases(Addon a, String id) {
+        List<String> bases = new ArrayList<>();
+        if (a.meta) bases.add(a.base);
+        if (id.startsWith("tt")) bases.add(CINEMETA);
+        return bases;
+    }
+
     /** A show's episodes in order; empty when it has none (it's then played as a single film). */
     static List<Video> episodes(Addon a, Item item) throws IOException {
         IOException failed = null;
-        List<String> bases = new ArrayList<>();
-        if (a.meta) bases.add(a.base);
-        if (item.id.startsWith("tt")) bases.add(CINEMETA);
-        for (String base : bases) {
+        for (String base : metaBases(a, item.id)) {
             try {
                 List<Video> v = parseVideos(get(base + "/meta/" + enc(item.type) + "/" + enc(item.id) + ".json"));
                 if (!v.isEmpty()) return v;
@@ -276,21 +301,34 @@ final class Stremio {
         JSONArray metas = o.optJSONArray("metas");
         for (int i = 0; metas != null && i < metas.length(); i++) {
             JSONObject m = metas.optJSONObject(i);
-            if (m == null) continue;
-            Item it = new Item();
-            it.id = str(m, "id");
-            it.type = str(m, "type");
-            it.name = str(m, "name");
-            if (it.id.isEmpty() || it.type.isEmpty() || it.name.isEmpty()) continue;
-            it.year = str(m, "releaseInfo");
-            if (it.year.isEmpty()) it.year = str(m, "year");
-            it.poster = str(m, "poster");
-            JSONObject hints = m.optJSONObject("behaviorHints");
-            it.videoId = hints != null ? str(hints, "defaultVideoId") : "";
-            if (it.videoId.isEmpty()) it.videoId = it.id;
-            out.add(it);
+            Item it = m == null ? null : parseItem(m);
+            if (it != null) out.add(it);
         }
         return out;
+    }
+
+    private static Item parseItem(JSONObject m) {
+        Item it = new Item();
+        it.id = str(m, "id");
+        it.type = str(m, "type");
+        it.name = str(m, "name");
+        if (it.id.isEmpty() || it.type.isEmpty() || it.name.isEmpty()) return null;
+        it.year = str(m, "releaseInfo");
+        if (it.year.isEmpty()) it.year = str(m, "year");
+        it.poster = str(m, "poster");
+        JSONObject hints = m.optJSONObject("behaviorHints");
+        it.videoId = hints != null ? str(hints, "defaultVideoId") : "";
+        if (it.videoId.isEmpty()) it.videoId = it.id;
+        it.about = str(m, "description").trim();
+        List<String> facts = new ArrayList<>();
+        String rating = str(m, "imdbRating");
+        if (!rating.isEmpty() && !rating.equals("0")) facts.add("★ " + rating);
+        String runtime = str(m, "runtime");
+        if (!runtime.isEmpty()) facts.add(runtime);
+        List<String> genres = strings(m.optJSONArray(m.optJSONArray("genres") != null ? "genres" : "genre"));
+        if (!genres.isEmpty()) facts.add(String.join(", ", genres.subList(0, Math.min(3, genres.size()))));
+        it.facts = String.join(" · ", facts);
+        return it;
     }
 
     static List<Video> parseVideos(JSONObject o) {

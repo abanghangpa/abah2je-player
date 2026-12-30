@@ -168,7 +168,7 @@ abstract class PlayerBase extends Activity {
             if (!waitingForNetwork) return;
             final int token = netCheckToken;
             netExec.execute(() -> {
-                final boolean online = NetCheck.hasInternet(getApplicationContext());
+                final boolean online = !WrongClock.behind() && NetCheck.hasInternet(getApplicationContext());
                 handler.post(() -> {
                     if (token != netCheckToken || !waitingForNetwork) return;
                     if (online) resumeAfterNetwork();
@@ -224,7 +224,7 @@ abstract class PlayerBase extends Activity {
 
     /** Remembers a failed video; true when 3+ different videos failed as "not available" within 15 minutes. */
     static synchronized boolean noteYouTubeFailure(String url, Exception e) {
-        long now = System.currentTimeMillis();
+        long now = WrongClock.ticks();
         String what = e == null ? "" : e.getClass().getSimpleName();
         if (!what.contains("ContentNotAvailable") && !what.contains("Extraction") && !what.contains("Parsing")) {
             return false; // private, age-restricted, region… are about that one video

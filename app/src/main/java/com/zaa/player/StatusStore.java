@@ -70,6 +70,7 @@ public final class StatusStore {
             instance = new StatusStore(new File(app.getFilesDir(), "status.tsv"));
             instance.load();
             instance.importOldOffline(app);
+            instance.forgetWrongClock(app);
         }
         return instance;
     }
@@ -113,6 +114,28 @@ public final class StatusStore {
         save();
     }
 
+    /**
+     * Channels marked offline while the device's clock was wrong (before the app was even installed) weren't
+     * offline: their secure links were refused. Left like that they'd count as dead for years.
+     */
+    private void forgetWrongClock(Context c) {
+        try {
+            forgetOfflineBefore(c.getPackageManager().getPackageInfo(c.getPackageName(), 0).firstInstallTime);
+        } catch (Exception ignored) {
+        }
+    }
+
+    synchronized void forgetOfflineBefore(long installedAt) {
+        java.util.Iterator<Entry> it = map.values().iterator();
+        while (it.hasNext()) {
+            Entry e = it.next();
+            if (e.state != OFFLINE || e.since >= installedAt - 24 * 3600_000L) continue;
+            it.remove();
+            dirty = true;
+            version++;
+        }
+    }
+
     /** Current change counter, or -1 if the store hasn't been loaded yet (never blocks). */
     public static int versionIfLoaded() {
         StatusStore s = instance;
@@ -153,7 +176,7 @@ public final class StatusStore {
     }
 
     public synchronized void setOffline(Channel c) {
-        if (c.key == null) return;
+        if (c.key == null || WrongClock.behind()) return; // (with a wrong clock every secure link fails)
         long now = System.currentTimeMillis();
         int h = c.url.hashCode();
         Entry prev = map.get(c.key);
