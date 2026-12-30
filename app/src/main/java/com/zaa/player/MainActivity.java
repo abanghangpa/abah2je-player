@@ -37,6 +37,7 @@ public class MainActivity extends MainSettings {
         }
     };
     static long pausedAt;
+    private android.content.BroadcastReceiver clockSet;
     final Runnable commitNumber = this::goToTypedNumber;
     final Map<String, View[]> navItems = new LinkedHashMap<>();
     final Runnable refreshContinue = () -> rebuildContinue();
@@ -186,6 +187,7 @@ public class MainActivity extends MainSettings {
         } else {
             loadSources(sources, false, false);
         }
+        clockSet = WrongClock.whenSet(this, this::onClockSet);
         // once a day: is there a newer abah2jer? (a few seconds in, so the list shows first)
         if (savedInstanceState == null) {
             getWindow().getDecorView().postDelayed(() -> {
@@ -198,7 +200,7 @@ public class MainActivity extends MainSettings {
     protected void onResume() {
         super.onResume();
         inFront = true;
-        if (unlocked && pausedAt > 0 && System.currentTimeMillis() - pausedAt > RELOCK_AFTER_MS) {
+        if (unlocked && pausedAt > 0 && android.os.SystemClock.elapsedRealtime() - pausedAt > RELOCK_AFTER_MS) {
             unlocked = false; // away for a while: lock again
             if (!channelsBySource.isEmpty()) rebuildGroups();
         }
@@ -238,7 +240,7 @@ public class MainActivity extends MainSettings {
         inFront = false;
         handler.removeCallbacks(periodicCheck);
         stopSweep(); // never competes with the player for bandwidth
-        pausedAt = System.currentTimeMillis();
+        pausedAt = android.os.SystemClock.elapsedRealtime();
         final android.content.Context app = getApplicationContext();
         modelExec.execute(() -> StatusStore.get(app).save());
     }
@@ -246,6 +248,7 @@ public class MainActivity extends MainSettings {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        unregisterReceiver(clockSet);
         exec.shutdownNow();
         modelExec.shutdownNow();
         sweepExec.shutdownNow();

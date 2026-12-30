@@ -44,6 +44,11 @@ public final class LogoLoader {
 
     private LogoLoader() {}
 
+    /** Logos that couldn't be downloaded are asked for again the next time they're shown. */
+    static void tryFailedAgain() {
+        FAILED.clear();
+    }
+
     /** Call once at startup; also trims the cache in the background if it grew too big. */
     public static void init(android.content.Context ctx) {
         if (diskDir != null) return;

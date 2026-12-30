@@ -181,9 +181,9 @@ abstract class MainGroups extends MainLibrary {
             in.online = st.online();
             in.protectedOnes = st.protectedOnes();
             final int ver = StatusStore.versionIfLoaded();
-            long b0 = System.currentTimeMillis();
+            long b0 = WrongClock.ticks();
             final Library built = Library.build(in);
-            AppLog.i("library", built.all.size() + " channels ready in " + (System.currentTimeMillis() - b0)
+            AppLog.i("library", built.all.size() + " channels ready in " + (WrongClock.ticks() - b0)
                     + " ms (" + built.offlineList.size() + " offline, " + built.onlineSet.size() + " online, "
                     + built.protectedSet.size() + " DRM, " + built.endedCount + " ended, "
                     + built.hiddenCount + " hidden, " + built.lockedCount + " locked; memory "

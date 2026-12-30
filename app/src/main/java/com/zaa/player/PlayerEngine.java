@@ -224,7 +224,7 @@ abstract class PlayerEngine extends PlayerControls {
                 Channel playing = list.get(index);
                 if (!hasBeenReadyLogged) {
                     hasBeenReadyLogged = true;
-                    AppLog.i("play", "ready in " + (System.currentTimeMillis() - startRequestedAt) + " ms (buffer filled)"
+                    AppLog.i("play", "ready in " + (WrongClock.ticks() - startRequestedAt) + " ms (buffer filled)"
                             + " · video " + formatBrief(player != null ? player.getVideoFormat() : null)
                             + " · audio " + formatBrief(player != null ? player.getAudioFormat() : null));
                 } else {
@@ -280,7 +280,7 @@ abstract class PlayerEngine extends PlayerControls {
             frameProtected = shownNow.drm || shownNow.licenseServer() != null;
             cancelNoVideoWatchdog();
             VideoSize s = player != null ? player.getVideoSize() : null;
-            AppLog.i("play", "first frame in " + (System.currentTimeMillis() - startRequestedAt) + " ms"
+            AppLog.i("play", "first frame in " + (WrongClock.ticks() - startRequestedAt) + " ms"
                     + (s != null && s.height > 0 ? " · " + s.width + "x" + s.height : ""));
             if (uaOverride != null) {
                 AppLog.i("play", "it played with User-Agent \"" + uaOverride
@@ -334,7 +334,7 @@ abstract class PlayerEngine extends PlayerControls {
         @Override
         public void onDroppedVideoFrames(AnalyticsListener.EventTime eventTime, int droppedFrames, long elapsedMs) {
             if (droppedFrames < 25 || elapsedMs > 20_000) return;
-            final long now = System.currentTimeMillis();
+            final long now = WrongClock.ticks();
             handler.post(() -> onHeavyFrameDrops(now));
         }
 
@@ -510,7 +510,7 @@ abstract class PlayerEngine extends PlayerControls {
         liveLike = false;
         playingSince = 0;
         resetBreaksAndSkip(c);
-        startRequestedAt = System.currentTimeMillis();
+        startRequestedAt = WrongClock.ticks();
         Source src = PlaybackQueue.sourceFor(c);
         AppLog.i("play", "▶ " + c.name + (src != null && !src.name.isEmpty() ? " · " + src.name : "")
                 + " · " + AppLog.safe(c.url) + (asHls ? " (as HLS)" : "")

@@ -50,7 +50,7 @@ abstract class PlayerDataMeter extends PlayerBase {
         metered = isMetered();
         rateIdx = (rateIdx + 1) % rateBytes.length;
         rateBytes[rateIdx] = bytesTotal.get();
-        rateTimes[rateIdx] = System.currentTimeMillis();
+        rateTimes[rateIdx] = WrongClock.ticks();
         saveMobileBytes();
         if (info.getVisibility() == View.VISIBLE) updateInfoText();
         // warn once per channel when it's heavy on mobile data
@@ -130,12 +130,22 @@ abstract class PlayerDataMeter extends PlayerBase {
         netCallback = null;
     }
 
+    /** A secure link can't open yet because this device's clock isn't set. */
+    static boolean clockAtFault(String url) {
+        return WrongClock.behind() && !url.startsWith("http://");
+    }
+
     void waitForNetwork() {
-        AppLog.w("network", "no internet on this device: waiting");
+        boolean clock = WrongClock.behind();
+        AppLog.w("network", clock ? "this device's clock isn't set (it says " + WrongClock.today() + "): waiting"
+                : "no internet on this device: waiting");
         waitingForNetwork = true;
         netCheckToken++;
         retries = 0;
-        showError("No internet connection on this device\n\n"
+        showError(clock ? "Waiting for this device's clock (it says " + WrongClock.today() + ")\n\n"
+                + "Secure links only open with the right date. Playback starts by itself once it's set, usually "
+                + "within a minute or two of being online. If not, set it in the device's Settings → Date & time."
+                : "No internet connection on this device\n\n"
                 + "The channel isn't the problem. Playback resumes automatically when you're back online.");
         handler.removeCallbacks(networkPoll);
         handler.postDelayed(networkPoll, 3000);

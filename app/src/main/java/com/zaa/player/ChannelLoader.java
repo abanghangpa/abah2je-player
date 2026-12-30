@@ -287,7 +287,7 @@ public final class ChannelLoader {
         final java.util.concurrent.atomic.AtomicInteger channels = new java.util.concurrent.atomic.AtomicInteger();
         final java.util.concurrent.atomic.AtomicInteger unchanged = new java.util.concurrent.atomic.AtomicInteger();
         final java.util.concurrent.atomic.AtomicLong bytes = new java.util.concurrent.atomic.AtomicLong();
-        final java.util.concurrent.atomic.AtomicLong lastPartial = new java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis());
+        final java.util.concurrent.atomic.AtomicLong lastPartial = new java.util.concurrent.atomic.AtomicLong(WrongClock.ticks());
         final List<String> failed = java.util.Collections.synchronizedList(new ArrayList<>());
         final List<Channel> soFar = java.util.Collections.synchronizedList(new ArrayList<>());
         if (listener != null) listener.progress("0 / " + total + " lists");
@@ -314,7 +314,7 @@ public final class ChannelLoader {
                 if (listener != null) {
                     listener.progress(String.format(java.util.Locale.US, "%d / %d lists · %,d channels",
                             d, total, channels.get()));
-                    long now = System.currentTimeMillis(), last = lastPartial.get();
+                    long now = WrongClock.ticks(), last = lastPartial.get();
                     if (now - last > 8000 && d < total && lastPartial.compareAndSet(last, now)) {
                         List<Channel> snapshot;
                         synchronized (soFar) {
@@ -664,10 +664,10 @@ public final class ChannelLoader {
         RepoLists.Ref ref = RepoLists.parse(link);
         if (ref != null) return findRepoLists(ctx, ref);
         lastListingCut = false;
-        long t0 = System.currentTimeMillis();
+        long t0 = WrongClock.ticks();
         List<String[]> l = WebFolders.crawl(link, WEB);
         AppLog.i("repo", WebFolders.display(link) + ": " + l.size() + " lists found in web folders ("
-                + (System.currentTimeMillis() - t0) / 1000 + " s)");
+                + (WrongClock.ticks() - t0) / 1000 + " s)");
         return l;
     }
 

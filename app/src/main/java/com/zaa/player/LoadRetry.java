@@ -12,7 +12,15 @@ final class LoadRetry {
     /** Wait before the 2nd, 3rd and 4th try. */
     static final long[] DELAYS_MS = {3_000, 10_000, 30_000};
 
+    /** After those, while there's nothing to show: how often it's tried again. */
+    static final long STEADY_MS = 60_000;
+
     private LoadRetry() {}
+
+    /** Like {@link #delayBefore(int)}, but a playlist with nothing to show ({@code empty}) is never given up on. */
+    static long delayBefore(int triesSoFar, boolean empty) {
+        return empty && triesSoFar > DELAYS_MS.length ? STEADY_MS : delayBefore(triesSoFar);
+    }
 
     /** Waiting {@link #DELAYS_MS}[tries] before try {@code tries + 1}, or -1: no more tries. */
     static long delayBefore(int triesSoFar) {

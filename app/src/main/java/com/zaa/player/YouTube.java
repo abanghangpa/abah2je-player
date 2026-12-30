@@ -102,10 +102,10 @@ public final class YouTube {
         Exception engineFailure = null;
         if (id != null && YtEngine.available()) {
             try {
-                long t0 = System.currentTimeMillis();
+                long t0 = WrongClock.ticks();
                 Resolved r = new Resolved();
                 YtEngine.fill(r, YtEngine.formatInfo(c, id));
-                AppLog.i("youtube", "engine answered in " + (System.currentTimeMillis() - t0) + " ms"
+                AppLog.i("youtube", "engine answered in " + (WrongClock.ticks() - t0) + " ms"
                         + (r.live ? " (live)" : ""));
                 return r;
             } catch (Throwable e) { // also a missing library method (Error): never crash, use the backup

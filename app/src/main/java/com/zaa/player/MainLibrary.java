@@ -24,6 +24,8 @@ abstract class MainLibrary extends MainBase {
     final Map<String, String> loadErrors = new HashMap<>();
     /** Failed downloads tried again so far, per playlist (see LoadRetry). */
     final Map<String, Integer> loadRetries = new HashMap<>();
+    /** Playlists waiting to be tried again. */
+    final Map<String, Runnable> waitingRetries = new HashMap<>();
     boolean firstLoadDone;
     /** The access-code problem dialog has been shown this launch (don't repeat it on every refresh). */
     boolean accessProblemShown;
@@ -61,7 +63,7 @@ abstract class MainLibrary extends MainBase {
             final ChannelLoader.Listener listener = new ChannelLoader.Listener() {
                 @Override
                 public void progress(String text) {
-                    long now = System.currentTimeMillis();
+                    long now = WrongClock.ticks();
                     if (now - lastShown[0] < 250 && !text.startsWith("0 /")) return; // keep the screen calm
                     lastShown[0] = now;
                     runOnUiThread(() -> {
@@ -83,12 +85,12 @@ abstract class MainLibrary extends MainBase {
             exec.execute(() -> {
                 List<Channel> list = null;
                 Throwable err = null;
-                long t0 = System.currentTimeMillis();
+                long t0 = WrongClock.ticks();
                 try {
                     list = ChannelLoader.load(getApplicationContext(), s, refresh, listener);
                     AppLog.i("playlist", nameOf(s) + ": " + list.size() + " channels "
                             + (refresh || !hadCache ? "downloaded" : "from saved copy") + " in "
-                            + (System.currentTimeMillis() - t0) + " ms");
+                            + (WrongClock.ticks() - t0) + " ms");
                 } catch (Throwable e) {
                     err = e;
                     AppLog.e("playlist", nameOf(s) + " couldn't load: " + e.getClass().getSimpleName()
@@ -106,7 +108,8 @@ abstract class MainLibrary extends MainBase {
                         loadRetries.remove(s.id);
                         channelsBySource.put(s.id, result);
                     } else {
-                        String msg = error.getMessage() != null ? error.getMessage() : error.getClass().getSimpleName();
+                        String msg = WrongClock.blamedFor(error) ? "secure connection refused: check this device's date and time"
+                                : error.getMessage() != null ? error.getMessage() : error.getClass().getSimpleName();
                         loadErrors.put(s.id, msg);
                         if (error instanceof Managed.AccessDenied && !accessProblemShown) {
                             accessProblemShown = true;
@@ -136,26 +139,66 @@ abstract class MainLibrary extends MainBase {
         }
     }
 
-    /** A download that failed for network reasons is tried again after 3 s, 10 s, then 30 s. */
+    /**
+     * A download that failed for network reasons is tried again after 3 s, 10 s, then 30 s. A playlist with nothing
+     * to show yet is then tried every minute, so the screen never stays empty until the app is reopened.
+     */
     void scheduleRetry(final Source s, final boolean refresh, Throwable error) {
         int tries = loadRetries.containsKey(s.id) ? loadRetries.get(s.id) + 1 : 1;
-        long delay = LoadRetry.worthRetrying(error) ? LoadRetry.delayBefore(tries) : -1;
+        final boolean empty = nothingFrom(s);
+        long delay = LoadRetry.worthRetrying(error) ? LoadRetry.delayBefore(tries, empty) : -1;
         if (delay < 0) {
             loadRetries.remove(s.id);
             return;
         }
         loadRetries.put(s.id, tries);
-        AppLog.w("playlist", nameOf(s) + ": trying again in " + delay / 1000 + " s (" + (tries + 1)
-                + "/" + (LoadRetry.DELAYS_MS.length + 1) + ")");
-        status.setText("Couldn't load " + nameOf(s) + ", trying again in " + delay / 1000 + " s…");
+        final boolean steady = tries > LoadRetry.DELAYS_MS.length;
+        AppLog.w("playlist", nameOf(s) + ": trying again in " + delay / 1000 + " s"
+                + (WrongClock.behind() ? " (this device's clock isn't set: it says " + WrongClock.today() + ")" : ""));
         final int token = loadToken;
-        handler.postDelayed(() -> {
-            if (isFinishing() || token != loadToken) return;
-            java.util.List<Source> one = new ArrayList<>();
-            one.add(s);
-            loadSources(one, refresh, channelsBySource.containsKey(s.id)
-                    && !channelsBySource.get(s.id).isEmpty());
-        }, delay);
+        final Runnable again = new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed() || token != loadToken) return;
+                if (steady && !inFront) { // no downloads every minute behind the player or another app
+                    handler.postDelayed(this, delay);
+                    return;
+                }
+                waitingRetries.remove(s.id);
+                loadAgain(s, refresh);
+            }
+        };
+        waitingRetries.put(s.id, again);
+        handler.postDelayed(again, delay);
+    }
+
+    boolean nothingFrom(Source s) {
+        List<Channel> l = channelsBySource.get(s.id);
+        return l == null || l.isEmpty();
+    }
+
+    private void loadAgain(Source s, boolean refresh) {
+        List<Source> one = new ArrayList<>();
+        one.add(s);
+        loadSources(one, refresh, !nothingFrom(s));
+    }
+
+    /** The clock was set: what failed because of it is loaded right away, and the channel checks start. */
+    void onClockSet() {
+        if (isFinishing() || isDestroyed() || WrongClock.behind()) return;
+        for (Source s : new ArrayList<>(sources)) {
+            if (!loadErrors.containsKey(s.id)) continue;
+            loadRetries.remove(s.id); // a try that's still busy and fails starts again from 3 s
+            Runnable waiting = waitingRetries.remove(s.id);
+            if (waiting != null) handler.removeCallbacks(waiting);
+            else if (loadingCount > 0) continue;
+            AppLog.i("playlist", nameOf(s) + ": the clock was set, loading it now");
+            loadAgain(s, false);
+        }
+        LogoLoader.tryFailedAgain();
+        channelAdapter.notifyDataSetChanged();
+        updateStatus();
+        startSweep();
     }
 
     void reloadEverything() {
@@ -167,6 +210,8 @@ abstract class MainLibrary extends MainBase {
         channelsBySource.clear();
         loadErrors.clear();
         loadRetries.clear();
+        for (Runnable r : waitingRetries.values()) handler.removeCallbacks(r);
+        waitingRetries.clear();
         if (sources.isEmpty()) {
             showEmpty();
             return;
@@ -273,6 +318,11 @@ abstract class MainLibrary extends MainBase {
     void updateStatus() {
         progress.setVisibility(loadingCount > 0 || building ? View.VISIBLE : View.GONE);
         if (loadingCount > 0) return;
+        if (!loadErrors.isEmpty() && WrongClock.behind()) {
+            status.setText("Waiting for this device's clock (it says " + WrongClock.today()
+                    + "). Channels load by themselves once it's set.");
+            return;
+        }
         StringBuilder b = new StringBuilder();
         int n = sources.size();
         b.append(n).append(n == 1 ? " playlist · " : " playlists · ")
@@ -282,6 +332,7 @@ abstract class MainLibrary extends MainBase {
             for (Source s : sources) if (loadErrors.containsKey(s.id)) bad.add(nameOf(s));
             b.append(" · couldn't load ").append(android.text.TextUtils.join(", ", bad));
             if (bad.size() == 1) b.append(" (").append(loadErrors.values().iterator().next()).append(')');
+            if (!waitingRetries.isEmpty()) b.append(" · trying again soon");
         } else if (lib.endedCount > 0 && (lib.checkedCount >= lib.all.size() || !Store.sweepEnabled(this))) {
             b.append(String.format(Locale.US, " · %,d ended live events hidden", lib.endedCount));
         } else if (lib.all.size() > 0 && lib.checkedCount < lib.all.size() && Store.sweepEnabled(this)) {

@@ -61,6 +61,7 @@ public class TheatreActivity extends Activity {
     private int received;
     /** A show's episodes are being fetched, or a menu is about to open: ignore more presses. */
     private boolean opening;
+    private android.content.BroadcastReceiver clockSet;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -107,6 +108,7 @@ public class TheatreActivity extends Activity {
         });
 
         String given = getIntent().getStringExtra(EXTRA_LINK);
+        clockSet = WrongClock.whenSet(this, this::onClockSet);
         if (given != null) {
             showSetup(true);
             linkBox.setText(given);
@@ -144,6 +146,7 @@ public class TheatreActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        unregisterReceiver(clockSet);
         exec.shutdownNow();
     }
 
@@ -241,6 +244,13 @@ public class TheatreActivity extends Activity {
         }
     }
 
+    /** The clock was set: what couldn't be loaded with the wrong one is tried again. */
+    private void onClockSet() {
+        if (WrongClock.behind() || setup.getVisibility() == View.VISIBLE) return;
+        if (addon == null) loadAddon();
+        else if (catalog != null && rows.isEmpty() && !loadingMore) showCatalog(catalog, genre);
+    }
+
     private void loadAddon() {
         chips.removeAllViews();
         final int mine = ++token;
@@ -270,7 +280,7 @@ public class TheatreActivity extends Activity {
                     status.setText("");
                     showSetup(true); // no preloaded add-on for this code: set up your own
                 } else if (ok == null) {
-                    status.setText("Couldn't reach the add-on: " + problem);
+                    status.setText(WrongClock.behind() ? clockText() : "Couldn't reach the add-on: " + problem);
                     addChip("Try again", false, v -> loadAddon());
                 } else {
                     useAddon(ok);
@@ -454,7 +464,7 @@ public class TheatreActivity extends Activity {
                 loadingMore = false;
                 if (page == null) {
                     noMore = true; // pick the catalog again to retry
-                    status.setText("Couldn't load " + (skip == 0 ? "this list: " : "more: ") + problem);
+                    status.setText(WrongClock.behind() ? clockText() : "Couldn't load " + (skip == 0 ? "this list: " : "more: ") + problem);
                     return;
                 }
                 received += page.size();
@@ -727,6 +737,10 @@ public class TheatreActivity extends Activity {
 
     private void toast(String s) {
         Toast.makeText(this, s, Toast.LENGTH_LONG).show();
+    }
+
+    private static String clockText() {
+        return "Waiting for this device's clock (it says " + WrongClock.today() + "). This loads by itself once it's set.";
     }
 
     private static String reason(Exception e) {
