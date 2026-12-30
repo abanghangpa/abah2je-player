@@ -30,7 +30,7 @@ import io.sentry.protocol.SentryException;
 public final class CrashReports {
 
     /** App-log errors in these areas point at a bug or a changed source, so they're sent too. */
-    private static final Set<String> REPORTED = new HashSet<>(Arrays.asList("playlist", "kodi", "repo", "youtube"));
+    private static final Set<String> REPORTED = new HashSet<>(Arrays.asList("playlist", "kodi", "repo", "youtube", "remote"));
     /** At most this many of those per area each time the app runs, so one bad list can't flood the reports. */
     private static final int MAX_PER_AREA = 3;
 

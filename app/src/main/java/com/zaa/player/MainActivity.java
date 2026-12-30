@@ -38,6 +38,7 @@ public class MainActivity extends MainSettings {
     };
     static long pausedAt;
     private android.content.BroadcastReceiver clockSet;
+    private final RemoteWatch remoteWatch = new RemoteWatch(this);
     final Runnable commitNumber = this::goToTypedNumber;
     final Map<String, View[]> navItems = new LinkedHashMap<>();
     final Runnable refreshContinue = () -> rebuildContinue();
@@ -200,6 +201,7 @@ public class MainActivity extends MainSettings {
     protected void onResume() {
         super.onResume();
         inFront = true;
+        if (Tv.is(this)) remoteWatch.resumed();
         if (unlocked && pausedAt > 0 && android.os.SystemClock.elapsedRealtime() - pausedAt > RELOCK_AFTER_MS) {
             unlocked = false; // away for a while: lock again
             if (!channelsBySource.isEmpty()) rebuildGroups();
@@ -238,6 +240,7 @@ public class MainActivity extends MainSettings {
     protected void onPause() {
         super.onPause();
         inFront = false;
+        if (Tv.is(this)) remoteWatch.paused();
         handler.removeCallbacks(periodicCheck);
         stopSweep(); // never competes with the player for bandwidth
         pausedAt = android.os.SystemClock.elapsedRealtime();
@@ -440,6 +443,18 @@ public class MainActivity extends MainSettings {
         scrim.setVisibility(View.GONE);
         drawerSlot.animate().translationX(-drawerSlot.getWidth()).setDuration(150)
                 .withEndAction(() -> drawerSlot.setVisibility(View.GONE)).start();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (Tv.is(this)) remoteWatch.windowFocus(hasFocus);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (Tv.is(this)) remoteWatch.key(event);
+        return super.dispatchKeyEvent(event);
     }
 
     long backPressedAt;
