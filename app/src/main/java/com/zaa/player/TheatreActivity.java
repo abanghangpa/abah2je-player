@@ -63,6 +63,13 @@ public class TheatreActivity extends Activity {
     private boolean opening;
     private android.content.BroadcastReceiver clockSet;
 
+    /** TV: how long the highlight rests on a poster before its synopsis is fetched (when the catalog had none). */
+    private static final long ABOUT_DELAY_MS = 400;
+    private TextView aboutName, aboutFacts, aboutText;
+    /** Synopses fetched one by one ("type|id" -> what was found, blank when there's none). */
+    private final Map<String, Stremio.Item> abouts = new HashMap<>();
+    private final Runnable fetchAbout = this::fetchAbout;
+
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -77,6 +84,25 @@ public class TheatreActivity extends Activity {
         grid = findViewById(R.id.theatreGrid);
         setup = findViewById(R.id.theatreSetup);
         browse = findViewById(R.id.theatreBrowse);
+
+        aboutName = findViewById(R.id.aboutName);
+        aboutFacts = findViewById(R.id.aboutFacts);
+        aboutText = findViewById(R.id.aboutText);
+        if (Tv.is(this)) { // the synopsis of the poster the remote is on
+            findViewById(R.id.theatreAbout).setVisibility(View.VISIBLE);
+            // as many whole lines as fit, then "…"
+            aboutText.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                final int fit = Math.max(1, (b - t) / aboutText.getLineHeight());
+                if (fit != aboutText.getMaxLines()) aboutText.post(() -> aboutText.setMaxLines(fit));
+            });
+            grid.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+                @Override public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long id) { showAbout(); }
+                @Override public void onNothingSelected(android.widget.AdapterView<?> p) { showAbout(); }
+            });
+            adapter.registerDataSetObserver(new android.database.DataSetObserver() {
+                @Override public void onChanged() { grid.post(() -> showAbout()); } // other titles in the same places
+            });
+        }
 
         findViewById(R.id.theatreBack).setOnClickListener(v -> finish());
         findViewById(R.id.theatreSettings).setOnClickListener(v -> showAddonMenu());
@@ -529,6 +555,63 @@ public class TheatreActivity extends Activity {
                 });
             });
         }
+    }
+
+    /** Fills the panel beside the posters for the one the remote is on. */
+    private void showAbout() {
+        grid.removeCallbacks(fetchAbout);
+        int pos = grid.getSelectedItemPosition();
+        Object row = pos >= 0 && pos < rows.size() ? rows.get(pos) : null;
+        String name = "", type = "", year = "", facts = "", about = "", key = "";
+        if (row instanceof TheatreStore.Watched) {
+            TheatreStore.Watched w = (TheatreStore.Watched) row;
+            name = w.name;
+            type = w.type;
+            key = w.type + "|" + w.id;
+        } else if (row != null) {
+            Stremio.Item it = (Stremio.Item) row;
+            name = it.name;
+            type = it.type;
+            year = it.year;
+            facts = it.facts;
+            about = it.about;
+            key = it.type + "|" + it.id;
+        }
+        Stremio.Item more = abouts.get(key);
+        if (about.isEmpty() && more != null) {
+            about = more.about;
+            if (facts.isEmpty()) facts = more.facts;
+            if (year.isEmpty()) year = more.year;
+        }
+        String line = year.isEmpty() ? (row == null ? "" : typeName(type)) : year;
+        if (!facts.isEmpty()) line += (line.isEmpty() ? "" : " · ") + facts;
+        aboutName.setText(name);
+        aboutFacts.setText(line);
+        aboutText.setText(about);
+        if (row != null && about.isEmpty() && more == null) grid.postDelayed(fetchAbout, ABOUT_DELAY_MS);
+    }
+
+    private void fetchAbout() {
+        int pos = grid.getSelectedItemPosition();
+        if (addon == null || pos < 0 || pos >= rows.size()) return;
+        Object row = rows.get(pos);
+        boolean seen = row instanceof TheatreStore.Watched;
+        final String type = seen ? ((TheatreStore.Watched) row).type : ((Stremio.Item) row).type;
+        final String id = seen ? ((TheatreStore.Watched) row).id : ((Stremio.Item) row).id;
+        final Stremio.Addon a = addon;
+        exec.execute(() -> {
+            Stremio.Item got;
+            try {
+                got = Stremio.details(a, type, id);
+            } catch (Exception e) {
+                return; // asked again the next time the highlight is on it
+            }
+            final Stremio.Item found = got != null ? got : new Stremio.Item(); // blank: nobody knows it
+            ui(() -> {
+                abouts.put(type + "|" + id, found);
+                showAbout();
+            });
+        });
     }
 
     private void askForget(final TheatreStore.Watched w) {
