@@ -49,7 +49,7 @@ The app is built by GitHub Actions (`.github/workflows/build.yml`) on every push
 
 Keep an offline backup of the keystore. Without it, the app can never be updated again.
 
-**Crash reports** (optional): add a `SENTRY_DSN` secret with the DSN of a Sentry Android project. Release builds then send anonymous crash reports, freezes (ANRs) and playlist / Kodi / repo / YouTube errors, with every link cut down so no login, password or token leaves the phone. Users can turn it off under **Settings → Setup → Send crash reports**. Without the secret the app builds with reporting off and the switch is hidden.
+**Crash reports** (optional): add a `SENTRY_DSN` secret with the DSN of a Sentry Android project. Release builds then send anonymous crash reports, freezes (ANRs) and playlist / Kodi / repo / YouTube errors, and when a TV remote seems stuck (arrows, OK and Back only), with every link cut down so no login, password or token leaves the phone. Users can turn it off under **Settings → Setup → Send crash reports**. Without the secret the app builds with reporting off and the switch is hidden.
 
 ## Code layout
 
