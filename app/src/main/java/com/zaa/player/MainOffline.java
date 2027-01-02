@@ -237,16 +237,35 @@ abstract class MainOffline extends MainGroups {
                 int thisRound = sweptNow.get() - sweepRoundStart.get();
                 AppLog.i("sweep", "round finished: " + thisRound + " checked, " + sweptNow.get() + " so far");
                 st.save();
-                if (thisRound > 0) runOnUiThread(() -> {
-                    if (isFinishing()) return;
-                    lastSweepRebuild = WrongClock.ticks();
-                    rebuildGroups(); // show the final results
-                });
+                if (thisRound > 0) runOnUiThread(this::rebuildAfterSweep);
             }
         }
     }
 
     /** Updates the "checked X of Y" line, and the list itself at most every 30 seconds. */
+    /** A sweep round finishing rebuilds the whole list, which restarts the sweep — so rounds can chain back to back.
+     * On a slow TV stick each rebuild tears the lists down and the remote's highlight could get stuck on a side
+     * button with nowhere to move. Coalesce the rebuilds so at most one runs, and not more than one per window. */
+    static final long SWEEP_REBUILD_MS = 20_000;
+    private final Runnable sweepRebuild = this::doSweepRebuild;
+
+    void rebuildAfterSweep() {
+        if (isFinishing()) return;
+        handler.removeCallbacks(sweepRebuild);
+        long wait = SWEEP_REBUILD_MS - (WrongClock.ticks() - lastSweepRebuild);
+        handler.postDelayed(sweepRebuild, Math.max(0, wait));
+    }
+
+    private void doSweepRebuild() {
+        if (isFinishing()) return;
+        if (building) { // a rebuild is already running: try again shortly, don't pile a second one on top
+            handler.postDelayed(sweepRebuild, 2_000);
+            return;
+        }
+        lastSweepRebuild = WrongClock.ticks();
+        rebuildGroups();
+    }
+
     void onSweepProgress() {
         if (isFinishing()) return;
         updateStatus();

@@ -38,7 +38,14 @@ public class MainActivity extends MainSettings {
     };
     static long pausedAt;
     private android.content.BroadcastReceiver clockSet;
-    private final RemoteWatch remoteWatch = new RemoteWatch(this);
+    private final RemoteWatch remoteWatch = new RemoteWatch(this, this::unstickRemote);
+
+    /** The remote looks trapped on a side button: move the highlight into the channel (or group) list so it frees up. */
+    void unstickRemote() {
+        View target = channelList != null && channelList.getCount() > 0 ? channelList
+                : groupList != null && groupList.getCount() > 0 ? groupList : null;
+        if (target != null && !target.hasFocus()) target.requestFocus();
+    }
     final Runnable commitNumber = this::goToTypedNumber;
     final Map<String, View[]> navItems = new LinkedHashMap<>();
     final Runnable refreshContinue = () -> rebuildContinue();

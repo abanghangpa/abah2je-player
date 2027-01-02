@@ -26,14 +26,16 @@ final class RemoteWatch {
     private static boolean saidStill, saidTaken, saidSilent;
 
     private final Activity a;
+    private final Runnable onStuck;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final RemoteTrail trail = new RemoteTrail();
     private final Runnable checkWindow = this::checkWindow;
     private long shownAt, takenAt;
     private boolean shown;
 
-    RemoteWatch(Activity a) {
+    RemoteWatch(Activity a, Runnable onStuck) {
         this.a = a;
+        this.onStuck = onStuck;
     }
 
     void resumed() {
@@ -65,9 +67,12 @@ final class RemoteWatch {
     void key(KeyEvent e) {
         if (e.getAction() != KeyEvent.ACTION_DOWN || e.getRepeatCount() > 0) return;
         char k = nameOf(e.getKeyCode());
-        if (k == 0 || !trail.pressed(k, place()) || saidStill) return;
-        saidStill = true;
-        AppLog.e("remote", "presses arrive but the highlight doesn't move" + details());
+        if (k == 0 || !trail.pressed(k, place())) return;
+        if (!saidStill) {
+            saidStill = true;
+            AppLog.e("remote", "presses arrive but the highlight doesn't move" + details());
+        }
+        if (onStuck != null) onStuck.run(); // try to move the highlight back into the list, not just record it
     }
 
     private void watchWindow() {
